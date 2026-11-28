@@ -279,17 +279,38 @@ pub fn run_benchmark(args: &[String]) {
 
 /// Catch-up before a search, at most once a minute and within a small
 /// budget: the conversation the user is in right now keeps changing,
-/// and a full catch-up belongs to `--index-conversations`.
-fn refresh(store: &mut ConversationStore) {
+/// and a full catch-up belongs to `--index-conversations`. The vectors of
+/// what it read are computed once the search that holds the returned
+/// guard has answered, whatever its answer.
+fn refresh(store: &mut ConversationStore) -> EmbedAfterSearch {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
-    let Ok(mut last) = LAST.lock() else { return };
+    let Ok(mut last) = LAST.lock() else { return EmbedAfterSearch { due: false } };
     if last.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
-        return;
+        return EmbedAfterSearch { due: false };
     }
     *last = Some(Instant::now());
     drop(last);
     conversations::sync(store, &SyncOptions { budget: Some(Duration::from_secs(3)) });
-    let _ = conversations::embed_pending(store, Some(Duration::from_millis(1500)));
+    EmbedAfterSearch { due: true }
+}
+
+/// Starts the vectors of the new messages when the search ends: the
+/// search used to wait for them, 5 to 20 s. On drop, so that a search
+/// ending on an error does not leave them for a minute more.
+struct EmbedAfterSearch {
+    due: bool,
+}
+
+impl Drop for EmbedAfterSearch {
+    fn drop(&mut self) {
+        if !self.due {
+            return;
+        }
+        match conversations::store::default_path() {
+            Ok(path) => drop(conversations::embed_pending_in_background(path)),
+            Err(error) => eprintln!("[MemoryPilot] conversation vectors not computed: {}", error),
+        }
+    }
 }
 
 pub fn handle_find_conversation(db: &Database, args: &Value) -> Value {
@@ -312,7 +333,7 @@ pub fn handle_find_conversation(db: &Database, args: &Value) -> Value {
         Ok(store) => store,
         Err(error) => return tool_error(&error),
     };
-    refresh(&mut store);
+    let _embed_after = refresh(&mut store);
     // The conversation the caller is in holds the question just asked:
     // it is left out unless asked for.
     let include_current = args.get("include_current").and_then(Value::as_bool).unwrap_or(false);
@@ -476,7 +497,7 @@ pub fn handle_search_in_conversation(args: &Value) -> Value {
         Ok(store) => store,
         Err(error) => return tool_error(&error),
     };
-    refresh(&mut store);
+    let _embed_after = refresh(&mut store);
     match store.search_within(conversation_id, query, limit, true) {
         Ok(None) => tool_error(&format!(
             "No conversation {}: pass the full conversation_id returned by find_conversation",

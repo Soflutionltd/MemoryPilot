@@ -21,6 +21,8 @@ pub mod text;
 pub use search::{ConversationHit, ConversationMessage, SearchOptions};
 pub use store::ConversationStore;
 
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 #[cfg(test)]
 use std::collections::HashMap;
@@ -342,23 +344,86 @@ pub fn embed_pending(store: &mut ConversationStore, budget: Option<Duration>) ->
         if budget.is_some_and(|b| started.elapsed() > b) {
             return Ok(done);
         }
-        let batch = store.pending_embeddings(32)?;
-        if batch.is_empty() {
+        let embedded = embed_next(store, 32)?;
+        if embedded == 0 {
             return Ok(done);
         }
-        let texts: Vec<&str> = batch.iter().map(|(_, text)| text.as_str()).collect();
-        let vectors = crate::embedding::embed_batch(&texts)?;
-        if vectors.len() != batch.len() {
-            return Err(format!("Embedding batch returned {} vectors for {} texts", vectors.len(), batch.len()));
-        }
-        let rows: Vec<(i64, Vec<u8>)> = batch
-            .iter()
-            .zip(vectors.iter())
-            .map(|((id, _), vector)| (*id, crate::embedding::quantize_to_blob(vector)))
-            .collect();
-        store.store_embeddings(&rows)?;
-        done += rows.len();
+        done += embedded;
     }
+}
+
+/// Embeds at most `limit` pending messages; 0 once none is left.
+fn embed_next(store: &mut ConversationStore, limit: usize) -> Result<usize, String> {
+    let batch = store.pending_embeddings(limit)?;
+    if batch.is_empty() {
+        return Ok(0);
+    }
+    let texts: Vec<&str> = batch.iter().map(|(_, text)| text.as_str()).collect();
+    let vectors = crate::embedding::embed_batch(&texts)?;
+    if vectors.len() != batch.len() {
+        return Err(format!("Embedding batch returned {} vectors for {} texts", vectors.len(), batch.len()));
+    }
+    let rows: Vec<(i64, Vec<u8>)> = batch
+        .iter()
+        .zip(vectors.iter())
+        .map(|((id, _), vector)| (*id, crate::embedding::quantize_to_blob(vector)))
+        .collect();
+    store.store_embeddings(&rows)?;
+    Ok(rows.len())
+}
+
+/// Messages embedded per pass of the background catch-up. The process has
+/// one encoder, and a search arriving meanwhile waits for the pass in
+/// flight: one message keeps that wait under half a second. Measured on a
+/// real index with 32 long messages pending, the search behind a catch-up
+/// took 0.7 s with 1 per pass and 2.5 s with 4, and the 32 were embedded
+/// in 10 s against 18 s.
+const BACKGROUND_BATCH: usize = 1;
+
+/// Left between two passes so that a search waiting for the encoder gets it.
+const BACKGROUND_PAUSE: Duration = Duration::from_millis(50);
+
+static CATCHING_UP: AtomicBool = AtomicBool::new(false);
+
+/// Frees the catch-up slot when its thread ends, however it ends.
+struct CatchUpSlot;
+
+impl Drop for CatchUpSlot {
+    fn drop(&mut self) {
+        CATCHING_UP.store(false, Ordering::Release);
+    }
+}
+
+/// Embeds the pending messages of the index at `path` on a thread of its
+/// own, so that a search never waits for vectors it does not need: a new
+/// message is found by its words at once, by its meaning once embedded.
+/// One catch-up at a time per process: `None` while one is running.
+pub fn embed_pending_in_background(path: PathBuf) -> Option<std::thread::JoinHandle<()>> {
+    if CATCHING_UP.swap(true, Ordering::AcqRel) {
+        return None;
+    }
+    let slot = CatchUpSlot;
+    let spawned = std::thread::Builder::new().name("mp-conversation-embed".to_string()).spawn(move || {
+        let _slot = slot;
+        if let Err(error) = catch_up(&path) {
+            eprintln!("[MemoryPilot] conversation vectors left for the next search: {}", error);
+        }
+    });
+    match spawned {
+        Ok(handle) => Some(handle),
+        Err(error) => {
+            eprintln!("[MemoryPilot] conversation vectors not computed, no thread: {}", error);
+            None
+        }
+    }
+}
+
+fn catch_up(path: &Path) -> Result<(), String> {
+    let mut store = ConversationStore::open(path)?;
+    while embed_next(&mut store, BACKGROUND_BATCH)? > 0 {
+        std::thread::sleep(BACKGROUND_PAUSE);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -398,6 +463,71 @@ mod tests {
     fn text_of(store: &ConversationStore, key: &str) -> Option<String> {
         use rusqlite::OptionalExtension;
         store.conn.query_row("SELECT text FROM segments WHERE source_key = ?1", [key], |row| row.get(0)).optional().unwrap()
+    }
+
+    fn pending(store: &ConversationStore) -> i64 {
+        store.stats().unwrap()["pending_embeddings"]
+    }
+
+    /// An index of `count` requests, each waiting for its vector.
+    fn index_with_pending(name: &str, count: usize) -> (ConversationStore, PathBuf) {
+        let path = fresh_dir(name).join("conversations.db");
+        let mut store = ConversationStore::open(&path).unwrap();
+        let source = SourceConversation {
+            origin_id: "background".to_string(),
+            root_id: "background".to_string(),
+            tool: "cursor",
+            title: None,
+            workspace: None,
+            created_at: None,
+            version: "1".to_string(),
+            source_path: None,
+        };
+        let messages: Vec<Message> = (0..count)
+            .map(|index| Message {
+                key: format!("m{}", index),
+                role: Role::User,
+                at: Some(format!("2026-11-28T10:{:02}:00.000Z", index)),
+                order: None,
+                text: format!("Message {} : le tunnel de paiement de Courly accepte le virement SEPA.", index),
+                actions: Vec::new(),
+            })
+            .collect();
+        store.apply(&source, true, &messages, &[]).unwrap();
+        assert_eq!(pending(&store), count as i64);
+        (store, path)
+    }
+
+    /// A search computed the vectors of the new messages before answering,
+    /// 32 at a time whatever its budget: 5 to 20 s. They are now computed
+    /// behind it, by one thread at a time.
+    #[test]
+    fn pending_messages_are_embedded_behind_the_search_one_catch_up_at_a_time() {
+        // More than one pass of the catch-up.
+        let (store, path) = index_with_pending("background", BACKGROUND_BATCH * 2 + 1);
+
+        assert!(!CATCHING_UP.swap(true, Ordering::AcqRel), "no other test starts a catch-up");
+        let running = CatchUpSlot;
+        assert!(embed_pending_in_background(path.clone()).is_none(), "a second catch-up started beside the first");
+        drop(running);
+
+        embed_pending_in_background(path.clone()).expect("a free slot starts a catch-up").join().unwrap();
+        assert_eq!(pending(&store), 0);
+        assert_eq!(store.stats().unwrap()["embedded"], (BACKGROUND_BATCH * 2 + 1) as i64);
+
+        // An index that cannot be opened ends the thread: the slot is free again.
+        let unreadable = path.parent().unwrap().join("projects");
+        embed_pending_in_background(unreadable).expect("the slot was freed").join().unwrap();
+        embed_pending_in_background(path).expect("the slot was freed after a failure").join().unwrap();
+    }
+
+    /// Without the encoder the messages keep waiting: nothing is marked done.
+    #[test]
+    fn a_catch_up_without_the_encoder_leaves_the_messages_pending() {
+        let (store, path) = index_with_pending("background-outage", 3);
+        let _outage = crate::embedding::outage::start();
+        assert!(catch_up(&path).is_err());
+        assert_eq!(pending(&store), 3);
     }
 
     const TARIFS: &str = "La page des tarifs est prête avec les trois forfaits, le mensuel, l'annuel et l'offre équipe.";
