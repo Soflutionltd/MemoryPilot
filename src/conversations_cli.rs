@@ -384,7 +384,9 @@ pub fn handle_find_conversation(db: &Database, args: &Value) -> Value {
             Ok(found) => hits.extend(found.into_iter().map(|hit| json!(hit))),
             Err(error) => return tool_error(&error),
         }
-        if let Ok(memories) = db.search(query, 3, text("project").as_deref(), None, None, None) {
+        // A side note to the conversations: not worth the cross-encoder.
+        let related = memorypilot_core::reranking::without_cross_rerank(|| db.search(query, 3, text("project").as_deref(), None, None, None));
+        if let Ok(memories) = related {
             related_memories = memories
                 .into_iter()
                 .map(|r| {

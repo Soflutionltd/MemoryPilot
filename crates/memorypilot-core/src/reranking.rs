@@ -428,6 +428,19 @@ fn is_confident_top(results: &[SearchResult]) -> bool {
 thread_local! {
     static FORCE_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static WIDE_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SKIP_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with the cross-encoder left out of every search it makes,
+/// whatever the query and the setting. Used where the memories are a
+/// side note to another answer (the ones `find_conversation` attaches):
+/// their order is not worth the 0.7 to 1.1 s the model takes on a
+/// query it finds hard.
+pub fn without_cross_rerank<T>(f: impl FnOnce() -> T) -> T {
+    let previous = SKIP_SCOPE.with(|c| c.replace(true));
+    let out = f();
+    SKIP_SCOPE.with(|c| c.set(previous));
+    out
 }
 
 /// Candidates the cross-encoder rescores by default, and in a wide rerank.
@@ -485,6 +498,9 @@ fn is_force_enabled() -> bool {
 }
 
 fn should_run_cross_encoder(query: &str) -> bool {
+    if SKIP_SCOPE.with(|c| c.get()) {
+        return false;
+    }
     // Default: `adaptive`. Empirically the right operating point —
     // `1`/`true` blanket-on inflates p50 latency from ~50ms to ~2s on
     // LongMemEval (43x) for a +0.5pp R@5 gain, while `adaptive` keeps
@@ -1032,6 +1048,17 @@ mod tests {
             assert!(WIDE_SCOPE.with(|c| c.get()) && forced_scope());
         });
         assert!(!WIDE_SCOPE.with(|c| c.get()) && !forced_scope());
+    }
+
+    #[test]
+    fn a_search_run_without_the_cross_encoder_skips_it_even_when_forced() {
+        let hard = "où est rangée la clé de signature ?";
+        assert!(should_run_cross_encoder(hard));
+        without_cross_rerank(|| {
+            assert!(!should_run_cross_encoder(hard));
+            with_forced_rerank(|| assert!(!should_run_cross_encoder(hard)));
+        });
+        assert!(should_run_cross_encoder(hard));
     }
 
     #[test]
