@@ -338,6 +338,13 @@ No LLM needed — pure regex + keyword heuristics. The AI can still override by 
 
 One tool call returns a dense JSON snapshot of a project under 1500 tokens: tech stack, architecture decisions, active bugs, recent changes, key components, and **team members** (auto-detected person entities). Supports `compact: true` for AAAK compression.
 
+## What's new in v4.15.1
+
+A speed release for the conversation finder: no new tool, `search_memory` and `recall` are unchanged.
+
+- **`find_conversation` no longer waits for the vectors of new messages**: after a pause of a minute or more it computed them before answering (5 to 21 s measured on an index of 71,000 messages). It now answers first and computes them behind, one message at a time. A message a few seconds old is found by its words at once, by its meaning a few seconds later.
+- **The memories attached to its answer skip the cross-encoder**: on a query the model finds hard (one accented letter is enough) ordering three side notes took 0.7 to 1.1 s. Measured on one machine: 1.0 to 1.2 s before, 0.3 to 0.5 s now.
+
 ## What's new in v4.15
 
 A reliability release, after an independent audit of four areas: no new tool. On the project's deterministic benchmarks (LongMemEval retrieval, the French and the episodic sets) the results are the same as v4.14.1; search and recall differ only where graph expansion used to bring in memories of another project.
@@ -468,7 +475,7 @@ Not updated automatically: Homebrew installs (`brew upgrade memorypilot`), binar
 ```bash
 # Via Cargo, pinned to a release tag — works anywhere Rust runs
 # (unsigned on macOS: Keychain prompt after each update if you store credentials):
-cargo install --git https://github.com/Soflutionltd/MemoryPilot --tag v4.15.0 --bin MemoryPilot
+cargo install --git https://github.com/Soflutionltd/MemoryPilot --tag v4.15.1 --bin MemoryPilot
 
 # Local clone + auto-config (same installer, run from inside the repo):
 git clone https://github.com/Soflutionltd/MemoryPilot.git && cd MemoryPilot && ./install.sh
