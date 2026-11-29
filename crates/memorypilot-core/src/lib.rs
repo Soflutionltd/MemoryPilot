@@ -29,6 +29,7 @@ pub mod session_capsule;
 pub mod session_export;
 pub mod session_fusion;
 pub mod splitter;
+pub mod stages;
 pub mod stemming;
 pub mod telemetry;
 pub mod temporal;

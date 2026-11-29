@@ -178,8 +178,9 @@ impl ConversationStore {
             add_lane(self.fts_ranked(&expression, scope)?, TRANSLATED_WEIGHT, "translated");
         }
         // Without the embedding model the lanes of words answer alone.
-        if let Some(query_vector) = options.use_vectors.then(|| crate::embedding::embed_query(&options.query).ok()).flatten() {
-            add_lane(self.vector_ranked(&query_vector, scope)?, VECTOR_WEIGHT, "vector");
+        let query_vector = options.use_vectors.then(|| crate::stages::time("query vector", || crate::embedding::embed_query(&options.query).ok())).flatten();
+        if let Some(query_vector) = query_vector {
+            add_lane(crate::stages::time("vector scan", || self.vector_ranked(&query_vector, scope))?, VECTOR_WEIGHT, "vector");
         }
         if scores.is_empty() {
             return Ok(Vec::new());

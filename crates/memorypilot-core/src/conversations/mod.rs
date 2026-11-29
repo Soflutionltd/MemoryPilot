@@ -111,19 +111,19 @@ pub fn sync(store: &mut ConversationStore, options: &SyncOptions) -> SyncReport 
 
     match cursor::default_store_path() {
         Some(path) => {
-            if let Err(error) = sync_cursor(store, &path, &mut report, &over_budget) {
+            if let Err(error) = crate::stages::time("cursor", || sync_cursor(store, &path, &mut report, &over_budget)) {
                 report.errors.push(error);
             }
         }
         // Cursor's store is gone: its conversations come from their archive.
         None => {
             if let Some(dir) = archive::default_dir().filter(|dir| dir.is_dir()) {
-                sync_archive(store, &dir, &mut report, &over_budget);
+                crate::stages::time("cursor archive", || sync_archive(store, &dir, &mut report, &over_budget));
             }
         }
     }
     if !over_budget(&mut report) {
-        sync_claude(store, &mut report, &over_budget);
+        crate::stages::time("claude", || sync_claude(store, &mut report, &over_budget));
     }
     report.elapsed_ms = started.elapsed().as_millis();
     store.record_sync(&report, chrono::Utc::now());
@@ -145,8 +145,11 @@ fn sync_cursor(
     report: &mut SyncReport,
     over_budget: &dyn Fn(&mut SyncReport) -> bool,
 ) -> Result<(), String> {
-    let conn = cursor::open(path)?;
-    let (mut composers, unreadable) = cursor::list_composers(&conn)?;
+    let (conn, (mut composers, unreadable)) = crate::stages::time("cursor list", || {
+        let conn = cursor::open(path)?;
+        let listed = cursor::list_composers(&conn)?;
+        Ok::<_, String>((conn, listed))
+    })?;
     if unreadable > 0 {
         report.skipped.push(format!("{} Cursor conversations could not be read and were left out", unreadable));
     }

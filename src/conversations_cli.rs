@@ -3,6 +3,7 @@
 use crate::protocol::{tool_error, tool_result};
 use memorypilot_core::conversations::{self, ConversationStore, SearchOptions, SyncOptions};
 use memorypilot_core::db::Database;
+use memorypilot_core::stages;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -290,7 +291,7 @@ fn refresh(store: &mut ConversationStore) -> EmbedAfterSearch {
     }
     *last = Some(Instant::now());
     drop(last);
-    conversations::sync(store, &SyncOptions { budget: Some(Duration::from_secs(3)) });
+    stages::time("catch-up", || conversations::sync(store, &SyncOptions { budget: Some(Duration::from_secs(3)) }));
     EmbedAfterSearch { due: true }
 }
 
@@ -313,7 +314,22 @@ impl Drop for EmbedAfterSearch {
     }
 }
 
+/// A search that takes this long says in the log where the time went.
+const SLOW_SEARCH: Duration = Duration::from_secs(2);
+/// Steps timed inside "catch-up" and "search".
+const NESTED_STEPS: [&str; 6] = ["cursor list", "cursor", "cursor archive", "claude", "query vector", "vector scan"];
+
 pub fn handle_find_conversation(db: &Database, args: &Value) -> Value {
+    let started = Instant::now();
+    let (answer, steps) = stages::collect(|| find_conversation(db, args));
+    // Durations only: the query may hold what the user would not want in a log.
+    if let Some(line) = stages::slow_line("find_conversation", started.elapsed(), SLOW_SEARCH, &steps, &NESTED_STEPS) {
+        eprintln!("[MemoryPilot] {}", line);
+    }
+    answer
+}
+
+fn find_conversation(db: &Database, args: &Value) -> Value {
     let text = |key: &str| {
         args.get(key)
             .and_then(Value::as_str)
@@ -329,7 +345,7 @@ pub fn handle_find_conversation(db: &Database, args: &Value) -> Value {
     // Bounds that keep offset + limit + 2 within `search::MAX_RESULTS`.
     let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(5).clamp(1, 20) as usize;
     let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0).min(200) as usize;
-    let mut store = match ConversationStore::open_default() {
+    let mut store = match stages::time("open index", ConversationStore::open_default) {
         Ok(store) => store,
         Err(error) => return tool_error(&error),
     };
@@ -355,7 +371,7 @@ pub fn handle_find_conversation(db: &Database, args: &Value) -> Value {
             vec![("file", reference.to_string()), ("url", reference.to_string())]
         };
         for (kind, value) in lookups {
-            let found = match store.by_reference(kind, &value, offset + limit + 1 + spare) {
+            let found = match stages::time("reference", || store.by_reference(kind, &value, offset + limit + 1 + spare)) {
                 Ok(found) => found,
                 Err(error) => return tool_error(&error),
             };
@@ -380,12 +396,14 @@ pub fn handle_find_conversation(db: &Database, args: &Value) -> Value {
             before: text("before"),
             use_vectors: true,
         };
-        match store.search(&options) {
+        match stages::time("search", || store.search(&options)) {
             Ok(found) => hits.extend(found.into_iter().map(|hit| json!(hit))),
             Err(error) => return tool_error(&error),
         }
         // A side note to the conversations: not worth the cross-encoder.
-        let related = memorypilot_core::reranking::without_cross_rerank(|| db.search(query, 3, text("project").as_deref(), None, None, None));
+        let related = stages::time("related memories", || {
+            memorypilot_core::reranking::without_cross_rerank(|| db.search(query, 3, text("project").as_deref(), None, None, None))
+        });
         if let Ok(memories) = related {
             related_memories = memories
                 .into_iter()
@@ -410,7 +428,7 @@ pub fn handle_find_conversation(db: &Database, args: &Value) -> Value {
     let note = page.is_empty().then_some(
         "Nothing found. This does not prove it never happened: a session may be missing from the index, or written in another language or with other words. Say it was not found, not that it does not exist.",
     );
-    let coverage_warnings = store.coverage_warnings(None, chrono::Utc::now());
+    let coverage_warnings = stages::time("coverage warnings", || store.coverage_warnings(None, chrono::Utc::now()));
     let body = json!({
         "conversations": page,
         "note": note,
