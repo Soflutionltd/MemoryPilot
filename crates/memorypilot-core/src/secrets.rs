@@ -439,17 +439,45 @@ impl Found {
     }
 }
 
-/// Masks written by an earlier pass: never redacted again.
+/// Masks written by an earlier pass: never redacted again. Only the exact
+/// form [`mask`] writes counts (an opening, a kind, a space, 4 lowercase
+/// hex digits and `]`, on one line): a bare opening typed in the text used
+/// to shield everything after it from redaction.
 fn masks(text: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut from = 0;
-    let next_open = |from: usize| [MASK_OPEN, LEGACY_MASK_OPEN].iter().filter_map(|open| text[from..].find(open).map(|i| from + i)).min();
-    while let Some(start) = next_open(from) {
-        let end = text[start..].find(']').map(|i| start + i + 1).unwrap_or(text.len());
-        ranges.push(start..end);
-        from = end;
+    let next_open = |from: usize| {
+        [MASK_OPEN, LEGACY_MASK_OPEN]
+            .iter()
+            .filter_map(|open| text[from..].find(open).map(|i| (from + i, open.len())))
+            .min()
+    };
+    while let Some((start, open_len)) = next_open(from) {
+        let body = &text[start + open_len..];
+        match mask_body_len(body, open_len == LEGACY_MASK_OPEN.len()) {
+            Some(len) => {
+                ranges.push(start..start + open_len + len);
+                from = start + open_len + len;
+            }
+            None => from = start + open_len,
+        }
     }
     ranges
+}
+
+/// Length of `<kind> <print>]` at the start of `body`, if that is what it
+/// holds. A mask written before v4.16.2 may come without its kind.
+fn mask_body_len(body: &str, legacy: bool) -> Option<usize> {
+    let is_print = |print: &str| print.len() == 4 && print.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    let kind_len = body.bytes().take_while(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_').count();
+    if kind_len > 0 && body[kind_len..].starts_with(' ') {
+        let print = body.get(kind_len + 1..kind_len + 5)?;
+        if is_print(print) && body[kind_len + 5..].starts_with(']') {
+            return Some(kind_len + 6);
+        }
+    }
+    let print = body.get(..4)?;
+    (legacy && is_print(print) && body[4..].starts_with(']')).then_some(5)
 }
 
 fn is_separator(c: char) -> bool {
@@ -1222,6 +1250,29 @@ pub(crate) mod tests {
         assert_eq!(last_mask_open(&out), out.find(MASK_OPEN));
         assert_eq!(last_mask_open("Ancien [secret masqué : x 1234]"), Some(7));
         assert_eq!(last_mask_open("sans masque"), None);
+    }
+
+    /// A mask opening that is not followed by a whole mask is plain text:
+    /// it used to stand for a mask up to the next `]` (or the end), and
+    /// whatever came after it was never redacted.
+    #[test]
+    fn a_false_mask_opening_does_not_shield_what_follows() {
+        let value = format!("ghp_{}", fake(36, 50));
+        for opening in [MASK_OPEN, LEGACY_MASK_OPEN] {
+            for text in [
+                format!("note {}oops\ntoken {}", opening, value),
+                format!("note {}github_token zzzz] token {}", opening, value),
+                format!("{}github_token a1b2 token {} ]", opening, value),
+            ] {
+                let out = redact(&text);
+                assert!(!out.contains(&value), "leaked after a false opening: {}", out);
+                assert!(out.contains(&mask("github_token", &value)), "{}", out);
+            }
+        }
+        // A real mask stays one, the value after it is masked.
+        let real = format!("{} then {}", mask("github_token", "old"), value);
+        let out = redact(&real);
+        assert!(out.starts_with(&mask("github_token", "old")) && !out.contains(&value), "{}", out);
     }
 
     #[test]
