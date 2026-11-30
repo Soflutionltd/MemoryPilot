@@ -394,6 +394,40 @@ impl GraphStore for Database {
     }
 }
 
+/// What SQLite's `lower()` makes of the values a lowercased `word` stands
+/// for. It folds ASCII letters only: "Éclair" stays "Éclair", and a word
+/// lowercased by Rust ("éclair") never equalled it, so an entity written
+/// with an accented capital was never related to anything. Each letter
+/// outside ASCII is therefore tried in both cases. Words with more than
+/// four of them keep two forms, as typed and with a capital first letter.
+fn stored_forms(word: &str) -> Vec<String> {
+    let capital = |c: char| -> Option<char> {
+        let mut upper = c.to_uppercase();
+        match (upper.next(), upper.next()) {
+            (Some(upper), None) if upper != c && !upper.is_ascii() => Some(upper),
+            _ => None,
+        }
+    };
+    let foldable: Vec<usize> = word.chars().enumerate().filter(|(_, c)| capital(*c).is_some()).map(|(index, _)| index).collect();
+    let with_capitals = |chosen: &[usize]| -> String {
+        word.chars().enumerate().map(|(index, c)| if chosen.contains(&index) { capital(c).unwrap_or(c) } else { c }).collect()
+    };
+    if foldable.len() > 4 {
+        let first: Vec<usize> = foldable.iter().copied().filter(|index| *index == 0).collect();
+        let mut forms = vec![word.to_string()];
+        if !first.is_empty() {
+            forms.push(with_capitals(&first));
+        }
+        return forms;
+    }
+    (0..1usize << foldable.len())
+        .map(|mask| {
+            let chosen: Vec<usize> = foldable.iter().enumerate().filter(|(bit, _)| mask & (1 << bit) != 0).map(|(_, index)| *index).collect();
+            with_capitals(&chosen)
+        })
+        .collect()
+}
+
 fn placeholders(count: usize) -> String {
     (1..=count).map(|i| format!("?{}", i)).collect::<Vec<_>>().join(",")
 }
@@ -536,16 +570,20 @@ impl RecallStore for Database {
     /// 0.02 ms with them). The order is the one those scans gave, by value,
     /// now asked for: the same terms come back.
     fn related_terms(&self, word: &str) -> Vec<String> {
+        let forms = stored_forms(word);
+        let marks = placeholders(forms.len());
         let mut terms = Vec::new();
         for sql in [
-            "SELECT DISTINCT object FROM knowledge_triples WHERE lower(subject) = ?1 AND valid_to IS NULL ORDER BY object LIMIT 3",
-            "SELECT DISTINCT subject FROM knowledge_triples WHERE lower(object) = ?1 AND valid_to IS NULL ORDER BY subject LIMIT 3",
-            "SELECT DISTINCT b.entity_value FROM memory_entities a \
-             JOIN memory_entities b ON a.memory_id = b.memory_id AND a.entity_value != b.entity_value \
-             WHERE lower(a.entity_value) = ?1 ORDER BY b.entity_value LIMIT 4",
+            format!("SELECT DISTINCT object FROM knowledge_triples WHERE lower(subject) IN ({marks}) AND valid_to IS NULL ORDER BY object LIMIT 3"),
+            format!("SELECT DISTINCT subject FROM knowledge_triples WHERE lower(object) IN ({marks}) AND valid_to IS NULL ORDER BY subject LIMIT 3"),
+            format!(
+                "SELECT DISTINCT b.entity_value FROM memory_entities a \
+                 JOIN memory_entities b ON a.memory_id = b.memory_id AND a.entity_value != b.entity_value \
+                 WHERE lower(a.entity_value) IN ({marks}) ORDER BY b.entity_value LIMIT 4"
+            ),
         ] {
-            if let Ok(mut stmt) = self.conn.prepare(sql) {
-                if let Ok(rows) = stmt.query_map(params![word], |r| r.get::<_, String>(0)) {
+            if let Ok(mut stmt) = self.conn.prepare(&sql) {
+                if let Ok(rows) = stmt.query_map(rusqlite::params_from_iter(forms.iter()), |r| r.get::<_, String>(0)) {
                     terms.extend(rows.flatten());
                 }
             }

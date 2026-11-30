@@ -1094,6 +1094,16 @@ fn related_terms_are_read_through_an_index_and_come_first_by_value() {
             .expect("entity");
     }
     assert_eq!(db.related_terms("svelte"), ["Cloudflare", "Tailwind", "better-auth", "resend"], "four at most, first by value");
+    // SQLite lowers ASCII letters only: a name with an accented capital is
+    // found by the word as it is typed, in lowercase.
+    for value in ["Éclair", "ÉCOLE", "Zèbre"] {
+        db.conn
+            .execute("INSERT INTO memory_entities (memory_id, entity_kind, entity_value) VALUES ('m1', 'component', ?1)", params![value])
+            .expect("entity");
+    }
+    assert_eq!(db.related_terms("éclair").first().map(String::as_str), Some("Cloudflare"), "« Éclair » is the entity « éclair » names");
+    assert!(!db.related_terms("école").is_empty(), "all capitals too");
+    assert!(!db.related_terms("zèbre").is_empty(), "an accent inside the word changes nothing");
     assert!(db.related_terms("absent").is_empty());
     let plan: Vec<String> = db
         .conn
