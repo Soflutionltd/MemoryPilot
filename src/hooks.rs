@@ -734,7 +734,11 @@ impl IngestLock {
     }
 
     fn acquire(transcript: &str) -> Option<IngestLock> {
-        let path = Self::path(transcript);
+        Self::acquire_at(Self::path(transcript))
+    }
+
+    /// Waits for the lock at `path` (up to `INGEST_LOCK_WAIT_SECS`).
+    fn acquire_at(path: PathBuf) -> Option<IngestLock> {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(INGEST_LOCK_WAIT_SECS);
         loop {
             if std::fs::OpenOptions::new().write(true).create_new(true).open(&path).is_ok() {
@@ -788,21 +792,50 @@ fn state_key(transcript: &str) -> String {
     transcript.to_string()
 }
 
-fn load_state() -> HashMap<String, usize> {
-    std::fs::read_to_string(hook_path(memorypilot_core::layout::Area::State, STATE_FILE))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+fn state_path() -> PathBuf {
+    hook_path(memorypilot_core::layout::Area::State, STATE_FILE)
 }
 
-fn save_state(state: &HashMap<String, usize>) {
-    if let Ok(serialized) = serde_json::to_string_pretty(state) {
-        let path = hook_path(memorypilot_core::layout::Area::State, STATE_FILE);
-        let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, serialized).is_ok() {
-            let _ = std::fs::rename(tmp, path);
+/// The cursor of every transcript. A file that does not parse is moved
+/// aside (`<file>.corrupt-<time>`) and said through `note`: reading it as
+/// an empty table set every cursor back to zero without a word.
+fn load_state_at(path: &Path, note: &dyn Fn(&str)) -> Result<HashMap<String, usize>, String> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
+        Err(error) => return Err(format!("read {}: {}", path.display(), error)),
+    };
+    match serde_json::from_str(&raw) {
+        Ok(state) => Ok(state),
+        Err(error) => {
+            let aside = path.with_extension(format!("json.corrupt-{}", chrono::Local::now().format("%Y%m%d-%H%M%S%.3f")));
+            std::fs::rename(path, &aside).map_err(|e| format!("{} is corrupt ({}) and could not be moved aside: {}", path.display(), error, e))?;
+            note(&format!(
+                "ingest state {} is corrupt ({}): kept as {}, every transcript starts over (duplicates are merged)",
+                path.display(),
+                error,
+                aside.display()
+            ));
+            Ok(HashMap::new())
         }
     }
+}
+
+/// Sets the cursor of `key` in the state file. The file is shared by every
+/// transcript while each ingest holds only its transcript's lock: the read,
+/// change and write happen under `lock` so that two ingests do not lose
+/// each other's cursor, and the temporary file is this process's own.
+fn save_cursor_at(path: &Path, lock: &Path, key: &str, cursor: usize, note: &dyn Fn(&str)) -> Result<(), String> {
+    let _guard = IngestLock::acquire_at(lock.to_path_buf()).ok_or_else(|| format!("{} stays locked", lock.display()))?;
+    let mut state = load_state_at(path, note)?;
+    state.insert(key.to_string(), cursor);
+    let serialized = serde_json::to_string_pretty(&state).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, serialized).map_err(|e| format!("write {}: {}", tmp.display(), e))?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("replace {}: {}", path.display(), e)
+    })
 }
 
 /// Chunks ingested per hook run. A long backlog (first run on an old
@@ -836,9 +869,10 @@ fn ingest_new_lines(transcript: &str, conversation: &str, root: &str) -> Result<
         .map_err(|e| format!("read '{}': {}", transcript, e))?;
     let lines: Vec<&str> = raw.lines().collect();
 
-    let mut state = load_state();
+    let state_file = state_path();
+    let state_lock = state_file.with_extension("lock");
     let key = state_key(transcript);
-    let already = state.get(&key).copied().unwrap_or(0).min(lines.len());
+    let already = load_state_at(&state_file, &log)?.get(&key).copied().unwrap_or(0).min(lines.len());
     if already == lines.len() {
         return Ok("nothing new".into());
     }
@@ -879,8 +913,7 @@ fn ingest_new_lines(transcript: &str, conversation: &str, root: &str) -> Result<
             skipped += report.distilled_skipped;
         }
         cursor = end;
-        state.insert(key.clone(), cursor);
-        save_state(&state);
+        save_cursor_at(&state_file, &state_lock, &key, cursor, &log)?;
     }
     Ok(format!(
         "project={} lines={}..{}{} candidates={} added={} merged={} skipped={}",
@@ -1465,6 +1498,50 @@ mod tests {
         let config = read_json_or(&codex, json!({})).expect("codex hooks");
         let events: Vec<&String> = config["hooks"].as_object().expect("hooks").keys().collect();
         assert_eq!(events, ["SessionStart"], "Codex sessions are not indexed and get no per-prompt recall");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The ingest state is one file for every transcript: concurrent ingests
+    /// of different transcripts lost each other's cursor (and shared one
+    /// temporary file), and a corrupt file reset every cursor silently.
+    #[test]
+    fn ingest_cursors_survive_concurrent_writers_and_a_corrupt_file() {
+        let dir = std::env::temp_dir().join(format!("mp-ingest-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join(STATE_FILE);
+        let lock = dir.join("state.lock");
+        let quiet = |_: &str| {};
+
+        let writers: Vec<_> = (0..8)
+            .map(|writer| {
+                let (path, lock) = (path.clone(), lock.clone());
+                std::thread::spawn(move || {
+                    for cursor in 1..=25 {
+                        save_cursor_at(&path, &lock, &format!("transcript-{writer}"), cursor, &|_: &str| {}).expect("save");
+                    }
+                })
+            })
+            .collect();
+        for writer in writers {
+            writer.join().expect("writer");
+        }
+        let state = load_state_at(&path, &quiet).expect("state");
+        assert_eq!(state.len(), 8, "a cursor was lost: {state:?}");
+        assert!(state.values().all(|cursor| *cursor == 25), "{state:?}");
+
+        std::fs::write(&path, "{\"transcript-0\": 4").expect("corrupt");
+        let notes = std::sync::Mutex::new(Vec::new());
+        let state = load_state_at(&path, &|note: &str| notes.lock().unwrap().push(note.to_string())).expect("read");
+        assert!(state.is_empty());
+        assert_eq!(notes.lock().unwrap().len(), 1, "the reset is said");
+        let kept: Vec<String> = std::fs::read_dir(&dir)
+            .expect("list")
+            .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+            .filter(|name| name.contains(".corrupt-"))
+            .collect();
+        assert_eq!(kept.len(), 1, "the corrupt file is kept aside");
+        assert_eq!(std::fs::read_to_string(dir.join(&kept[0])).expect("kept"), "{\"transcript-0\": 4");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
