@@ -131,6 +131,7 @@ fn sync_cursor(
     over_budget: &dyn Fn(&mut SyncReport) -> bool,
 ) -> Result<(), String> {
     let conn = cursor::open(path)?;
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let mut composers = cursor::list_composers(&conn)?;
     // Main conversations first, so sub-agents attach to a titled row.
     composers.sort_by_key(|c| c.conversation.origin_id != c.conversation.root_id);
@@ -140,7 +141,12 @@ fn sync_cursor(
         }
         report.origins_checked += 1;
         let source = &composer.conversation;
+        let is_main = source.origin_id == source.root_id;
         if store.origin_version(&source.origin_id)?.as_deref() == Some(source.version.as_str()) {
+            // Read before and nothing in it: opened, never written in.
+            if is_main && store.seen_hashes(&source.origin_id)?.is_empty() {
+                store.forget_silent_days(&source.root_id, &Default::default(), &today)?;
+            }
             continue;
         }
         let ids = cursor::bubble_ids(&conn, &source.origin_id)?;
@@ -164,9 +170,13 @@ fn sync_cursor(
             .collect();
         all_seen.sort_unstable();
         all_seen.dedup();
-        let is_main = source.origin_id == source.root_id;
         report.messages_written += store.apply(source, is_main, &messages, &all_seen)?;
         report.origins_updated += 1;
+        // Cursor notes a session when the window opens: one where nothing
+        // was ever written is not a conversation the index lost.
+        if is_main && ids.is_empty() {
+            store.forget_silent_days(&source.root_id, &Default::default(), &today)?;
+        }
     }
     Ok(())
 }
@@ -425,6 +435,49 @@ mod tests {
         let mut again = SyncReport::default();
         sync_claude_roots(&mut store, &[dir.join("projects")], &mut again, &|_| false);
         assert_eq!((again.origins_checked, again.origins_updated), (2, 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Cursor notes a session as soon as its window opens. One that was
+    /// never written in used to be reported as a day lost by the index.
+    #[test]
+    fn an_empty_cursor_window_is_not_reported_as_lost() {
+        let dir = std::env::temp_dir().join(format!("mp-empty-cursor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cursor_path = dir.join("state.vscdb");
+        {
+            let cursor = rusqlite::Connection::open(&cursor_path).unwrap();
+            cursor.execute_batch("CREATE TABLE cursorDiskKV (key TEXT UNIQUE ON CONFLICT REPLACE, value BLOB)").unwrap();
+            for (id, at) in [("empty", 1795195628061i64), ("busy", 1795195628061)] {
+                let data = serde_json::json!({ "composerId": id, "createdAt": at, "lastUpdatedAt": at + 1 });
+                cursor
+                    .execute("INSERT INTO cursorDiskKV (key, value) VALUES (?1, ?2)", rusqlite::params![format!("composerData:{}", id), data.to_string()])
+                    .unwrap();
+            }
+            cursor
+                .execute("INSERT INTO cursorDiskKV (key, value) VALUES ('bubbleId:busy:b1', '{}')", [])
+                .unwrap();
+        }
+        let mut store = ConversationStore::open(&dir.join("conversations.db")).unwrap();
+        let day = chrono::DateTime::parse_from_rfc3339("2026-11-20T17:27:08Z").unwrap().with_timezone(&chrono::Utc);
+        store.record_activity("empty", "cursor", None, day).unwrap();
+        store.record_activity("busy", "cursor", None, day).unwrap();
+        let days = |store: &ConversationStore| -> Vec<String> {
+            let mut statement = store.conn.prepare("SELECT conversation_id FROM activity ORDER BY 1").unwrap();
+            statement.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+
+        let mut report = SyncReport::default();
+        sync_cursor(&mut store, &cursor_path, &mut report, &|_| false).unwrap();
+        assert_eq!(days(&store), ["busy"], "a window with bubbles may still hold a lost day");
+
+        // A window read before this fix, unchanged since, is cleared too.
+        store.record_activity("empty", "cursor", None, day).unwrap();
+        let mut again = SyncReport::default();
+        sync_cursor(&mut store, &cursor_path, &mut again, &|_| false).unwrap();
+        assert_eq!(again.origins_updated, 0);
+        assert_eq!(days(&store), ["busy"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
