@@ -13,6 +13,8 @@ use rusqlite::{params, OptionalExtension};
 
 /// Traces older than this are dropped.
 const KEPT_DAYS: i64 = 90;
+/// Syncs with the same outcome share one line of the log this long.
+const SAME_OUTCOME_HOURS: i64 = 1;
 /// A session seen running is expected in the index after this long: it
 /// is indexed when it ends, or at the next search.
 const INDEXING_DELAY_HOURS: i64 = 6;
@@ -81,6 +83,27 @@ impl ConversationStore {
     pub fn record_sync(&self, report: &SyncReport, now: Now) {
         let left_out: Vec<&String> = report.errors.iter().chain(report.skipped.iter()).collect();
         let errors = (!left_out.is_empty()).then(|| left_out.iter().map(|line| line.as_str()).collect::<Vec<_>>().join(" | "));
+        // An index kept up every few seconds syncs thousands of times a
+        // day: syncs with the same outcome share one line per hour, which
+        // counts what they read and keeps the longest of them.
+        let since = (now - chrono::Duration::hours(SAME_OUTCOME_HOURS)).to_rfc3339();
+        let merged = self.conn.execute(
+            "UPDATE sync_log SET origins_checked = ?1, origins_updated = origins_updated + ?2,
+                    messages_written = messages_written + ?3, elapsed_ms = MAX(elapsed_ms, ?4)
+             WHERE id = (SELECT MAX(id) FROM sync_log) AND errors IS ?5 AND timed_out = ?6 AND at > ?7",
+            params![
+                report.origins_checked as i64,
+                report.origins_updated as i64,
+                report.messages_written as i64,
+                report.elapsed_ms as i64,
+                errors,
+                report.timed_out,
+                since
+            ],
+        );
+        if merged.is_ok_and(|lines| lines > 0) {
+            return;
+        }
         let _ = self.conn.execute(
             "INSERT INTO sync_log (at, origins_checked, origins_updated, messages_written, errors, timed_out, elapsed_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -269,6 +292,31 @@ mod tests {
 
     fn at(day: &str) -> Now {
         chrono::DateTime::parse_from_rfc3339(&format!("{}T12:00:00Z", day)).unwrap().with_timezone(&chrono::Utc)
+    }
+
+    #[test]
+    fn syncs_with_the_same_outcome_share_one_line_an_hour() {
+        let (store, dir) = store("quiet");
+        let lines = |store: &ConversationStore| -> Vec<(i64, i64, i64, bool)> {
+            let mut statement = store.conn.prepare("SELECT origins_updated, messages_written, elapsed_ms, errors IS NOT NULL FROM sync_log ORDER BY id").unwrap();
+            statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))).unwrap().map(Result::unwrap).collect()
+        };
+        let noon = at("2026-11-18");
+        let after = |seconds: i64| noon + chrono::Duration::seconds(seconds);
+        let read = |messages: usize, elapsed_ms: u128| SyncReport { origins_updated: 1, messages_written: messages, elapsed_ms, ..SyncReport::default() };
+        let failed = SyncReport { errors: vec!["Cursor store open: locked".to_string()], ..SyncReport::default() };
+        store.record_sync(&read(0, 300), noon);
+        store.record_sync(&read(5, 900), after(10));
+        store.record_sync(&read(2, 400), after(20));
+        assert_eq!(lines(&store), [(3, 7, 900, false)], "what was read is counted, the longest sync is kept");
+        store.record_sync(&failed, after(30));
+        store.record_sync(&failed, after(40));
+        store.record_sync(&read(1, 200), after(50));
+        assert_eq!(lines(&store), [(3, 7, 900, false), (0, 0, 0, true), (1, 1, 200, false)], "an error has its line when it appears, and so has its end");
+        store.record_sync(&read(4, 100), after(50 + 3_600));
+        assert_eq!(lines(&store).len(), 4, "an hour later a new line says the index is still synced");
+        assert_eq!(lines(&store)[3], (1, 4, 100, false));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

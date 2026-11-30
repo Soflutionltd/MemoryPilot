@@ -131,6 +131,15 @@ pub fn start_http_server(_db: Arc<crate::db::Database>, port: u16) {
         }
     }
 
+    // The server of the installation keeps the conversation index current,
+    // so that a search does not wait to bring it up to date.
+    if !on_another_database && !memorypilot_core::conversations::keeper::disabled() {
+        let started = memorypilot_core::conversations::store::default_path().and_then(memorypilot_core::conversations::keeper::start);
+        if let Err(error) = started {
+            eprintln!("[MemoryPilot] {}", error);
+        }
+    }
+
     eprintln!(
         "[MemoryPilot] HTTP server listening on http://127.0.0.1:{}",
         actual_port

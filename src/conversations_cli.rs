@@ -1,7 +1,7 @@
 //! Command-line entry points for the conversation index.
 
 use crate::protocol::{tool_error, tool_result};
-use memorypilot_core::conversations::{self, ConversationStore, SearchOptions, SyncOptions};
+use memorypilot_core::conversations::{self, keeper, ConversationStore, SearchOptions, Sources, SyncOptions};
 use memorypilot_core::db::Database;
 use memorypilot_core::stages;
 use serde::Deserialize;
@@ -32,7 +32,7 @@ pub fn run_index(args: &[String]) {
             }
         }
     }
-    let report = conversations::sync(&mut store, &SyncOptions { budget: None });
+    let report = conversations::sync(&mut store, &SyncOptions { budget: None, sources: Sources::ALL });
     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
     // A conversation belongs to the project of its folder or repository,
     // whatever the folder is called today.
@@ -282,8 +282,12 @@ pub fn run_benchmark(args: &[String]) {
 /// budget: the conversation the user is in right now keeps changing,
 /// and a full catch-up belongs to `--index-conversations`. The vectors of
 /// what it read are computed once the search that holds the returned
-/// guard has answered, whatever its answer.
+/// guard has answered, whatever its answer. Nothing to do in a server
+/// that keeps the index current by itself.
 fn refresh(store: &mut ConversationStore) -> EmbedAfterSearch {
+    if keeper::state() != keeper::State::Off {
+        return EmbedAfterSearch { due: false };
+    }
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let Ok(mut last) = LAST.lock() else { return EmbedAfterSearch { due: false } };
     if last.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
@@ -291,8 +295,16 @@ fn refresh(store: &mut ConversationStore) -> EmbedAfterSearch {
     }
     *last = Some(Instant::now());
     drop(last);
-    stages::time("catch-up", || conversations::sync(store, &SyncOptions { budget: Some(Duration::from_secs(3)) }));
+    stages::time("catch-up", || conversations::sync(store, &SyncOptions { budget: Some(Duration::from_secs(3)), sources: Sources::ALL }));
     EmbedAfterSearch { due: true }
+}
+
+/// Said with the answer while the server is still reading what was said
+/// since it last ran: the search did not wait for it.
+fn catching_up_warning() -> Option<String> {
+    (keeper::state() == keeper::State::CatchingUp).then(|| {
+        "The conversation index is being brought up to date right now: the most recent conversations may be missing from this answer. Search again in a moment before concluding something is not there.".to_string()
+    })
 }
 
 /// Starts the vectors of the new messages when the search ends: the
@@ -428,7 +440,8 @@ fn find_conversation(db: &Database, args: &Value) -> Value {
     let note = page.is_empty().then_some(
         "Nothing found. This does not prove it never happened: a session may be missing from the index, or written in another language or with other words. Say it was not found, not that it does not exist.",
     );
-    let coverage_warnings = stages::time("coverage warnings", || store.coverage_warnings(None, chrono::Utc::now()));
+    let mut coverage_warnings = stages::time("coverage warnings", || store.coverage_warnings(None, chrono::Utc::now()));
+    coverage_warnings.extend(catching_up_warning());
     let body = json!({
         "conversations": page,
         "note": note,
@@ -527,7 +540,8 @@ pub fn handle_search_in_conversation(args: &Value) -> Value {
             let note = messages.is_empty().then_some(
                 "No message matches. The index keeps each request, the answers and longer drafts of the agent and its actions: try other words or the other language before concluding it is not there.",
             );
-            let coverage_warnings = store.coverage_warnings(Some(conversation_id), chrono::Utc::now());
+            let mut coverage_warnings = store.coverage_warnings(Some(conversation_id), chrono::Utc::now());
+            coverage_warnings.extend(catching_up_warning());
             tool_result(&compact_json(json!({
                 "conversation_id": conversation_id,
                 "messages": messages,

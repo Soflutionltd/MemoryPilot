@@ -13,6 +13,7 @@ pub mod claude;
 pub mod coverage;
 pub mod cursor;
 pub mod imported;
+pub mod keeper;
 pub mod search;
 pub mod store;
 pub mod submissions;
@@ -83,6 +84,21 @@ pub struct SyncReport {
 
 pub struct SyncOptions {
     pub budget: Option<Duration>,
+    pub sources: Sources,
+}
+
+/// The sources a sync reads. One left out is not opened at all: its
+/// conversations stay as they are in the index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sources {
+    /// Cursor's store, or the archive of its conversations.
+    pub cursor: bool,
+    /// Claude Code and Claude desktop agent sessions.
+    pub claude: bool,
+}
+
+impl Sources {
+    pub const ALL: Sources = Sources { cursor: true, claude: true };
 }
 
 /// Brings the index up to date with every source. Unchanged origins cost
@@ -109,20 +125,22 @@ pub fn sync(store: &mut ConversationStore, options: &SyncOptions) -> SyncReport 
         over
     };
 
-    match cursor::default_store_path() {
-        Some(path) => {
-            if let Err(error) = crate::stages::time("cursor", || sync_cursor(store, &path, &mut report, &over_budget)) {
-                report.errors.push(error);
+    if options.sources.cursor {
+        match cursor::default_store_path() {
+            Some(path) => {
+                if let Err(error) = crate::stages::time("cursor", || sync_cursor(store, &path, &mut report, &over_budget)) {
+                    report.errors.push(error);
+                }
             }
-        }
-        // Cursor's store is gone: its conversations come from their archive.
-        None => {
-            if let Some(dir) = archive::default_dir().filter(|dir| dir.is_dir()) {
-                crate::stages::time("cursor archive", || sync_archive(store, &dir, &mut report, &over_budget));
+            // Cursor's store is gone: its conversations come from their archive.
+            None => {
+                if let Some(dir) = archive::default_dir().filter(|dir| dir.is_dir()) {
+                    crate::stages::time("cursor archive", || sync_archive(store, &dir, &mut report, &over_budget));
+                }
             }
         }
     }
-    if !over_budget(&mut report) {
+    if options.sources.claude && !over_budget(&mut report) {
         crate::stages::time("claude", || sync_claude(store, &mut report, &over_budget));
     }
     report.elapsed_ms = started.elapsed().as_millis();
