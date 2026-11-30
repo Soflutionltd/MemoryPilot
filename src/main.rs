@@ -13,6 +13,7 @@ mod http;
 mod migrate_layout;
 mod plugins;
 mod protocol;
+mod service;
 mod tools;
 mod auto_update;
 mod update;
@@ -573,6 +574,7 @@ fn run_http_server(port: u16) {
     db::set_secret_reveal(reveal);
     db::set_remote_server(true);
     active_session::set_remote_server();
+    service::keep_interactive();
     let db_arc = std::sync::Arc::new(db);
     http::start_http_server(db_arc, port);
 }
