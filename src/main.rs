@@ -389,6 +389,7 @@ fn run_mcp_server() {
         }
     };
     tools::init_tools_profile(&db);
+    conversations_cli::keep_index_current();
     db::set_secret_reveal(std::env::var("MEMORYPILOT_SECRETS").is_ok_and(|v| v.trim() == "reveal"));
     db.warm_vault_key();
     match db.seal_pending_credentials() {

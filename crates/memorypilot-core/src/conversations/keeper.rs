@@ -5,8 +5,15 @@
 //! last search or session end. A server that stays up looks at the
 //! sources every few seconds instead, and reads the one that changed:
 //! the search finds the index current and answers at once.
+//!
+//! Every server that stays up offers to do it (the `--http` one, and the
+//! stdio one each agent session starts), and one does: the keeper holds a
+//! lock beside the index for as long as it lives, and writes there what
+//! it last saw, for the searches of the other processes. When it exits,
+//! the next server to look takes over.
 
 use super::{claude, cursor, ConversationStore, Sources, SyncOptions, SyncReport};
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -81,10 +88,67 @@ impl Drop for Syncing<'_> {
     }
 }
 
+fn beside(index: &Path, suffix: &str) -> PathBuf {
+    let mut name = index.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// Held by the one process that keeps this index, until it exits.
+fn lock_path(index: &Path) -> PathBuf {
+    beside(index, ".keeper.lock")
+}
+
+/// What the keeper last said of the index, for the other processes.
+fn beat_path(index: &Path) -> PathBuf {
+    beside(index, ".keeper")
+}
+
+/// The lock on the keeping of `index`, or `None` while another process
+/// holds it. The system frees it when its holder exits, however it exits.
+fn hold(index: &Path) -> Result<Option<File>, String> {
+    let path = lock_path(index);
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|error| format!("{}: {}", path.display(), error))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(format!("{}: {}", path.display(), error)),
+    }
+}
+
+const SAID_CURRENT: &str = "current";
+const SAID_CATCHING_UP: &str = "catching-up";
+const SAID_OFF: &str = "off";
+
+/// What the keeper of `index`, in whichever process it runs, last said of
+/// it. A word older than `trusted_for` is the word of a keeper that stopped.
+fn said(index: &Path, trusted_for: Duration) -> State {
+    let beat = beat_path(index);
+    let recent = std::fs::metadata(&beat)
+        .and_then(|meta| meta.modified())
+        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < trusted_for));
+    if !recent {
+        return State::Off;
+    }
+    match std::fs::read_to_string(&beat).as_deref().map(str::trim) {
+        Ok(SAID_CURRENT) => State::Current,
+        Ok(SAID_CATCHING_UP) => State::CatchingUp,
+        _ => State::Off,
+    }
+}
+
 /// One look after the other: remembers what the sources were at the last
 /// sync that went through.
 struct Looker {
     upkeep: Arc<Upkeep>,
+    /// Where the state is written for the other processes.
+    beat: Option<PathBuf>,
+    beat_error: Option<String>,
     synced: Option<(Seen, Instant)>,
     failed_at: Option<Instant>,
     last_error: Option<String>,
@@ -94,12 +158,39 @@ struct Looker {
 
 impl Looker {
     fn new(upkeep: Arc<Upkeep>) -> Self {
-        Self { upkeep, synced: None, failed_at: None, last_error: None, sync_at_least_every: SYNC_AT_LEAST_EVERY, retry_after: RETRY_AFTER }
+        Self { upkeep, beat: None, beat_error: None, synced: None, failed_at: None, last_error: None, sync_at_least_every: SYNC_AT_LEAST_EVERY, retry_after: RETRY_AFTER }
+    }
+
+    /// Writes the state for the searches of the other processes. Written
+    /// at every look: its date says the keeper is still looking.
+    fn say(&mut self) {
+        let Some(beat) = &self.beat else { return };
+        let word = match self.upkeep.state() {
+            State::Current => SAID_CURRENT,
+            State::CatchingUp => SAID_CATCHING_UP,
+            State::Off => SAID_OFF,
+        };
+        match std::fs::write(beat, word) {
+            Ok(()) => self.beat_error = None,
+            Err(error) => {
+                let error = format!("{}: {}", beat.display(), error);
+                // Once per error: the other processes then catch up by themselves.
+                if self.beat_error.as_deref() != Some(error.as_str()) {
+                    eprintln!("[MemoryPilot] state of the conversation index not written: {}", error);
+                    self.beat_error = Some(error);
+                }
+            }
+        }
     }
 
     /// `seen` is what the sources are now. Syncs the ones that differ
     /// from what was last read, or all of them when the last sync is old.
     fn look(&mut self, seen: Seen, sync: impl FnOnce(Sources) -> Result<SyncReport, String>) {
+        self.read(seen, sync);
+        self.say();
+    }
+
+    fn read(&mut self, seen: Seen, sync: impl FnOnce(Sources) -> Result<SyncReport, String>) {
         if self.failed_at.is_some_and(|at| at.elapsed() < self.retry_after) {
             return;
         }
@@ -114,7 +205,9 @@ impl Looker {
             return;
         }
         self.upkeep.syncing.store(true, Ordering::Release);
-        let _syncing = Syncing(&self.upkeep.syncing);
+        self.say();
+        let upkeep = Arc::clone(&self.upkeep);
+        let _syncing = Syncing(&upkeep.syncing);
         let error = match sync(changed) {
             Ok(report) if report.errors.is_empty() => None,
             Ok(report) => Some(report.errors.join(" | ")),
@@ -203,7 +296,15 @@ fn sync_index(path: &Path, sources: Sources) -> Result<SyncReport, String> {
     Ok(report)
 }
 
-static UPKEEP: OnceLock<Arc<Upkeep>> = OnceLock::new();
+/// The keeping of the index, as this process sees it.
+struct Keeping {
+    index: PathBuf,
+    upkeep: Arc<Upkeep>,
+    /// Whether this process is the one that keeps the index.
+    holding: AtomicBool,
+}
+
+static KEEPING: OnceLock<Arc<Keeping>> = OnceLock::new();
 
 /// `MEMORYPILOT_CONVERSATIONS_WATCH=off` leaves the index to the searches
 /// and the session hooks, as before.
@@ -213,27 +314,58 @@ pub fn disabled() -> bool {
         .unwrap_or(false)
 }
 
-/// What a search of this process can expect of the index.
+/// What a search of this process can expect of the index: what this
+/// process knows when it keeps the index, what the keeper wrote otherwise.
 pub fn state() -> State {
-    UPKEEP.get().map_or(State::Off, |upkeep| upkeep.state())
+    match KEEPING.get() {
+        Some(keeping) if keeping.holding.load(Ordering::Acquire) => keeping.upkeep.state(),
+        Some(keeping) => said(&keeping.index, TRUSTED_FOR),
+        None => super::store::default_path().map_or(State::Off, |index| said(&index, TRUSTED_FOR)),
+    }
 }
 
-/// Keeps the index at `path` current on a thread of its own, for as long
-/// as the process lives. Once per process. An index that does not exist
-/// yet is left to the first search or to `--index-conversations`: a
-/// server does not start reading every conversation unasked.
+/// Offers to keep the index at `path` current, on a thread of its own and
+/// for as long as the process lives: it does so when no other process
+/// does, and takes over when that one exits. Once per process. An index
+/// that does not exist yet is left to the first search or to
+/// `--index-conversations`: a server does not start reading every
+/// conversation unasked.
 pub fn start(path: PathBuf) -> Result<(), String> {
-    let upkeep = Arc::new(Upkeep::new());
-    if UPKEEP.set(Arc::clone(&upkeep)).is_err() {
+    let keeping = Arc::new(Keeping { index: path, upkeep: Arc::new(Upkeep::new()), holding: AtomicBool::new(false) });
+    if KEEPING.set(Arc::clone(&keeping)).is_err() {
         return Err("The conversation index is already kept up in this process".to_string());
     }
     std::thread::Builder::new()
         .name("mp-conversation-keeper".to_string())
         .spawn(move || {
-            let mut looker = Looker::new(upkeep);
+            let index = keeping.index.as_path();
+            let mut looker = Looker::new(Arc::clone(&keeping.upkeep));
+            looker.beat = Some(beat_path(index));
+            let mut held = None;
+            let mut lock_error: Option<String> = None;
             loop {
-                if path.exists() {
-                    looker.look(look_at_sources(), |sources| sync_index(&path, sources));
+                if held.is_none() {
+                    match hold(index) {
+                        Ok(Some(lock)) => {
+                            // Taken over from a keeper that just exited: the
+                            // index is as current as that one left it.
+                            if said(index, TRUSTED_FOR) == State::Current {
+                                keeping.upkeep.mark_current();
+                            }
+                            held = Some(lock);
+                            keeping.holding.store(true, Ordering::Release);
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            if lock_error.as_deref() != Some(error.as_str()) {
+                                eprintln!("[MemoryPilot] conversation index not kept up by this process: {}", error);
+                                lock_error = Some(error);
+                            }
+                        }
+                    }
+                }
+                if held.is_some() && index.exists() {
+                    looker.look(look_at_sources(), |sources| sync_index(index, sources));
                 }
                 std::thread::sleep(LOOK_EVERY);
             }
@@ -335,6 +467,45 @@ mod tests {
             Ok(SyncReport::default())
         });
         assert_eq!(read, [Sources::ALL, CLAUDE_ONLY, Sources::ALL]);
+    }
+
+    fn fresh_index(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mp-keeper-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("conversations.db")
+    }
+
+    #[test]
+    fn one_keeper_at_a_time_and_the_next_takes_over_when_it_goes() {
+        let index = fresh_index("lock");
+        let first = hold(&index).unwrap().expect("nobody keeps this index yet");
+        assert!(hold(&index).unwrap().is_none(), "a second keeper started beside the first");
+        drop(first);
+        assert!(hold(&index).unwrap().is_some(), "the lock of a keeper that went is free");
+        let _ = std::fs::remove_dir_all(index.parent().unwrap());
+    }
+
+    #[test]
+    fn the_other_processes_read_what_the_keeper_says() {
+        let index = fresh_index("beat");
+        assert_eq!(said(&index, TRUSTED_FOR), State::Off, "no keeper ever looked");
+        let upkeep = Arc::new(Upkeep::new());
+        let mut looker = Looker::new(Arc::clone(&upkeep));
+        looker.beat = Some(beat_path(&index));
+        looker.look(seen(1, 1), |_| {
+            assert_eq!(said(&index, TRUSTED_FOR), State::CatchingUp, "a first sync in progress is said to all");
+            Ok(SyncReport::default())
+        });
+        assert_eq!(said(&index, TRUSTED_FOR), State::Current);
+        looker.look(seen(1, 2), |_| Err("Cursor store open: locked".to_string()));
+        assert_eq!(said(&index, TRUSTED_FOR), State::Off, "a sync that failed is said too");
+        looker.retry_after = Duration::ZERO;
+        looker.look(seen(1, 2), |_| Ok(SyncReport::default()));
+        assert_eq!(said(&index, TRUSTED_FOR), State::Current);
+        // The keeper exits: its last word stops being trusted.
+        assert_eq!(said(&index, Duration::ZERO), State::Off);
+        let _ = std::fs::remove_dir_all(index.parent().unwrap());
     }
 
     #[test]

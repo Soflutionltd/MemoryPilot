@@ -278,12 +278,26 @@ pub fn run_benchmark(args: &[String]) {
     );
 }
 
+/// Called by a server that stays up (stdio or `--http`): it offers to keep
+/// the conversation index current, so that a search does not wait to bring
+/// it up to date. Not on another database (`MEMORYPILOT_DB`, a test or a
+/// trial): that server does not stand for the installation.
+pub fn keep_index_current() {
+    let on_another_database = std::env::var("MEMORYPILOT_DB").is_ok_and(|path| !path.trim().is_empty());
+    if on_another_database || keeper::disabled() {
+        return;
+    }
+    if let Err(error) = conversations::store::default_path().and_then(keeper::start) {
+        eprintln!("[MemoryPilot] {}", error);
+    }
+}
+
 /// Catch-up before a search, at most once a minute and within a small
 /// budget: the conversation the user is in right now keeps changing,
 /// and a full catch-up belongs to `--index-conversations`. The vectors of
 /// what it read are computed once the search that holds the returned
-/// guard has answered, whatever its answer. Nothing to do in a server
-/// that keeps the index current by itself.
+/// guard has answered, whatever its answer. Nothing to do while a server
+/// keeps the index current, in this process or another.
 fn refresh(store: &mut ConversationStore) -> EmbedAfterSearch {
     if keeper::state() != keeper::State::Off {
         return EmbedAfterSearch { due: false };
