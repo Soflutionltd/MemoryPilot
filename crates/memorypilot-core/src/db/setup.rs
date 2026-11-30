@@ -46,6 +46,7 @@ impl Database {
                 FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
             );
             CREATE INDEX IF NOT EXISTS idx_entities_value ON memory_entities(entity_value);
+            CREATE INDEX IF NOT EXISTS idx_entities_value_lower ON memory_entities(lower(entity_value));
             CREATE INDEX IF NOT EXISTS idx_entities_memory ON memory_entities(memory_id);
 
             CREATE TABLE IF NOT EXISTS knowledge_triples (
@@ -62,6 +63,8 @@ impl Database {
             );
             CREATE INDEX IF NOT EXISTS idx_triples_subject ON knowledge_triples(subject);
             CREATE INDEX IF NOT EXISTS idx_triples_object ON knowledge_triples(object);
+            CREATE INDEX IF NOT EXISTS idx_triples_subject_lower ON knowledge_triples(lower(subject));
+            CREATE INDEX IF NOT EXISTS idx_triples_object_lower ON knowledge_triples(lower(object));
             CREATE INDEX IF NOT EXISTS idx_triples_valid ON knowledge_triples(valid_from, valid_to);
 
             CREATE TABLE IF NOT EXISTS episodes (

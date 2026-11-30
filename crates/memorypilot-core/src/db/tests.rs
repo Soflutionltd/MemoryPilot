@@ -1065,3 +1065,45 @@ fn stored_credentials_are_counted_with_those_that_can_be_read() {
     }
     cleanup_db_files(&path);
 }
+
+/// The terms a word of the query brings in are read through an index, on a
+/// store opened by an earlier version too, and are the first by value.
+#[test]
+fn related_terms_are_read_through_an_index_and_come_first_by_value() {
+    use super::store::RecallStore;
+    let path = temp_db_path("related-terms");
+    {
+        // A store as an earlier version left it: without the indexes.
+        let db = Database::open_at(&path).expect("db");
+        db.conn
+            .execute_batch("DROP INDEX idx_entities_value_lower; DROP INDEX idx_triples_subject_lower; DROP INDEX idx_triples_object_lower;")
+            .expect("earlier schema");
+    }
+    let db = Database::open_at(&path).expect("db");
+    let now = chrono::Utc::now().to_rfc3339();
+    db.conn
+        .execute(
+            "INSERT INTO memories (id,content,kind,project,tags,source,importance,expires_at,metadata,embedding,content_hash,created_at,updated_at,access_count)
+             VALUES ('m1','Stack du projet','fact',NULL,'[]','test',3,NULL,NULL,NULL,'h',?1,?1,0)",
+            params![&now],
+        )
+        .expect("memory");
+    for value in ["Svelte", "zod", "Tailwind", "better-auth", "Cloudflare", "resend"] {
+        db.conn
+            .execute("INSERT INTO memory_entities (memory_id, entity_kind, entity_value) VALUES ('m1', 'tech', ?1)", params![value])
+            .expect("entity");
+    }
+    assert_eq!(db.related_terms("svelte"), ["Cloudflare", "Tailwind", "better-auth", "resend"], "four at most, first by value");
+    assert!(db.related_terms("absent").is_empty());
+    let plan: Vec<String> = db
+        .conn
+        .prepare("EXPLAIN QUERY PLAN SELECT b.entity_value FROM memory_entities a JOIN memory_entities b ON a.memory_id = b.memory_id WHERE lower(a.entity_value) = 'svelte'")
+        .expect("plan")
+        .query_map([], |row| row.get(3))
+        .expect("plan")
+        .map(Result::unwrap)
+        .collect();
+    assert!(plan.iter().any(|step| step.contains("idx_entities_value_lower")), "{plan:?}");
+    drop(db);
+    cleanup_db_files(&path);
+}
