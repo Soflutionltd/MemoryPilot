@@ -891,7 +891,7 @@ mod tests {
         for absent in ["CONTENU DU FICHIER", "RAISONNEMENT INTERNE", "targetFile", token.as_str()] {
             assert!(!main.contains(absent), "{absent} must not be archived");
         }
-        assert!(main.contains("[secret masqué : github_token "));
+        assert!(main.contains("[secret masked: github_token "));
         let lost = std::fs::read_to_string(&files[1]).expect("lost file");
         assert!(lost.contains("project_found_by: \"chemins des appels d'outils\""));
         assert_eq!(report.project_found_by.get("introuvable"), Some(&1));

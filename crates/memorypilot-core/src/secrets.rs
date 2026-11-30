@@ -4,10 +4,11 @@
 //! bearer tokens, IBANs and long random tokens, and the values listed as
 //! known secrets (SHA-256 prints only) whatever they look like.
 //!
-//! Each value becomes `[secret masqué : <kind> <print>]`, the print being
+//! Each value becomes `[secret masked: <kind> <print>]`, the print being
 //! the first 4 hex digits of its SHA-256: two mentions of the same secret
 //! stay recognisable without revealing it. Masks already in the text are
-//! left alone, so redacting twice changes nothing.
+//! left alone, so redacting twice changes nothing. Masks written before
+//! v4.16.2 read `[secret masqué : <kind> <print>]` and are recognised too.
 
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
@@ -16,7 +17,19 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
-const MASK_OPEN: &str = "[secret masqué : ";
+const MASK_OPEN: &str = "[secret masked: ";
+/// How masks opened before v4.16.2; they stay in what was stored then.
+const LEGACY_MASK_OPEN: &str = "[secret masqué : ";
+
+/// Masks in `text`, of either form.
+pub fn mask_count(text: &str) -> usize {
+    text.matches(MASK_OPEN).count() + text.matches(LEGACY_MASK_OPEN).count()
+}
+
+/// Where the last mask opening before the end of `text` starts, of either form.
+pub fn last_mask_open(text: &str) -> Option<usize> {
+    [MASK_OPEN, LEGACY_MASK_OPEN].iter().filter_map(|open| text.rfind(open)).max()
+}
 
 /// One SHA-256 print (64 hex digits) per line, next to conversations.db.
 pub const KNOWN_SECRETS_FILE: &str = "known-secrets.sha256";
@@ -72,7 +85,7 @@ const CONNECTORS: &[&str] = &["est", "is", "vaut", "was", "était"];
 /// After a password name, these say where the secret lives, not what it is.
 const REFERENCES: &[&str] = &[
     "1password", "op-sof", "trousseau", "keychain", "stocké", "stockée", "stored", "dans", "in", "via", "voir",
-    "see", "env", "variable", "manager", "redacted", "masqué", "oublié", "reset", "réinitialisation", "requis",
+    "see", "env", "variable", "manager", "redacted", "masked", "masqué", "oublié", "reset", "réinitialisation", "requis",
     "required", "changé", "modifié", "expiré", "incorrect", "invalide", "invalid", "wrong", "faux", "correct",
     "changed", "expired", "missing", "manquant", "vide", "empty",
 ];
@@ -373,7 +386,7 @@ pub fn redact_with<'a>(text: &'a str, known: &KnownSecrets) -> Cow<'a, str> {
     Cow::Owned(out)
 }
 
-/// `[secret masqué : <kind> <first 4 hex digits of the value's SHA-256>]`.
+/// `[secret masked: <kind> <first 4 hex digits of the value's SHA-256>]`.
 pub fn mask(kind: &str, value: &str) -> String {
     let digest = Sha256::digest(value.as_bytes());
     format!("{}{} {:02x}{:02x}]", MASK_OPEN, kind, digest[0], digest[1])
@@ -430,7 +443,8 @@ impl Found {
 fn masks(text: &str) -> Vec<Range<usize>> {
     let mut ranges = Vec::new();
     let mut from = 0;
-    while let Some(start) = text[from..].find(MASK_OPEN).map(|i| from + i) {
+    let next_open = |from: usize| [MASK_OPEN, LEGACY_MASK_OPEN].iter().filter_map(|open| text[from..].find(open).map(|i| from + i)).min();
+    while let Some(start) = next_open(from) {
         let end = text[start..].find(']').map(|i| start + i + 1).unwrap_or(text.len());
         ranges.push(start..end);
         from = end;
@@ -1195,12 +1209,27 @@ pub(crate) mod tests {
         }
     }
 
+    /// Notes and conversations stored before v4.16.2 hold French masks: they
+    /// are read as masks, never masked again, and counted with the new ones.
+    #[test]
+    fn a_mask_written_before_the_english_one_is_still_a_mask() {
+        let value = format!("github_pat_{}", fake(40, 40));
+        let legacy = format!("Ancien jeton {}a1b2] et nouveau {}", LEGACY_MASK_OPEN, value);
+        let out = redact(&legacy).into_owned();
+        assert!(out.starts_with("Ancien jeton [secret masqué : a1b2] et nouveau [secret masked: github_pat "), "{}", out);
+        assert_eq!(redact(&out), out, "neither mask is masked again");
+        assert_eq!(mask_count(&out), 2);
+        assert_eq!(last_mask_open(&out), out.find(MASK_OPEN));
+        assert_eq!(last_mask_open("Ancien [secret masqué : x 1234]"), Some(7));
+        assert_eq!(last_mask_open("sans masque"), None);
+    }
+
     #[test]
     fn mask_has_the_exact_format_and_a_stable_print() {
         let value = format!("github_pat_{}", fake(40, 40));
         let masked = mask("github_pat", &value);
-        let print = &masked["[secret masqué : github_pat ".len()..masked.len() - 1];
-        assert!(masked.starts_with("[secret masqué : github_pat ") && masked.ends_with(']'));
+        let print = &masked["[secret masked: github_pat ".len()..masked.len() - 1];
+        assert!(masked.starts_with("[secret masked: github_pat ") && masked.ends_with(']'));
         assert_eq!(print.len(), 4);
         assert!(print.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
         let first = redact(&format!("a {} b", value)).into_owned();

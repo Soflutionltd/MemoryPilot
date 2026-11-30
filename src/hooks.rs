@@ -1478,8 +1478,8 @@ not json
         let out = redact_secrets("clé sk-aB3xY9kL2mN8pQ4rS7tU1v et IBAN GB53REVO23012063435124 ok");
         assert!(!out.contains("sk-aB3x"));
         assert!(!out.contains("GB53REVO"));
-        assert!(out.contains("[secret masqué : openai "));
-        assert!(out.contains("[secret masqué : iban "));
+        assert!(out.contains("[secret masked: openai "));
+        assert!(out.contains("[secret masked: iban "));
         assert!(out.ends_with(" ok"));
         // Glued to `token=` or inside JSON quotes: the old space-only split missed both.
         let glued = redact_secrets(r#"token=ghp_aB3xY9kL2mN8pQ4rS7tU1vW5zA6bC0dE2fGh {"key":"ghp_aB3xY9kL2mN8pQ4rS7tU1vW5zA6bC0dE2fGh"}"#);

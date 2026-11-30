@@ -69,7 +69,7 @@ fn credential_uri_never_stored_or_returned_in_clear() {
         let (note, _) = add(&db, &format!("Staging uses DATABASE_URL={URI} for now"), "note", "proj");
         assert_eq!(note.kind, "note");
         assert!(!note.content.contains("synthetic_password"));
-        assert!(note.content.contains("[secret masqué : ") && note.content.starts_with("Staging uses") && note.content.ends_with("for now"), "{}", note.content);
+        assert!(note.content.contains("[secret masked: ") && note.content.starts_with("Staging uses") && note.content.ends_with("for now"), "{}", note.content);
         assert!(note.metadata.as_ref().is_none_or(|m| m.get("enc").is_none()), "no ciphertext for a note");
 
         let raw: i64 = db

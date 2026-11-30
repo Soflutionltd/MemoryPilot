@@ -637,7 +637,7 @@ const PASSWORD_KEYWORDS: &[&str] = &["password", "passwd", "pwd", "mdp", "pass",
 /// After a password keyword, these say where the secret lives, not what it is.
 const SECRET_REFERENCES: &[&str] = &[
     "1password", "op-sof", "trousseau", "keychain", "stocké", "stockée", "stored", "dans", "in", "via",
-    "voir", "see", "env", "variable", "secret", "manager", "••••", "redacted", "masqué", "oublié",
+    "voir", "see", "env", "variable", "secret", "manager", "••••", "redacted", "masked", "masqué", "oublié",
     "reset", "réinitialisation", "requis", "required", "de", "du", "à", "a", "le", "la", "the", "is",
     "est", "no", "non", "aucun", "sans", "changé", "changed", "et", "and",
 ];
@@ -1060,7 +1060,6 @@ pub(crate) fn without_secret_values(content: &str) -> Option<std::borrow::Cow<'_
 /// URI must not blank that letter in every other word. `None` when the
 /// value cannot be placed.
 fn mask_first_value(text: &str) -> Option<String> {
-    const MASK_OPEN: &str = "[secret masqué : ";
     let tokens: Vec<(usize, &str)> =
         text.split_whitespace().map(|token| (token.as_ptr() as usize - text.as_ptr() as usize, token)).collect();
     let replaced = |start: usize, end: usize, with: &str| format!("{}{}{}", &text[..start], with, &text[end..]);
@@ -1081,7 +1080,7 @@ fn mask_first_value(text: &str) -> Option<String> {
     let at = offset + token.find(value.as_str())?;
     // What an earlier mask left of the value it covered (`…ab12]\d`): the
     // rest goes, the mask keeps its closing bracket.
-    let inside_mask = text[..*offset].rfind(MASK_OPEN).is_some_and(|open| !text[open..*offset].contains(']'));
+    let inside_mask = crate::secrets::last_mask_open(&text[..*offset]).is_some_and(|open| !text[open..*offset].contains(']'));
     if let Some(close) = value.find(']').filter(|_| inside_mask) {
         return Some(replaced(at + close + 1, at + value.len(), ""));
     }
@@ -2121,7 +2120,7 @@ mod tests {
         let note = "Suivi_Commandes_V7.xlsx : connexion avec la clé aB3xK9mQ2pL7vN4wR8tYc5 puis export chaque lundi";
         let stored = without_secret_values(note).expect("maskable").into_owned();
         assert!(!stored.contains("aB3xK9mQ2pL7vN4wR8tYc5"), "{}", stored);
-        assert!(stored.contains("[secret masqué : "), "{}", stored);
+        assert!(stored.contains("[secret masked: "), "{}", stored);
         assert!(stored.starts_with("Suivi_Commandes_V7.xlsx : connexion avec la clé"), "{}", stored);
         assert!(stored.ends_with("puis export chaque lundi"), "{}", stored);
         assert!(!contains_secret_value(&stored), "the mask is not read as a value: {}", stored);
@@ -2146,7 +2145,7 @@ mod tests {
         let symbols = "Compte : pwd: P@ss.w0rd*+?[x]\\d ok";
         let stored = without_secret_values(symbols).expect("maskable").into_owned();
         assert!(!stored.contains("w0rd") && stored.ends_with(" ok"), "{}", stored);
-        assert_eq!(stored.matches("[secret masqué : ").count(), stored.matches(']').count(), "every mask is closed: {}", stored);
+        assert_eq!(stored.matches("[secret masked: ").count(), stored.matches(']').count(), "every mask is closed: {}", stored);
         assert!(!contains_secret_value(&stored), "{}", stored);
     }
 
@@ -2169,7 +2168,7 @@ mod tests {
         let decision = add("Décision : le flux partenaire passe par la clé aB3xK9mQ2pL7vN4wR8tYc5, renouvelée chaque trimestre", "decision");
         assert_eq!(decision.kind, "decision");
         assert!(!decision.content.contains("aB3xK9mQ2pL7vN4wR8tYc5"));
-        assert!(decision.content.contains("[secret masqué : ") && decision.content.contains("renouvelée chaque trimestre"));
+        assert!(decision.content.contains("[secret masked: ") && decision.content.contains("renouvelée chaque trimestre"));
         assert!(decision.metadata.as_ref().is_none_or(|m| m.get("enc").is_none()), "the value is kept nowhere");
         let raw: String = db.conn.query_row("SELECT content || COALESCE(metadata, '') FROM memories WHERE id = ?1", params![decision.id], |r| r.get(0)).unwrap();
         assert!(!raw.contains("aB3xK9mQ2pL7vN4wR8tYc5"), "not in the row either");
@@ -2208,7 +2207,7 @@ mod tests {
         assert_eq!(leaked, 0, "no row holds the value");
         let imported: (String, String) = db.conn.query_row("SELECT kind, content FROM memories WHERE source = 'import'", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!(imported.0, "note");
-        assert!(imported.1.starts_with("Importé : jeton [secret masqué : "), "{}", imported.1);
+        assert!(imported.1.starts_with("Importé : jeton [secret masked: "), "{}", imported.1);
 
         // Sent as a credential, a memory still goes to the vault.
         let credential = add("Admin demo : password: Hx9!kLm2pQ", "credential");

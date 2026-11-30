@@ -1580,8 +1580,8 @@ fn handle_add(db: &Database, args: &Value) -> Value {
 /// What to tell the caller when the memory was stored with a secret value
 /// masked: the value is kept nowhere, it belongs in a password manager.
 fn masked_secret_notice(given: &str, stored: &crate::db::Memory) -> Option<&'static str> {
-    const MASK: &str = "[secret masqué : ";
-    (stored.kind != "credential" && stored.content.matches(MASK).count() > given.matches(MASK).count()).then_some(
+    use memorypilot_core::secrets::mask_count;
+    (stored.kind != "credential" && mask_count(&stored.content) > mask_count(given)).then_some(
         "A secret value in this text was replaced by a mask and is not stored anywhere. Keep the value in a password manager (1Password) and store only where it lives. If the masked word was not a secret, update the memory with it reworded.",
     )
 }
@@ -1624,9 +1624,9 @@ fn handle_add_bulk(db: &Database, args: &Value) -> Value {
     }
     match db.add_memories_bulk(&items) {
         Ok((added, merged, skipped)) => {
-            const MASK: &str = "[secret masqué : ";
-            let masked = added.iter().filter(|memory| memory.kind != "credential" && memory.content.contains(MASK)).count();
-            let given = items.iter().filter(|item| item.content.contains(MASK)).count();
+            use memorypilot_core::secrets::mask_count;
+            let masked = added.iter().filter(|memory| memory.kind != "credential" && mask_count(&memory.content) > 0).count();
+            let given = items.iter().filter(|item| mask_count(&item.content) > 0).count();
             let notice = if masked > given {
                 " A secret value was replaced by a mask in some of them and is not stored anywhere: keep it in a password manager (1Password)."
             } else {
