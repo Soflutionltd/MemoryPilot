@@ -50,7 +50,7 @@ impl Database {
         let expired: Vec<String> = {
             let mut stmt = self
                 .conn
-                .prepare("SELECT id FROM memories WHERE expires_at IS NOT NULL AND expires_at < ?1")
+                .prepare("SELECT id FROM memories WHERE expires_at IS NOT NULL AND julianday(expires_at) < julianday(?1)")
                 .map_err(|e| format!("Cleanup: {}", e))?;
             let rows = stmt
                 .query_map(params![now], |r| r.get::<_, String>(0))
@@ -63,7 +63,7 @@ impl Database {
         // An archived original past its expiry is not kept either.
         self.conn
             .execute(
-                "DELETE FROM memories_archive WHERE expires_at IS NOT NULL AND expires_at < ?1",
+                "DELETE FROM memories_archive WHERE expires_at IS NOT NULL AND julianday(expires_at) < julianday(?1)",
                 params![now],
             )
             .map_err(|e| format!("Cleanup (archive): {}", e))?;
@@ -686,7 +686,7 @@ impl Database {
         let expired: i64 = self
             .conn
             .query_row(
-                "SELECT COUNT(*) FROM memories WHERE expires_at IS NOT NULL AND expires_at < ?1",
+                "SELECT COUNT(*) FROM memories WHERE expires_at IS NOT NULL AND julianday(expires_at) < julianday(?1)",
                 params![Utc::now().to_rfc3339()],
                 |r| r.get(0),
             )

@@ -760,7 +760,7 @@ impl RecallStore for Database {
     fn important_memories(&self, min_importance: i32, limit: usize) -> Result<Vec<Memory>, String> {
         let sql = format!(
             "SELECT {} FROM memories WHERE importance >= ?1 \
-             AND (expires_at IS NULL OR expires_at > datetime('now')) \
+             AND (expires_at IS NULL OR ifnull(julianday(expires_at) > julianday('now'), 1)) \
              ORDER BY importance DESC, updated_at DESC LIMIT {}",
             MEMORY_COLUMNS, limit
         );

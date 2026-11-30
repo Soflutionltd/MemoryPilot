@@ -500,6 +500,27 @@ fn with_previous_version(metadata: Option<serde_json::Value>, existing: &Memory)
     meta
 }
 
+/// An expiry as stored: RFC 3339 in UTC, to the second
+/// (`2026-12-31T00:00:00Z`). Takes an RFC 3339 date-time or a date
+/// (`2026-12-31`, midnight UTC); anything else is refused. Expiries were
+/// stored as typed and compared as text, so another offset or a space for
+/// the `T` expired a memory at the wrong time.
+pub fn normalize_expiry(input: &str) -> Result<String, String> {
+    let text = input.trim();
+    let at = match chrono::DateTime::parse_from_rfc3339(text) {
+        Ok(at) => at.with_timezone(&Utc),
+        Err(_) => chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
+            .map(|day| day.and_time(chrono::NaiveTime::MIN).and_utc())
+            .map_err(|_| {
+                format!(
+                    "Invalid expires_at '{}': give an RFC 3339 date-time (2026-12-31T18:00:00Z) or a date (2026-12-31)",
+                    input
+                )
+            })?,
+    };
+    Ok(at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+}
+
 /// Links are derived data: a failure leaves the memory stored, unlinked
 /// until its next write, and is printed.
 fn report_link_failure(rebuilt: Result<(), String>, memory_id: &str) {
@@ -536,6 +557,8 @@ pub fn add_memory_to<S: MemoryStore + GraphStore + ?Sized>(
         _ => content,
     };
     let kind = if forced_credential { "credential" } else { kind };
+    let expires_owned = expires_at.map(normalize_expiry).transpose()?;
+    let expires_at = expires_owned.as_deref();
     let canonical_project = Database::canonical_project(project);
     let mut scoped_metadata = Database::apply_scope_to_metadata(metadata, scope);
     // A ciphertext is written by the vault only: one sent by a caller would
@@ -687,7 +710,7 @@ pub fn update_memory_in<S: MemoryStore + GraphStore + ?Sized>(
         .unwrap_or_else(|| existing.tags.clone());
     let new_imp = importance.unwrap_or(existing.importance).clamp(1, 5);
     let new_exp = match expires_at {
-        Some(requested) => requested.map(String::from),
+        Some(requested) => requested.map(normalize_expiry).transpose()?,
         None => existing.expires_at.clone(),
     };
     let mut new_metadata = metadata.cloned().or_else(|| existing.metadata.clone());

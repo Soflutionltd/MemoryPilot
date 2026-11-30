@@ -39,7 +39,7 @@ impl Database {
                 .conn
                 .prepare(
                     "SELECT content, project FROM memories
-                     WHERE kind = 'preference' AND (expires_at IS NULL OR expires_at > ?1)
+                     WHERE kind = 'preference' AND (expires_at IS NULL OR ifnull(julianday(expires_at) > julianday(?1), 1))
                      ORDER BY importance DESC, access_count DESC, updated_at DESC LIMIT 120",
                 )
                 .map_err(|e| format!("profile prefs: {}", e))?;

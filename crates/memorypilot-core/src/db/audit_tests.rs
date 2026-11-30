@@ -769,3 +769,45 @@ fn a_merging_add_takes_the_kind_and_expiry_it_asks_for() {
     }
     cleanup(&path);
 }
+
+/// Expiries were stored as typed and compared as text: a date that does
+/// not parse was kept, another offset or `datetime('now')` (a space where
+/// RFC 3339 has a `T`) expired memories at the wrong time.
+#[test]
+fn expiries_are_checked_stored_in_utc_and_compared_as_dates() {
+    use super::RecallStore;
+    let path = temp_db_path("expiry-format");
+    {
+        let db = Database::open_at(&path).expect("db");
+        let add = |content: &str, expires_at: &str| {
+            db.add_memory(content, "fact", Some("proj"), &[], "test", 5, Some(expires_at), None, &MemoryScope::default())
+        };
+        let error = add("The okapi freeze ends next week", "next tuesday").expect_err("not a date");
+        assert!(error.contains("Invalid expires_at 'next tuesday'"), "{error}");
+        let (day, _) = add("The okapi freeze ends on new year's eve", "2030-12-31").expect("date");
+        assert_eq!(day.expires_at.as_deref(), Some("2030-12-31T00:00:00Z"));
+        let (offset, _) = add("The quokka audit ends at two in the morning", "2031-01-01T02:00:00+02:00").expect("offset");
+        assert_eq!(offset.expires_at.as_deref(), Some("2031-01-01T00:00:00Z"));
+
+        // Rows written before: another offset, and UTC with a T.
+        let now = chrono::Utc::now();
+        let east = chrono::FixedOffset::east_opt(5 * 3600).expect("offset");
+        let past_east = (now - chrono::Duration::minutes(1)).with_timezone(&east).to_rfc3339();
+        let past_utc = (now - chrono::Duration::seconds(5)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        for (id, expires_at) in [("legacy-east", past_east), ("legacy-utc", past_utc)] {
+            db.conn
+                .execute(
+                    "INSERT INTO memories (id,content,kind,project,tags,source,importance,expires_at,metadata,embedding,content_hash,created_at,updated_at,access_count)
+                     VALUES (?1,?1,'fact','proj','[]','test',5,?2,NULL,NULL,?1,?3,?3,0)",
+                    rusqlite::params![id, expires_at, now.to_rfc3339()],
+                )
+                .expect("legacy row");
+        }
+        let important: Vec<String> = db.important_memories(5, 50).expect("important").into_iter().map(|m| m.id).collect();
+        assert!(!important.iter().any(|id| id.starts_with("legacy-")), "expired rows are not recalled: {important:?}");
+        assert!(important.contains(&day.id) && important.contains(&offset.id));
+        assert_eq!(db.remove_expired().expect("cleanup"), 2, "both expired rows are removed");
+        assert!(db.get_memory(&day.id).expect("get").is_some(), "a future expiry is kept");
+    }
+    cleanup(&path);
+}

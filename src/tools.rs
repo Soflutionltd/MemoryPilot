@@ -1612,6 +1612,12 @@ fn handle_add_bulk(db: &Database, args: &Value) -> Value {
                 item.expires_at = auto_ttl.map(|days| (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339());
             }
         }
+        if let Some(expires_at) = &item.expires_at {
+            match crate::db::normalize_expiry(expires_at) {
+                Ok(normalized) => item.expires_at = Some(normalized),
+                Err(error) => return tool_error(&error),
+            }
+        }
         if let Some(metadata) = crate::db::metadata_for_claim(&item.kind, &item.content, item.metadata.as_ref()) {
             item.metadata = Some(metadata);
         }

@@ -606,7 +606,7 @@ impl Database {
         let mut sql = format!(
             "SELECT id, project, content, created_at, embedding FROM memories
              WHERE embedding IS NOT NULL AND kind IN ({}) AND length(content) >= 60
-               AND (expires_at IS NULL OR expires_at > ?1)",
+               AND (expires_at IS NULL OR ifnull(julianday(expires_at) > julianday(?1), 1))",
             kinds
         );
         let now = chrono::Utc::now().to_rfc3339();

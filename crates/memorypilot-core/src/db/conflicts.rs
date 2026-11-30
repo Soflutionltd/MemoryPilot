@@ -156,7 +156,7 @@ impl Database {
         let mut sql = format!(
             "SELECT id, kind, ifnull(project,''), content, created_at, embedding FROM memories
              WHERE embedding IS NOT NULL AND kind NOT IN ({})
-               AND (expires_at IS NULL OR expires_at > ?1)",
+               AND (expires_at IS NULL OR ifnull(julianday(expires_at) > julianday(?1), 1))",
             skip
         );
         let canonical = project.and_then(Self::canonical_project_name);
