@@ -72,4 +72,4 @@ export MEMORYPILOT_TEST_PG_TLS_CA="$TLS_DIR/ca.crt"
 export MEMORYPILOT_TEST_PG_URL="postgresql://postgres:$(cat "$PASS_FILE")@127.0.0.1:${PORT}/memorypilot"
 export MEMORYPILOT_VAULT=off
 cd "$(dirname "$0")/.."
-cargo test -p memorypilot-server -- --include-ignored
+cargo test --locked -p memorypilot-server -- --include-ignored
