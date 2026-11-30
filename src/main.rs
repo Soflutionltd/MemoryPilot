@@ -946,6 +946,25 @@ fn run_benchmark_episodic(args: &[String]) {
     }
 }
 
+/// Longest wait for the embedding worker in the latency bench.
+const EMBED_WAIT_CEILING: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// Waits until every memory of the database at `path` has its vector, at
+/// most `ceiling`; returns how many still have none.
+fn wait_for_embeddings(path: &std::path::Path, ceiling: std::time::Duration) -> Result<i64, String> {
+    let conn = rusqlite::Connection::open(path).map_err(|e| format!("open {}: {}", path.display(), e))?;
+    let deadline = std::time::Instant::now() + ceiling;
+    loop {
+        let missing: i64 = conn
+            .query_row("SELECT COUNT(*) FROM memories WHERE embedding IS NULL", [], |r| r.get(0))
+            .map_err(|e| format!("count memories without a vector: {}", e))?;
+        if missing == 0 || std::time::Instant::now() >= deadline {
+            return Ok(missing);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+}
+
 fn run_benchmark_latency(args: &[String]) {
     use std::time::Instant;
 
@@ -967,10 +986,15 @@ fn run_benchmark_latency(args: &[String]) {
     eprintln!("[Latency] Starting bench (queries={}, seed_memories={})", queries_count, seed_memories);
 
     let tmp_dir = std::env::temp_dir().join(format!("memorypilot-latency-{}", std::process::id()));
-    std::fs::create_dir_all(&tmp_dir).ok();
     let db_path = match &custom_db {
         Some(p) => std::path::PathBuf::from(p),
-        None => tmp_dir.join("bench.db"),
+        None => {
+            if let Err(e) = std::fs::create_dir_all(&tmp_dir) {
+                eprintln!("✗ {}: {}", tmp_dir.display(), e);
+                std::process::exit(1);
+            }
+            tmp_dir.join("bench.db")
+        }
     };
     let needs_seed = custom_db.is_none() || !db_path.exists();
 
@@ -1026,9 +1050,17 @@ fn run_benchmark_latency(args: &[String]) {
         let seed_ms = seed_start.elapsed().as_millis();
         eprintln!("[Latency] Seed done in {} ms. Closing.", seed_ms);
         drop(db);
-        // Wait briefly for async embed worker so the warm-up has real data.
-        eprintln!("[Latency] Waiting 8s for async embedding worker to populate vectors...");
-        std::thread::sleep(std::time::Duration::from_secs(8));
+        // The warm-up needs the vectors: wait for the embedding worker to
+        // finish (not a fixed 8 s, too short for a large seed, too long for a small one).
+        eprintln!("[Latency] Waiting for the embedding worker (at most {} s)...", EMBED_WAIT_CEILING.as_secs());
+        match wait_for_embeddings(&db_path, EMBED_WAIT_CEILING) {
+            Ok(0) => eprintln!("[Latency] Every memory has its vector."),
+            Ok(missing) => eprintln!("[Latency] {} memories still without a vector, measuring anyway.", missing),
+            Err(e) => {
+                eprintln!("✗ {}", e);
+                std::process::exit(1);
+            }
+        }
     }
 
     // Optional flag: clear persisted ANN to force a cold warm-up (useful to
@@ -1461,6 +1493,27 @@ fn print_help() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_bench_waits_for_the_vectors_and_no_longer() {
+        let dir = std::env::temp_dir().join(format!("mp-bench-wait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("bench.db");
+        let conn = rusqlite::Connection::open(&path).expect("db");
+        conn.execute_batch("CREATE TABLE memories (id TEXT, embedding BLOB); INSERT INTO memories VALUES ('a', NULL);")
+            .expect("table");
+        let start = std::time::Instant::now();
+        let ceiling = std::time::Duration::from_millis(400);
+        assert_eq!(wait_for_embeddings(&path, ceiling).expect("wait"), 1);
+        assert!(start.elapsed() >= ceiling, "waits up to the ceiling while a vector is missing");
+        conn.execute("UPDATE memories SET embedding = x'00'", []).expect("embed");
+        let start = std::time::Instant::now();
+        assert_eq!(wait_for_embeddings(&path, std::time::Duration::from_secs(30)).expect("wait"), 0);
+        assert!(start.elapsed() < std::time::Duration::from_secs(1), "returns as soon as every vector is there");
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_panicking_request_is_answered_and_the_next_one_too() {
