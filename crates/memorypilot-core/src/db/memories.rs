@@ -520,14 +520,15 @@ fn is_expired(memory: &Memory, now: chrono::DateTime<Utc>) -> bool {
     at.is_ok_and(|at| at <= now)
 }
 
-/// An expiry as stored: RFC 3339 in UTC, to the second
-/// (`2026-12-31T00:00:00Z`). Takes an RFC 3339 date-time or a date
-/// (`2026-12-31`, midnight UTC); anything else is refused. Expiries were
-/// stored as typed and compared as text, so another offset or a space for
-/// the `T` expired a memory at the wrong time.
+/// An expiry as stored: RFC 3339 in UTC (`2026-12-31T00:00:00Z`). Takes
+/// an RFC 3339 date-time, kept as given when it is already in UTC, or a
+/// date (`2026-12-31`, midnight UTC); anything else is refused. Expiries
+/// were stored as typed and compared as text, so another offset or a space
+/// for the `T` expired a memory at the wrong time.
 pub fn normalize_expiry(input: &str) -> Result<String, String> {
     let text = input.trim();
     let at = match chrono::DateTime::parse_from_rfc3339(text) {
+        Ok(at) if at.offset().local_minus_utc() == 0 => return Ok(text.to_string()),
         Ok(at) => at.with_timezone(&Utc),
         Err(_) => chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
             .map(|day| day.and_time(chrono::NaiveTime::MIN).and_utc())
@@ -538,7 +539,7 @@ pub fn normalize_expiry(input: &str) -> Result<String, String> {
                 )
             })?,
     };
-    Ok(at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+    Ok(at.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
 }
 
 /// Links are derived data: a failure leaves the memory stored, unlinked
