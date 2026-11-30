@@ -401,7 +401,7 @@ fn another_tenant_sees_nothing_through_the_api() {
 #[ignore = "needs Postgres with pgvector: scripts/test-postgres.sh"]
 fn invalid_input_is_refused_with_a_reason() {
     let app = app();
-    let cases: [(&str, &str, &str, u16); 12] = [
+    let cases: [(&str, &str, &str, u16); 11] = [
         ("POST", "/v1/memories", "not json", 400),
         ("POST", "/v1/memories", r#"{"content":"   "}"#, 400),
         (
@@ -440,12 +440,6 @@ fn invalid_input_is_refused_with_a_reason() {
             r#"{"content":"x","metadata":[1]}"#,
             400,
         ),
-        (
-            "POST",
-            "/v1/memories",
-            r#"{"content":"Staging password: Zq8!vT3#pLm2"}"#,
-            422,
-        ),
         ("POST", "/v1/search", r#"{"query":"x","limit":500}"#, 400),
         ("GET", "/v1/memories?limit=1000", "", 400),
         ("GET", "/v1/memories?kind=poem", "", 400),
@@ -463,13 +457,28 @@ fn invalid_input_is_refused_with_a_reason() {
             "no database detail"
         );
     }
+    // A secret in a note is masked where it stands, never stored, and the
+    // note is kept (since v4.14.0; it used to be refused with a 422).
+    let secret = app.call(
+        "POST",
+        "/v1/memories",
+        Some(&app.full),
+        None,
+        r#"{"content":"Staging password: Zq8!vT3#pLm2"}"#,
+    );
+    assert_eq!(secret.status, 201, "{}", secret.body);
+    let stored = secret.body["memory"]["content"].as_str().unwrap_or_default();
+    assert!(!secret.body.to_string().contains("Zq8!vT3#pLm2"), "the secret is not stored: {}", secret.body);
+    assert!(stored.starts_with("Staging password: "), "the note is kept: {}", secret.body);
     let too_long = json!({ "content": "a".repeat(64 * 1024 + 1) }).to_string();
     assert_eq!(
         app.call("POST", "/v1/memories", Some(&app.full), None, &too_long)
             .status,
         400
     );
-    assert!(app.listed(None).is_empty(), "nothing was stored");
+    let kept = app.listed(None);
+    assert_eq!(kept.len(), 1, "only the masked note was stored: {:?}", kept);
+    assert_eq!(kept[0], stored);
 }
 
 const MODERN: &str = "2026-07-28";

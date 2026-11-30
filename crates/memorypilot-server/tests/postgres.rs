@@ -547,27 +547,36 @@ fn end_users_link_only_to_what_they_see() {
 
 #[test]
 #[ignore = "needs Postgres with pgvector: scripts/test-postgres.sh"]
-fn a_secret_is_refused_by_the_write_path() {
+fn a_secret_is_masked_and_a_credential_refused_by_the_write_path() {
     let mut admin = admin();
     let store = store(new_space(&mut admin));
-    let refused = add_memory_to(
-        &store,
-        None,
-        "Staging password: Zq8!vT3#pLm2",
-        "fact",
-        None,
-        &[],
-        "test",
-        3,
-        None,
-        None,
-        &MemoryScope::default(),
-    );
+    let write = |content: &str, kind: &str| {
+        add_memory_to(
+            &store,
+            None,
+            content,
+            kind,
+            None,
+            &[],
+            "test",
+            3,
+            None,
+            None,
+            &MemoryScope::default(),
+        )
+    };
+    // A secret in a note is masked where it stands and never stored; the
+    // note keeps its kind (since v4.14.0; it used to be refused).
+    let masked = write("Staging password: Zq8!vT3#pLm2", "fact").expect("a note with a secret is kept");
+    assert_eq!(masked.memory.kind, "fact");
+    assert!(masked.memory.content.starts_with("Staging password: "));
+    assert!(!masked.memory.content.contains("Zq8"), "{}", masked.memory.content);
+    // A credential is refused until the per-tenant key exists.
     assert!(
-        refused.is_err(),
-        "detected as a credential, refused until the per-tenant key exists"
+        write("Zq8!vT3#pLm2", "credential").is_err(),
+        "a credential is refused until the per-tenant key exists"
     );
-    assert_eq!(store.memory_count(None), 0);
+    assert_eq!(store.memory_count(None), 1);
 }
 
 #[test]
@@ -585,7 +594,20 @@ fn credentials_are_sealed_per_tenant_and_never_read_in_clear() {
     assert!(admin.has_wrapped_key(theirs.tenant).expect("theirs"));
 
     let secret = "Staging password: Zq8!vT3#pLm2";
-    let stored = add(&store_sealed(ours, &master), "secret", secret);
+    let stored = add_memory_to(
+        &store_sealed(ours, &master),
+        Some("secret"),
+        secret,
+        "credential",
+        Some("acme"),
+        &[],
+        "test",
+        3,
+        None,
+        None,
+        &MemoryScope::default(),
+    )
+    .expect("add");
     assert_eq!(stored.memory.kind, "credential");
 
     let read = store_sealed(ours, &master)
