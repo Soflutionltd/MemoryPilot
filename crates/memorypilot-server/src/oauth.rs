@@ -63,7 +63,7 @@ pub fn handle(api: &Api, request: &Request) -> Option<Response> {
         ("GET", "/.well-known/oauth-authorization-server") => metadata(api),
         ("GET", "/.well-known/oauth-protected-resource") => resource(api),
         ("POST", "/register") | ("POST", "/oauth/register") => register(api, request),
-        ("GET", "/authorize") | ("GET", "/oauth/authorize") => authorize_form(query),
+        ("GET", "/authorize") | ("GET", "/oauth/authorize") => authorize_form(api, query),
         ("POST", "/authorize") | ("POST", "/oauth/authorize") => authorize(api, request),
         ("POST", "/token") | ("POST", "/oauth/token") => token(api, request),
         ("POST", "/revoke") | ("POST", "/oauth/revoke") => revoke(api, request),
@@ -158,13 +158,34 @@ fn insert_client(api: &Api, id: &str, name: &str, uris: &[String]) -> Result<(),
     Ok(())
 }
 
-fn authorize_form(query: &str) -> Response {
+/// The registered name of the client in `params`, `None` when unknown.
+fn client_name(api: &Api, params: &HashMap<String, String>) -> Result<Option<String>, String> {
+    let Some(client_id) = params.get("client_id").filter(|id| !id.is_empty()) else {
+        return Ok(None);
+    };
+    let mut client = api.pool.checkout()?;
+    Ok(client
+        .query_opt("SELECT name FROM oauth_clients WHERE id = $1", &[client_id])
+        .map_err(pg_error)?
+        .map(|row| row.get(0)))
+}
+
+fn authorize_form(api: &Api, query: &str) -> Response {
     let params = form(query.as_bytes());
-    Response::html(200, consent_page(&params, None))
+    match client_name(api, &params) {
+        Ok(Some(name)) => Response::html(200, consent_page(&params, Some(&name), None)),
+        Ok(None) => Response::html(400, consent_page(&params, None, Some("Unknown client_id"))),
+        Err(error) => Response::from(crate::api::Failure::from_store(error)),
+    }
 }
 
 fn authorize(api: &Api, request: &Request) -> Response {
     let params = form(request.body);
+    let name = match client_name(api, &params) {
+        Ok(name) => name,
+        Err(error) => return Response::from(crate::api::Failure::from_store(error)),
+    };
+    let consent_page = |params: &HashMap<String, String>, error: Option<&str>| consent_page(params, name.as_deref(), error);
     let client_id = required(&params, "client_id");
     let redirect_uri = required(&params, "redirect_uri");
     let challenge = required(&params, "code_challenge");
@@ -456,13 +477,25 @@ fn bad(status: u16, message: &str) -> Response {
     )
 }
 
-fn consent_page(params: &HashMap<String, String>, error: Option<&str>) -> String {
+/// Where the access goes: the host of the redirect URI, else the URI itself.
+fn redirect_host(redirect_uri: &str) -> String {
+    url::Url::parse(redirect_uri)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_string))
+        .unwrap_or_else(|| redirect_uri.to_string())
+}
+
+/// The consent form. It names the client and the host the code is sent
+/// to, so the person pasting a key sees who gets the access.
+fn consent_page(params: &HashMap<String, String>, client_name: Option<&str>, error: Option<&str>) -> String {
     let field = |name: &str| {
         params
             .get(name)
             .map(|value| html_escape(value))
             .unwrap_or_default()
     };
+    let client = html_escape(client_name.unwrap_or("Unknown application"));
+    let destination = html_escape(&redirect_host(params.get("redirect_uri").map(String::as_str).unwrap_or("")));
     let error = error
         .map(|message| format!("<p role=\"alert\">{}</p>", html_escape(message)))
         .unwrap_or_default();
@@ -480,6 +513,7 @@ p[role=alert] {{ color: #ffb4a2; }}
 </style></head>
 <body><main>
 <h1>Connect MemoryPilot</h1>
+<p><strong>{client}</strong> asks for access to your memories. The access is sent to <strong>{destination}</strong>.</p>
 <p>Paste an API key. Optional end-user id: the token will only see that person's memories.</p>
 {error}
 <form method="post" action="/oauth/authorize">
@@ -501,6 +535,8 @@ p[role=alert] {{ color: #ffb4a2; }}
         state = field("state"),
         code_challenge = field("code_challenge"),
         subject = field("subject"),
+        client = client,
+        destination = destination,
     )
 }
 
@@ -540,5 +576,23 @@ mod tests {
         ] {
             assert!(!safe_uri(uri), "{uri} should be refused");
         }
+    }
+
+    #[test]
+    fn consent_page_names_the_client_and_where_the_access_goes() {
+        let params: HashMap<String, String> = [
+            ("client_id", "mcp_1"),
+            ("redirect_uri", "https://callback.example.com/oauth/cb?x=1"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let page = consent_page(&params, Some("<b>Evil</b> & co"), None);
+        assert!(page.contains("<strong>&lt;b&gt;Evil&lt;/b&gt; &amp; co</strong>"), "{page}");
+        assert!(page.contains("<strong>callback.example.com</strong>"), "{page}");
+        assert!(!page.contains("<b>Evil</b>"));
+
+        let unknown = consent_page(&params, None, Some("Unknown client_id"));
+        assert!(unknown.contains("Unknown application") && unknown.contains("Unknown client_id"));
     }
 }
