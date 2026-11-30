@@ -661,8 +661,12 @@ fn record_injection(workspace: &str) {
     let path = hook_path(memorypilot_core::layout::Area::State, INJECTIONS_FILE);
     let now = chrono::Utc::now();
     let mut traces = match read_json_or(&path, json!({})) {
-        Value::Object(map) => map,
-        _ => serde_json::Map::new(),
+        Ok(Value::Object(map)) => map,
+        Ok(_) => serde_json::Map::new(),
+        Err(error) => {
+            log(&format!("session-start trace rewritten: {}", error));
+            serde_json::Map::new()
+        }
     };
     traces.retain(|_, at| {
         at.as_str()
@@ -1044,29 +1048,57 @@ fn is_memorypilot_command(command: Option<&str>) -> bool {
         .unwrap_or(false)
 }
 
-fn read_json_or(path: &Path, default: Value) -> Value {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or(default)
+/// The JSON object in `path`, or `default` when the file does not exist.
+/// A file that exists but cannot be read or parsed, or whose root is not
+/// an object, is an error: taking it for `default` and writing that back
+/// erased the user's settings.
+fn read_json_or(path: &Path, default: Value) -> Result<Value, String> {
+    let raw = match std::fs::read_to_string(path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(default),
+        Err(error) => return Err(format!("cannot read {}: {}", path.display(), error)),
+    };
+    let value: Value = serde_json::from_str(&raw).map_err(|error| {
+        format!("{} is not valid JSON ({}): fix or move it, nothing was written", path.display(), error)
+    })?;
+    if !value.is_object() {
+        return Err(format!("{} does not hold a JSON object: fix or move it, nothing was written", path.display()));
+    }
+    Ok(value)
 }
 
+/// Writes `value` to `path` through a temporary file renamed over it, after
+/// a dated copy of the previous file (`<name>.<YYYYMMDD-HHMMSS>.bak`): a
+/// single `.json.bak` was overwritten by the next install.
 pub(crate) fn write_json_with_backup(path: &Path, value: &Value) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     if path.exists() {
-        let _ = std::fs::copy(path, path.with_extension("json.bak"));
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S%.3f");
+        let backup = path.with_file_name(format!("{}.{}.bak", name, stamp));
+        std::fs::copy(path, &backup).map_err(|e| format!("backup of {} to {}: {}", path.display(), backup.display(), e))?;
     }
     let rendered = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
-    std::fs::write(path, rendered).map_err(|e| e.to_string())
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let tmp = path.with_file_name(format!(".{}.{}.tmp", name, std::process::id()));
+    std::fs::write(&tmp, rendered).map_err(|e| format!("write {}: {}", tmp.display(), e))?;
+    std::fs::rename(&tmp, path).map_err(|e| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("replace {}: {}", path.display(), e)
+    })
 }
 
-fn ensure_object<'a>(value: &'a mut Value, key: &str) -> &'a mut serde_json::Map<String, Value> {
-    if !value.get(key).map(|v| v.is_object()).unwrap_or(false) {
-        value[key] = json!({});
+/// The object under `key` of the object `value`, created when missing.
+fn ensure_object<'a>(value: &'a mut Value, key: &str) -> Result<&'a mut serde_json::Map<String, Value>, String> {
+    let root = value.as_object_mut().ok_or_else(|| "the settings root is not a JSON object".to_string())?;
+    let slot = root.entry(key.to_string()).or_insert_with(|| json!({}));
+    if slot.is_null() {
+        *slot = json!({});
     }
-    value[key].as_object_mut().expect("object")
+    slot.as_object_mut()
+        .ok_or_else(|| format!("\"{}\" is not a JSON object: fix or move it, nothing was written", key))
 }
 
 /// The hooks one agent gets: `(event, --hook argument, matcher, timeout)`.
@@ -1100,11 +1132,11 @@ fn wanted_hooks(agent: &str, with_ingest: bool) -> Vec<(&'static str, Option<&'s
 /// Cursor format: `hooks.<event> = [{command, timeout}]`.
 fn install_cursor(exe: &str, home: &Path, with_ingest: bool) -> Result<PathBuf, String> {
     let path = home.join(".cursor").join("hooks.json");
-    let mut config = read_json_or(&path, json!({ "version": 1, "hooks": {} }));
+    let mut config = read_json_or(&path, json!({ "version": 1, "hooks": {} }))?;
     if config.get("version").is_none() {
         config["version"] = json!(1);
     }
-    let hooks = ensure_object(&mut config, "hooks");
+    let hooks = ensure_object(&mut config, "hooks")?;
     for (event, arg, _, timeout) in wanted_hooks("cursor", with_ingest) {
         let mut entries: Vec<Value> = hooks.get(event).and_then(|list| list.as_array()).cloned().unwrap_or_default();
         entries.retain(|h| !is_memorypilot_command(h.get("command").and_then(|c| c.as_str())));
@@ -1127,11 +1159,8 @@ fn install_cursor(exe: &str, home: &Path, with_ingest: bool) -> Result<PathBuf, 
 /// Claude Code and Codex format: `hooks.<Event> = [{matcher, hooks:[{type,
 /// command, timeout}]}]`. Other settings and hooks are preserved.
 fn install_matcher_style(exe: &str, path: &Path, agent: &str, with_ingest: bool) -> Result<PathBuf, String> {
-    let mut config = read_json_or(path, json!({}));
-    if !config.is_object() {
-        config = json!({});
-    }
-    let hooks = ensure_object(&mut config, "hooks");
+    let mut config = read_json_or(path, json!({}))?;
+    let hooks = ensure_object(&mut config, "hooks")?;
     for (event, arg, matcher, timeout) in wanted_hooks(agent, with_ingest) {
         let mut groups: Vec<Value> = hooks.get(event).and_then(|list| list.as_array()).cloned().unwrap_or_default();
         // Drop our previous entries, then groups left empty.
@@ -1406,7 +1435,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("settings.json");
         let commands = |path: &Path, event: &str| -> Vec<String> {
-            read_json_or(path, json!({}))["hooks"][event]
+            read_json_or(path, json!({})).expect("settings")["hooks"][event]
                 .as_array()
                 .map(|groups| {
                     groups
@@ -1428,14 +1457,51 @@ mod tests {
         assert_eq!(commands(&path, "SessionEnd"), ["\"/bin/MemoryPilot\" --hook session-index --agent claude"]);
         assert_eq!(commands(&path, "UserPromptSubmit"), ["\"/bin/MemoryPilot\" --hook user-prompt --agent claude"]);
         assert_eq!(commands(&path, "SessionStart").len(), 1);
-        let config = read_json_or(&path, json!({}));
+        let config = read_json_or(&path, json!({})).expect("settings");
         assert!(config["hooks"]["UserPromptSubmit"][0].get("matcher").is_none());
 
         let codex = dir.join("hooks.json");
         install_matcher_style("/bin/MemoryPilot", &codex, "codex", false).expect("codex");
-        let config = read_json_or(&codex, json!({}));
+        let config = read_json_or(&codex, json!({})).expect("codex hooks");
         let events: Vec<&String> = config["hooks"].as_object().expect("hooks").keys().collect();
         assert_eq!(events, ["SessionStart"], "Codex sessions are not indexed and get no per-prompt recall");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A settings file that does not parse, or whose root is an array, used
+    /// to be read as `{}` (or to panic) and written back: the user's
+    /// settings were gone. Now nothing is written and the error says why.
+    #[test]
+    fn install_leaves_an_unreadable_settings_file_alone() {
+        let dir = std::env::temp_dir().join(format!("mp-install-broken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("settings.json");
+        let entries = |dir: &Path| std::fs::read_dir(dir).expect("list").count();
+
+        for broken in [r#"{"model":"opus", "hooks": {"#, r#"[{"model":"opus"}]"#, r#"{"hooks":[1]}"#] {
+            std::fs::write(&path, broken).expect("write");
+            let error = install_matcher_style("/bin/MemoryPilot", &path, "claude", false).expect_err("must refuse");
+            assert!(error.contains("nothing was written"), "{error}");
+            assert_eq!(std::fs::read_to_string(&path).expect("read"), broken, "the file is left as it was");
+            assert_eq!(entries(&dir), 1, "no backup, no temporary file");
+        }
+        let cursor_home = dir.join("home");
+        std::fs::create_dir_all(cursor_home.join(".cursor")).expect("cursor dir");
+        std::fs::write(cursor_home.join(".cursor").join("hooks.json"), "[]").expect("write");
+        assert!(install_cursor("/bin/MemoryPilot", &cursor_home, false).is_err(), "an array root is refused");
+
+        // A valid file: a dated backup is kept, the new content replaces it.
+        std::fs::write(&path, r#"{"model":"opus"}"#).expect("write");
+        install_matcher_style("/bin/MemoryPilot", &path, "claude", false).expect("install");
+        let config = read_json_or(&path, json!({})).expect("settings");
+        assert_eq!(config["model"], "opus", "other settings are kept");
+        let backups: Vec<String> = std::fs::read_dir(&dir)
+            .expect("list")
+            .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+            .filter(|name| name.starts_with("settings.json.") && name.ends_with(".bak"))
+            .collect();
+        assert_eq!(backups.len(), 1, "{backups:?}");
+        assert_eq!(std::fs::read_to_string(dir.join(&backups[0])).expect("backup"), r#"{"model":"opus"}"#);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
