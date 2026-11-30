@@ -149,7 +149,7 @@ fn authorize(request: &tiny_http::Request, token: &str) -> Option<String> {
 }
 
 #[cfg(feature = "http")]
-pub fn start_http_server(_db: Arc<crate::db::Database>, port: u16) {
+pub fn start_http_server(port: u16) {
     let token = match load_or_create_token() {
         Ok(t) => Arc::new(t),
         Err(e) => {
@@ -241,11 +241,9 @@ pub fn start_http_server(_db: Arc<crate::db::Database>, port: u16) {
             };
             for mut request in srv.incoming_requests() {
                 let _in_flight = InFlight::enter();
-                let url = request.url().to_string();
                 let origin = request.headers().iter()
                     .find(|h| h.field.equiv("Origin"))
                     .map(|h| h.value.as_str().to_string());
-                let _ = &url;
                 let Some(route) = authorize(&request, &token) else {
                     let _ = request.respond(
                         tiny_http::Response::from_string(r#"{"error":"unauthorized"}"#)

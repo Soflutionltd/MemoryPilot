@@ -584,8 +584,9 @@ fn run_http_server(port: u16) {
     db::set_remote_server(true);
     active_session::set_remote_server();
     service::keep_interactive();
-    let db_arc = std::sync::Arc::new(db);
-    http::start_http_server(db_arc, port);
+    // Each worker opens its own connection; this one stays open while the server runs.
+    http::start_http_server(port);
+    drop(db);
 }
 
 fn run_backfill_force() {
