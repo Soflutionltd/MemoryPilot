@@ -389,13 +389,14 @@ fn run_mcp_server() {
         }
     };
     tools::init_tools_profile(&db);
-    conversations_cli::keep_index_current();
     db::set_secret_reveal(std::env::var("MEMORYPILOT_SECRETS").is_ok_and(|v| v.trim() == "reveal"));
     db.warm_vault_key();
     match db.seal_pending_credentials() {
         Ok(n) if n > 0 => eprintln!("[MemoryPilot] Sealed {} credential(s) at rest.", n),
         _ => {}
     }
+    // After the vault key is read: the keeper reads it too, to mask secrets.
+    conversations_cli::keep_index_current();
     if let Ok((removed, added)) = db.repair_fts() {
         if removed + added > 0 {
             eprintln!("[MemoryPilot] FTS index repaired ({} orphan rows removed, {} missing added).", removed, added);

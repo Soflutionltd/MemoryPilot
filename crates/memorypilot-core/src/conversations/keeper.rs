@@ -125,21 +125,45 @@ const SAID_CURRENT: &str = "current";
 const SAID_CATCHING_UP: &str = "catching-up";
 const SAID_OFF: &str = "off";
 
-/// What the keeper of `index`, in whichever process it runs, last said of
-/// it. A word older than `trusted_for` is the word of a keeper that stopped.
+/// Whether a process holds the keeping of `index` right now. Asked of the
+/// lock itself, not of a date: a keeper that was killed is known gone at
+/// once, and one busy with a long sync is known alive.
+fn kept(index: &Path) -> bool {
+    let Ok(lock) = File::open(lock_path(index)) else { return false };
+    // Granted only while no keeper holds the lock, and given back as
+    // `lock` goes: a keeper asking at that instant asks again at its next look.
+    matches!(lock.try_lock_shared(), Err(TryLockError::WouldBlock))
+}
+
+/// What the keeper of `index`, in whichever process it runs, says of it.
+/// A keeper that said the index current longer than `trusted_for` ago is
+/// still reading what changed since: the index is behind meanwhile.
 fn said(index: &Path, trusted_for: Duration) -> State {
-    let beat = beat_path(index);
-    let recent = std::fs::metadata(&beat)
-        .and_then(|meta| meta.modified())
-        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < trusted_for));
-    if !recent {
+    if !kept(index) {
         return State::Off;
     }
+    let beat = beat_path(index);
     match std::fs::read_to_string(&beat).as_deref().map(str::trim) {
-        Ok(SAID_CURRENT) => State::Current,
+        Ok(SAID_CURRENT) => {
+            let recent = std::fs::metadata(&beat)
+                .and_then(|meta| meta.modified())
+                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < trusted_for));
+            if recent {
+                State::Current
+            } else {
+                State::CatchingUp
+            }
+        }
         Ok(SAID_CATCHING_UP) => State::CatchingUp,
         _ => State::Off,
     }
+}
+
+/// Replaces the file in one step: a reader never sees it half written.
+fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+    let draft = beside(path, ".new");
+    std::fs::write(&draft, text)?;
+    std::fs::rename(&draft, path)
 }
 
 /// One look after the other: remembers what the sources were at the last
@@ -170,7 +194,7 @@ impl Looker {
             State::CatchingUp => SAID_CATCHING_UP,
             State::Off => SAID_OFF,
         };
-        match std::fs::write(beat, word) {
+        match write_whole(beat, word) {
             Ok(()) => self.beat_error = None,
             Err(error) => {
                 let error = format!("{}: {}", beat.display(), error);
@@ -347,11 +371,6 @@ pub fn start(path: PathBuf) -> Result<(), String> {
                 if held.is_none() {
                     match hold(index) {
                         Ok(Some(lock)) => {
-                            // Taken over from a keeper that just exited: the
-                            // index is as current as that one left it.
-                            if said(index, TRUSTED_FOR) == State::Current {
-                                keeping.upkeep.mark_current();
-                            }
                             held = Some(lock);
                             keeping.holding.store(true, Ordering::Release);
                         }
@@ -490,6 +509,7 @@ mod tests {
     fn the_other_processes_read_what_the_keeper_says() {
         let index = fresh_index("beat");
         assert_eq!(said(&index, TRUSTED_FOR), State::Off, "no keeper ever looked");
+        let lock = hold(&index).unwrap().expect("nobody keeps this index yet");
         let upkeep = Arc::new(Upkeep::new());
         let mut looker = Looker::new(Arc::clone(&upkeep));
         looker.beat = Some(beat_path(&index));
@@ -503,8 +523,12 @@ mod tests {
         looker.retry_after = Duration::ZERO;
         looker.look(seen(1, 2), |_| Ok(SyncReport::default()));
         assert_eq!(said(&index, TRUSTED_FOR), State::Current);
-        // The keeper exits: its last word stops being trusted.
-        assert_eq!(said(&index, Duration::ZERO), State::Off);
+        // Still alive long after it said so: it is reading what changed since.
+        assert_eq!(said(&index, Duration::ZERO), State::CatchingUp);
+        // The keeper exits, however it does: its last word is not trusted a second more.
+        drop(lock);
+        assert_eq!(said(&index, TRUSTED_FOR), State::Off);
+        assert!(hold(&index).unwrap().is_some(), "asking whether the index is kept does not keep it");
         let _ = std::fs::remove_dir_all(index.parent().unwrap());
     }
 
