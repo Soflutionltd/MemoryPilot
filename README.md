@@ -338,6 +338,16 @@ No LLM needed — pure regex + keyword heuristics. The AI can still override by 
 
 One tool call returns a dense JSON snapshot of a project under 1500 tokens: tech stack, architecture decisions, active bugs, recent changes, key components, and **team members** (auto-detected person entities). Supports `compact: true` for AAAK compression.
 
+## What's new in v4.16
+
+A speed release. No new tool, and the rankings do not change: the five benchmarks of the repository (`recall`, `search`, `fr`, `episodic`, `longmemeval`) give the same results before and after. Every figure below was measured on one machine (Apple M2 Max, 12 cores) over a copy of a real store of 3,100 memories and 72,000 indexed messages.
+
+- **The conversation index keeps itself current**: a search used to bring the index up to date itself before answering, so it waited for that (0.2 to 6 s) and the index was only as recent as the last search or session end. A running server (the stdio one of an agent session, or `--http`) now looks at the sources every 10 seconds and reads the one that changed. When several run, one of them does it, holding a lock beside the index, and another takes over when it exits. A search after a minute's pause: 1.06 to 1.46 s before, 0.70 to 0.79 s now; what is said in one session is found from another 2.5 to 10.7 s later, without asking. It costs 1.4% of one core when nothing moves and 5.1% while a session writes every 10 seconds. `MEMORYPILOT_CONVERSATIONS_WATCH=off` gives the former behaviour back.
+- **A memory search does less work**: the terms a word of the query is related to were read by three scans of whole tables, for every word (0.23 s a search); they are read through indexes, added to an existing store when it is opened (0.4 MB on a store of 37 MB, 9 ms to create). On a machine of more than 8 cores the reranker takes half of them, up to 8, instead of 4; a machine of 8 cores or fewer keeps what it had. `search_memory`: 1.57 to 1.73 s before, 1.17 to 1.20 s now, same ranking, same memory.
+- **macOS no longer holds the HTTP service back**: launchd ran it as a background job and gave it less processor as soon as the machine was busy. Same binary, same store, machine under load: a memory search took 3.7 to 6.1 s that way, 1.2 to 1.3 s as an interactive job. `scripts/remote-access.sh` now says so in the service file, and a server started as that service by an earlier installation corrects its own file (a link is kept, a choice already made is left alone); launchd reads the file when it loads the service, so that applies from the next login.
+- **A slow request says where its time went**: any tool call, and the prompt hook served by the HTTP server, that takes 2 s or more (`MEMORYPILOT_SLOW_REQUEST_MS`) writes one line to the server log with the time of each step: `slow search_memory: 2.31 s (memory query vector 0.12 s, memory reranker 1.90 s, ..., other 0.02 s)`. Durations only, never what was asked.
+- **Fixed**: an entity written with an accented capital ("Éclair") was never related to the word that names it ("éclair"), because SQLite lowers ASCII letters only (46 entities of 21,811 on the store measured). The web console moves to SvelteKit 3.4.1 and adapter-static 4.0.1, which fix the two advisories `npm audit` reported.
+
 ## What's new in v4.15.1
 
 A speed release for the conversation finder: no new tool, `search_memory` and `recall` are unchanged.
@@ -475,7 +485,7 @@ Not updated automatically: Homebrew installs (`brew upgrade memorypilot`), binar
 ```bash
 # Via Cargo, pinned to a release tag — works anywhere Rust runs
 # (unsigned on macOS: Keychain prompt after each update if you store credentials):
-cargo install --git https://github.com/Soflutionltd/MemoryPilot --tag v4.15.1 --bin MemoryPilot
+cargo install --git https://github.com/Soflutionltd/MemoryPilot --tag v4.16.0 --bin MemoryPilot
 
 # Local clone + auto-config (same installer, run from inside the repo):
 git clone https://github.com/Soflutionltd/MemoryPilot.git && cd MemoryPilot && ./install.sh
