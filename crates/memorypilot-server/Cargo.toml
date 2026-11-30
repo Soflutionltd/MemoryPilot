@@ -23,6 +23,8 @@ ring = "0.17"
 base64 = "0.22"
 serde = { version = "1", features = ["derive"] }
 form_urlencoded = "1"
+# Redirect URIs of OAuth clients are parsed, not prefix-matched.
+url = "2.5"
 tiny_http = "0.12"
 
 [dev-dependencies]

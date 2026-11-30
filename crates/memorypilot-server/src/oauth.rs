@@ -426,12 +426,23 @@ fn required<'a>(params: &'a HashMap<String, String>, name: &str) -> Result<&'a s
         .ok_or_else(|| format!("{} is required", name))
 }
 
+/// An https URI, or plain http to this machine only: the host must be
+/// exactly `localhost`, `127.0.0.1` or `[::1]` (any port). A prefix match
+/// let `http://localhost.evil.com` through.
 fn safe_uri(uri: &str) -> bool {
-    (uri.starts_with("https://")
-        || uri.starts_with("http://127.0.0.1")
-        || uri.starts_with("http://localhost"))
-        && uri.len() < 500
-        && !uri.contains(['\n', '\r', ' '])
+    if uri.len() >= 500 || uri.contains(['\n', '\r', ' ']) {
+        return false;
+    }
+    let Ok(parsed) = url::Url::parse(uri) else {
+        return false;
+    };
+    match (parsed.scheme(), parsed.host()) {
+        ("https", Some(_)) => true,
+        ("http", Some(url::Host::Domain(host))) => host == "localhost",
+        ("http", Some(url::Host::Ipv4(ip))) => ip == std::net::Ipv4Addr::LOCALHOST,
+        ("http", Some(url::Host::Ipv6(ip))) => ip == std::net::Ipv6Addr::LOCALHOST,
+        _ => false,
+    }
 }
 
 fn urlencoding(value: &str) -> String {
@@ -499,4 +510,35 @@ fn html_escape(value: &str) -> String {
         .replace('<', "&lt;")
         .replace('>', "&gt;")
         .replace('"', "&quot;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redirect_uris_are_https_or_this_machine_only() {
+        for uri in [
+            "https://claude.ai/api/mcp/auth_callback",
+            "http://localhost/cb",
+            "http://localhost:6274/oauth/callback",
+            "http://127.0.0.1/cb?app=1",
+            "http://127.0.0.1:8080/cb",
+            "http://[::1]:3000/cb",
+        ] {
+            assert!(safe_uri(uri), "{uri} should be accepted");
+        }
+        for uri in [
+            "http://localhost.evil.com/cb",
+            "http://127.0.0.1.nip.io/cb",
+            "http://localhost@evil.com/cb",
+            "http://127.0.0.2/cb",
+            "http://example.com/cb",
+            "javascript:alert(1)",
+            "https://",
+            "http://localhost/c b",
+        ] {
+            assert!(!safe_uri(uri), "{uri} should be refused");
+        }
+    }
 }
