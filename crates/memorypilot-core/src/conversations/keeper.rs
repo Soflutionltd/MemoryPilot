@@ -59,6 +59,12 @@ impl Upkeep {
         }
     }
 
+    fn forget_current(&self) {
+        if let Ok(mut at) = self.current_at.lock() {
+            *at = None;
+        }
+    }
+
     fn mark_current(&self) {
         if let Ok(mut at) = self.current_at.lock() {
             *at = Some(Instant::now());
@@ -127,6 +133,9 @@ impl Looker {
             }
             Some(error) => {
                 self.failed_at = Some(Instant::now());
+                // What changed was not read: the index is no longer said
+                // current, and the search catches up by itself meanwhile.
+                self.upkeep.forget_current();
                 // Once per error, not once a minute while it lasts.
                 if self.last_error.as_deref() != Some(error.as_str()) {
                     eprintln!("[MemoryPilot] conversation index not kept up, next try in {} s: {}", self.retry_after.as_secs(), error);
@@ -300,6 +309,9 @@ mod tests {
         });
         assert_eq!(read, [Sources::ALL, Sources::ALL]);
         assert_eq!(upkeep.state(), State::Current);
+        // An index that was current stops being so when what changed cannot be read.
+        looker.look(seen(1, 2), |_| Err("Cursor store open: locked".to_string()));
+        assert_eq!(upkeep.state(), State::Off);
     }
 
     #[test]
