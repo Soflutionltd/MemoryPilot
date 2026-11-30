@@ -33,14 +33,84 @@ fn load_or_create_token() -> Result<String, String> {
     if let Some(folder) = path.parent() {
         std::fs::create_dir_all(folder).map_err(|e| format!("write token: {}", e))?;
     }
-    std::fs::write(&path, &token).map_err(|e| format!("write token: {}", e))?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-    }
+    write_token(&path, &token)?;
     eprintln!("[MemoryPilot] New HTTP access token written to {}", path.display());
     Ok(token)
+}
+
+/// Writes the token to a new file created readable by its owner only
+/// (0600): written first and restricted after, it was readable by every
+/// local user in between. A previous file (too short) is replaced.
+#[cfg(feature = "http")]
+fn write_token(path: &std::path::Path, token: &str) -> Result<(), String> {
+    use std::io::Write;
+    match std::fs::remove_file(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("write token: {}", e)),
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(path).map_err(|e| format!("write token: {}", e))?;
+    file.write_all(token.as_bytes()).map_err(|e| format!("write token: {}", e))
+}
+
+/// Largest request body read, in bytes: a bigger one is refused (413)
+/// instead of being read whole into memory.
+#[cfg(feature = "http")]
+const MAX_BODY_BYTES: u64 = 16 * 1024 * 1024;
+
+/// The body as text, refused past `limit` bytes.
+#[cfg(feature = "http")]
+fn read_limited(reader: impl std::io::Read, limit: u64) -> Result<String, BodyError> {
+    use std::io::Read;
+    let mut body = String::new();
+    reader
+        .take(limit + 1)
+        .read_to_string(&mut body)
+        .map_err(|e| BodyError::Unreadable(e.to_string()))?;
+    if body.len() as u64 > limit {
+        return Err(BodyError::TooLarge);
+    }
+    Ok(body)
+}
+
+#[cfg(feature = "http")]
+#[derive(Debug)]
+enum BodyError {
+    TooLarge,
+    Unreadable(String),
+}
+
+#[cfg(feature = "http")]
+impl BodyError {
+    fn status(&self) -> u16 {
+        match self {
+            BodyError::TooLarge => 413,
+            BodyError::Unreadable(_) => 400,
+        }
+    }
+
+    fn message(&self) -> String {
+        match self {
+            BodyError::TooLarge => format!("Body larger than {} bytes", MAX_BODY_BYTES),
+            BodyError::Unreadable(error) => format!("Failed to read body: {}", error),
+        }
+    }
+}
+
+/// The request body, at most `MAX_BODY_BYTES`.
+#[cfg(feature = "http")]
+fn read_body(request: &mut tiny_http::Request) -> Result<String, BodyError> {
+    if request.body_length().is_some_and(|length| length as u64 > MAX_BODY_BYTES) {
+        return Err(BodyError::TooLarge);
+    }
+    read_limited(request.as_reader(), MAX_BODY_BYTES)
 }
 
 #[cfg(feature = "http")]
@@ -258,12 +328,15 @@ fn handle_prompt_hook(
     db: &crate::db::Database,
     request: &mut tiny_http::Request,
 ) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
-    let mut body = String::new();
-    let payload = request
-        .as_reader()
-        .read_to_string(&mut body)
-        .map_err(|error| format!("Failed to read body: {}", error))
-        .and_then(|_| serde_json::from_str::<serde_json::Value>(&body).map_err(|error| format!("Invalid JSON: {}", error)));
+    let body = match read_body(request) {
+        Ok(body) => body,
+        Err(error) => {
+            return tiny_http::Response::from_string(serde_json::json!({ "error": error.message() }).to_string())
+                .with_status_code(error.status())
+                .with_header(content_type_json())
+        }
+    };
+    let payload = serde_json::from_str::<serde_json::Value>(&body).map_err(|error| format!("Invalid JSON: {}", error));
     match payload {
         Ok(payload) => {
             let context = memorypilot_core::stages::log_slow("user-prompt hook", crate::tools::slow_request(), || {
@@ -283,13 +356,15 @@ fn handle_tool_call(
     db: &crate::db::Database,
     request: &mut tiny_http::Request,
 ) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
-    let mut body = String::new();
-    if let Err(e) = request.as_reader().read_to_string(&mut body) {
-        let err = serde_json::json!({"error": format!("Failed to read body: {}", e)});
-        return tiny_http::Response::from_string(serde_json::to_string(&err).unwrap())
-            .with_status_code(400)
-            .with_header(content_type_json());
-    }
+    let body = match read_body(request) {
+        Ok(body) => body,
+        Err(error) => {
+            let err = serde_json::json!({ "error": error.message() });
+            return tiny_http::Response::from_string(serde_json::to_string(&err).unwrap())
+                .with_status_code(error.status())
+                .with_header(content_type_json());
+        }
+    };
 
     let parsed: serde_json::Value = match serde_json::from_str(&body) {
         Ok(v) => v,
@@ -327,14 +402,15 @@ fn handle_mcp_post(
     db: &crate::db::Database,
     request: &mut tiny_http::Request,
 ) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
-    let mut body = String::new();
-    if let Err(e) = request.as_reader().read_to_string(&mut body) {
-        let err =
-            crate::protocol::JsonRpcResponse::error(None, -32700, format!("Read error: {}", e));
-        return tiny_http::Response::from_string(serde_json::to_string(&err).unwrap())
-            .with_status_code(400)
-            .with_header(content_type_json());
-    }
+    let body = match read_body(request) {
+        Ok(body) => body,
+        Err(error) => {
+            let err = crate::protocol::JsonRpcResponse::error(None, -32700, error.message());
+            return tiny_http::Response::from_string(serde_json::to_string(&err).unwrap())
+                .with_status_code(error.status())
+                .with_header(content_type_json());
+        }
+    };
 
     let parsed: crate::protocol::JsonRpcRequest = match serde_json::from_str(&body) {
         Ok(r) => r,
@@ -503,6 +579,30 @@ mod tests {
 
     fn body(response: HttpResponse) -> serde_json::Value {
         serde_json::from_slice(&response.into_reader().into_inner()).expect("json body")
+    }
+
+    #[test]
+    fn a_body_past_the_limit_is_refused() {
+        assert_eq!(read_limited(std::io::Cursor::new(vec![b'a'; 10]), 10).expect("at the limit").len(), 10);
+        assert!(matches!(read_limited(std::io::Cursor::new(vec![b'a'; 11]), 10), Err(BodyError::TooLarge)));
+        assert_eq!(BodyError::TooLarge.status(), 413);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_token_file_is_created_readable_by_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("mp-http-token-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("http.token");
+        std::fs::write(&path, "short").expect("old token");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).expect("0644");
+        write_token(&path, "0123456789abcdef0123456789abcdef").expect("token");
+        let mode = std::fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "mode {mode:o}");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "0123456789abcdef0123456789abcdef");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
