@@ -735,11 +735,13 @@ fn discard_corrupt_files(spec: OrtRerankerSpec) -> String {
     notes
 }
 
-/// Threads of one rerank: half the cores, between 2 and 4. Memories are
-/// often long (pairs of up to 512 tokens), and on 12 of them four threads
-/// answer in two thirds of the time two take (measured on an M2 Max: 3.2 s
-/// with 2, 2.2 s with 4, 1.8 s with 8, model load included). The pool
-/// holds one model by default, so reranks queue instead of adding up;
+/// Threads of one rerank: half the cores, between 2 and 8. Memories are
+/// often long (pairs of up to 512 tokens), and the rerank is most of a
+/// memory search. Measured on an M2 Max (8 fast cores of 12) over a real
+/// store, model loaded: 2.1 s with 2 threads, 1.3 to 1.8 s with 4, 1.0 s
+/// with 6, 0.9 to 1.1 s with 8, same ranking and same memory with each.
+/// A machine of 8 cores or fewer keeps what it had (2 to 4 threads). The
+/// pool holds one model by default, so reranks queue instead of adding up;
 /// `MEMORYPILOT_RERANK_POOL_SIZE` multiplies this figure.
 /// `MEMORYPILOT_RERANK_THREADS` overrides.
 fn rerank_intra_threads() -> usize {
@@ -754,7 +756,7 @@ fn rerank_intra_threads() -> usize {
 }
 
 fn default_rerank_threads(available: usize) -> usize {
-    (available / 2).clamp(2, 4)
+    (available / 2).clamp(2, 8)
 }
 
 fn cross_reranker_model() -> RerankerChoice {
@@ -942,8 +944,9 @@ const STOPWORDS: &[&str] = &[
 #[cfg(test)]
 mod tests {
     #[test]
-    fn rerank_threads_follow_the_machine_between_two_and_four() {
-        for (cores, threads) in [(1, 2), (2, 2), (4, 2), (6, 3), (8, 4), (12, 4), (32, 4)] {
+    fn rerank_threads_follow_the_machine_between_two_and_eight() {
+        // Up to 8 cores as before; a larger machine gives the rerank half of them.
+        for (cores, threads) in [(1, 2), (2, 2), (4, 2), (6, 3), (8, 4), (10, 5), (12, 6), (16, 8), (32, 8)] {
             assert_eq!(super::default_rerank_threads(cores), threads, "{cores} cores");
         }
     }
