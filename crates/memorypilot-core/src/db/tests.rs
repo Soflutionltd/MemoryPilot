@@ -3,15 +3,19 @@ use rusqlite::params;
 use std::path::PathBuf;
 use uuid::Uuid;
 
+/// A database in a folder of its own: the store writes files next to it
+/// (ANN index, query cache, reveal log) that were left in the temp folder.
 fn temp_db_path(test_name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("memory-pilot-{test_name}-{}.db", Uuid::new_v4()))
+    let dir = std::env::temp_dir().join(format!("memory-pilot-{test_name}-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("test folder");
+    dir.join(format!("memory-pilot-{test_name}.db"))
 }
 
-fn cleanup_db_files(path: &PathBuf) {
-    let _ = std::fs::remove_file(path);
-    let _ = std::fs::remove_file(format!("{}-wal", path.display()));
-    let _ = std::fs::remove_file(format!("{}-shm", path.display()));
-    let _ = std::fs::remove_file(path.with_file_name("reveal-audit.log"));
+/// Removes the test's folder, every file the store wrote included.
+fn cleanup_db_files(path: &std::path::Path) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 /// Regression: auto-compaction used to hold `LAST_COMPACT` across
@@ -366,7 +370,7 @@ fn secret_values_are_sealed_at_once_and_stay_sealed_after_update() {
         assert!(db.update_memory_full(&mem.id, None, Some("fact"), None, None, None, None).is_err());
         assert!(!db.get_memory(&mem.id).expect("get").expect("mem").content.contains(secret));
     }
-    let _ = std::fs::remove_file(&path);
+    cleanup_db_files(&path);
 }
 
 #[test]
@@ -395,7 +399,7 @@ fn a_sealed_label_from_an_older_mask_is_masked_again_on_read() {
         assert!(found.iter().any(|hit| hit.memory.id == mem.id));
         assert!(found.iter().all(|hit| !hit.memory.content.contains(secret)), "search must mask it too");
     }
-    let _ = std::fs::remove_file(&path);
+    cleanup_db_files(&path);
 }
 
 #[test]

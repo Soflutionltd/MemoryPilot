@@ -5,14 +5,19 @@ use super::{Database, MemoryScope};
 use std::path::PathBuf;
 use uuid::Uuid;
 
+/// A database in a folder of its own: the store writes files next to it
+/// (ANN index, query cache, reveal log) that were left in the temp folder.
 fn temp_db_path(test_name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("memory-pilot-audit-{test_name}-{}.db", Uuid::new_v4()))
+    let dir = std::env::temp_dir().join(format!("memory-pilot-audit-{test_name}-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("test folder");
+    dir.join(format!("memory-pilot-audit-{test_name}.db"))
 }
 
-fn cleanup(path: &PathBuf) {
-    let _ = std::fs::remove_file(path);
-    let _ = std::fs::remove_file(format!("{}-wal", path.display()));
-    let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+/// Removes the test's folder, every file the store wrote included.
+fn cleanup(path: &std::path::Path) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 fn add(db: &Database, content: &str, kind: &str, project: &str) -> (super::Memory, bool) {
