@@ -811,3 +811,26 @@ fn expiries_are_checked_stored_in_utc_and_compared_as_dates() {
     }
     cleanup(&path);
 }
+
+/// An add merged into an expired duplicate: the new memory took the old
+/// one's place and was removed with it at the next cleanup.
+#[test]
+fn an_add_is_not_merged_into_an_expired_duplicate() {
+    let path = temp_db_path("dedup-expired");
+    {
+        let db = Database::open_at(&path).expect("db");
+        let text = "The wombat release train leaves every second Thursday";
+        let (old, _) = add(&db, text, "fact", "proj");
+        let past = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
+        db.conn
+            .execute("UPDATE memories SET expires_at=?1 WHERE id=?2", rusqlite::params![past, old.id])
+            .expect("expire");
+        let (fresh, merged) = add(&db, text, "fact", "proj");
+        assert!(!merged, "merged into an expired memory");
+        assert_ne!(fresh.id, old.id);
+        assert_eq!(fresh.expires_at, None);
+        let (similar, merged) = add(&db, "The wombat release train leaves every second Thursday morning", "fact", "proj");
+        assert!(merged && similar.id == fresh.id, "a live duplicate is still merged into");
+    }
+    cleanup(&path);
+}

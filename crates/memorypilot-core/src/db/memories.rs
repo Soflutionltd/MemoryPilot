@@ -465,11 +465,17 @@ fn find_duplicate<S: MemoryStore + ?Sized>(
     content: &str,
     project: Option<&str>,
 ) -> Result<Option<Memory>, String> {
-    if let Some(mem) = store.find_by_content_hash(&content_hash(content), project) {
+    // An expired memory is gone for the reader: a new add is not merged
+    // into it (it would inherit its expiry and be removed with it).
+    let now = Utc::now();
+    if let Some(mem) = store.find_by_content_hash(&content_hash(content), project).filter(|mem| !is_expired(mem, now)) {
         return Ok(Some(mem));
     }
     let norm = Database::normalize(content);
     for mem in store.recent_memories(project, 200)? {
+        if is_expired(&mem, now) {
+            continue;
+        }
         let mem_norm = Database::normalize(&mem.content);
         if Database::similarity(&norm, &mem_norm) >= DEDUP_THRESHOLD {
             return Ok(Some(mem));
@@ -498,6 +504,20 @@ fn with_previous_version(metadata: Option<serde_json::Value>, existing: &Memory)
     versions.drain(..excess);
     meta["previous_versions"] = serde_json::Value::Array(versions);
     meta
+}
+
+/// Whether the memory's expiry is past at `now`. A stored expiry that
+/// does not parse (written before expiries were checked) does not expire,
+/// as in the SQL filters.
+fn is_expired(memory: &Memory, now: chrono::DateTime<Utc>) -> bool {
+    let Some(expires_at) = memory.expires_at.as_deref() else {
+        return false;
+    };
+    let at = chrono::DateTime::parse_from_rfc3339(expires_at)
+        .map(|at| at.with_timezone(&Utc))
+        .or_else(|_| chrono::NaiveDateTime::parse_from_str(expires_at, "%Y-%m-%d %H:%M:%S").map(|at| at.and_utc()))
+        .or_else(|_| chrono::NaiveDate::parse_from_str(expires_at, "%Y-%m-%d").map(|day| day.and_time(chrono::NaiveTime::MIN).and_utc()));
+    at.is_ok_and(|at| at <= now)
 }
 
 /// An expiry as stored: RFC 3339 in UTC, to the second
