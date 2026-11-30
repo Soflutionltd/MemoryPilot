@@ -338,6 +338,13 @@ No LLM needed — pure regex + keyword heuristics. The AI can still override by 
 
 One tool call returns a dense JSON snapshot of a project under 1500 tokens: tech stack, architecture decisions, active bugs, recent changes, key components, and **team members** (auto-detected person entities). Supports `compact: true` for AAAK compression.
 
+## What's new in v4.16.2
+
+A maintenance release: no new tool, and nothing changes in search or recall.
+
+- **The secret mask is in English**: a secret value found in a note or an indexed conversation now reads `[secret masked: <kind> <print>]`, like the rest of the tool. Masks stored before (`[secret masqué : …]`) are not rewritten and are still read as masks: never masked a second time, counted in the notice of `add_memory`, and recognised by the vault.
+- **The server's Postgres tests run in CI**: they were skipped without a database, and three of them still expected a secret in a note to be refused, which it no longer is since v4.14.0. They now check that the value is stored nowhere and that a credential stays refused without the tenant's key.
+
 ## What's new in v4.16.1
 
 A maintenance release: no new tool, and the rankings do not change (the five benchmarks of the repository give the same results before and after).
@@ -492,7 +499,7 @@ Not updated automatically: Homebrew installs (`brew upgrade memorypilot`), binar
 ```bash
 # Via Cargo, pinned to a release tag — works anywhere Rust runs
 # (unsigned on macOS: Keychain prompt after each update if you store credentials):
-cargo install --git https://github.com/Soflutionltd/MemoryPilot --tag v4.16.1 --bin MemoryPilot
+cargo install --git https://github.com/Soflutionltd/MemoryPilot --tag v4.16.2 --bin MemoryPilot
 
 # Local clone + auto-config (same installer, run from inside the repo):
 git clone https://github.com/Soflutionltd/MemoryPilot.git && cd MemoryPilot && ./install.sh
