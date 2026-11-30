@@ -742,3 +742,30 @@ fn episodes_are_searched_by_words_without_the_model() {
     }
     cleanup(&path);
 }
+
+/// A near-duplicate added again kept the merged memory's kind and expiry:
+/// a note re-added as a decision stayed a note and still expired.
+#[test]
+fn a_merging_add_takes_the_kind_and_expiry_it_asks_for() {
+    let path = temp_db_path("merge-kind-expiry");
+    {
+        let db = Database::open_at(&path).expect("db");
+        let text = "Billing exports run every night on the dunnart worker host";
+        let (first, _) = db
+            .add_memory(text, "note", Some("proj"), &[], "test", 3, Some("2030-01-01T00:00:00Z"), None, &MemoryScope::default())
+            .expect("add");
+        let (merged, was_merged) = db
+            .add_memory(text, "decision", Some("proj"), &[], "test", 3, None, None, &MemoryScope::default())
+            .expect("add again");
+        assert!(was_merged);
+        assert_eq!(merged.id, first.id);
+        assert_eq!(merged.kind, "decision");
+        assert_eq!(merged.expires_at, None, "no expiry asked: none kept");
+
+        let (dated, _) = db
+            .add_memory(text, "decision", Some("proj"), &[], "test", 3, Some("2031-06-01T00:00:00Z"), None, &MemoryScope::default())
+            .expect("add with expiry");
+        assert_eq!(dated.expires_at.as_deref(), Some("2031-06-01T00:00:00Z"));
+    }
+    cleanup(&path);
+}

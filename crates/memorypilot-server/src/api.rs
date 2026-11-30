@@ -772,7 +772,7 @@ pub(crate) fn update(store: &PgStore, id: &str, body: &[u8]) -> Result<Response,
         changes.kind.as_deref(),
         changes.tags.as_deref(),
         changes.importance,
-        changes.expires_at.as_deref(),
+        changes.expires_at.as_deref().map(Some),
         changes.metadata.as_ref(),
     )
     .map_err(Failure::from_store)?;

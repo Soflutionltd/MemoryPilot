@@ -440,7 +440,7 @@ fn bare_tool_definitions() -> Value {
                     "kind": { "type": ["string","null"] },
                     "tags": { "type": ["array","null"], "items": { "type": "string" } },
                     "importance": { "type": ["integer","null"], "minimum": 1, "maximum": 5 },
-                    "expires_at": { "type": ["string","null"] },
+                    "expires_at": { "type": ["string","null"], "description": "New expiry date. Omitted: unchanged; null: the memory no longer expires." },
                     "project": { "type": ["string","null"], "description": "Move the memory to this project (\"global\" for the global scope). Omitted or null: unchanged; an empty name is refused." },
                     "location": { "type": ["string","null"], "description": "Where the value of a credential lives, e.g. \"1Password, Team vault, item Admin\" or an op:// reference" }
                 },
@@ -2000,7 +2000,13 @@ fn handle_update(db: &Database, args: &Value) -> Value {
         .get("importance")
         .and_then(|v| v.as_i64())
         .map(|i| i as i32);
-    let expires_at = args.get("expires_at").and_then(|v| v.as_str());
+    // Absent: unchanged. null: no expiry any more.
+    let expires_at = match args.get("expires_at") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(date)) => Some(Some(date.as_str())),
+        Some(other) => return tool_error(&format!("expires_at is a date or null, not {}", other)),
+    };
     let metadata = match args.get("location").and_then(|v| v.as_str()).map(str::trim) {
         Some(location) if !location.is_empty() => match db.get_memory(id) {
             Ok(Some(memory)) => {
@@ -3106,6 +3112,28 @@ mod tests {
             "expires_at": "2030-01-01T00:00:00Z"
         })));
         assert_eq!(dated["expires_at"], "2030-01-01T00:00:00Z", "an expiry the caller gave is kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `expires_at: null` read as "not given": an expiry could not be removed.
+    #[test]
+    fn an_expiry_is_removed_by_null_and_kept_when_omitted() {
+        let dir = std::env::temp_dir().join(format!("mp-tools-expiry-null-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = Database::open_at(&dir.join("memory.db")).expect("db");
+        let added = text_of(&handle_tool_call(&db, "add_memory", &json!({
+            "content": "Le gel des déploiements dure jusqu'à la fin du trimestre.",
+            "kind": "fact",
+            "expires_at": "2030-01-01T00:00:00Z"
+        })));
+        let id = added["id"].as_str().expect("id");
+        let kept = text_of(&handle_tool_call(&db, "update_memory", &json!({ "id": id, "importance": 4 })));
+        assert_eq!(kept["expires_at"], "2030-01-01T00:00:00Z", "omitted: unchanged");
+        let cleared = text_of(&handle_tool_call(&db, "update_memory", &json!({ "id": id, "expires_at": null })));
+        assert!(cleared.get("expires_at").is_none_or(|value| value.is_null()), "null removes the expiry: {cleared}");
+        let refused = handle_tool_call(&db, "update_memory", &json!({ "id": id, "expires_at": 12 }));
+        assert_eq!(refused["isError"], true);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

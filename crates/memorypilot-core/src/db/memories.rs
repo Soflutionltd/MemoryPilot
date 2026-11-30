@@ -125,7 +125,8 @@ impl Database {
         compaction::maybe_auto_compact(self);
     }
 
-    /// Full update with all fields.
+    /// Full update with all fields. `expires_at`: `None` keeps the expiry,
+    /// `Some(None)` removes it, `Some(Some(date))` sets it.
     pub fn update_memory_full(
         &self,
         id: &str,
@@ -133,7 +134,7 @@ impl Database {
         kind: Option<&str>,
         tags: Option<&[String]>,
         importance: Option<i32>,
-        expires_at: Option<&str>,
+        expires_at: Option<Option<&str>>,
         metadata: Option<&serde_json::Value>,
     ) -> Result<Option<Memory>, String> {
         let Some(outcome) = update_memory_in(self, id, content, kind, tags, importance, expires_at, metadata)? else {
@@ -575,14 +576,18 @@ pub fn add_memory_to<S: MemoryStore + GraphStore + ?Sized>(
         if replaces {
             merged_metadata = Some(with_previous_version(merged_metadata, &existing));
         }
+        // The add says what the memory is and how long it lives: its kind
+        // and expiry (none included) win over the merged one's. A credential
+        // stays one, its value is never turned back into text.
+        let merged_kind = if existing.kind == "credential" { None } else { Some(kind) };
         let updated = update_memory_in(
             store,
             &existing.id,
             new_content,
-            forced_credential.then_some("credential"),
+            merged_kind,
             Some(&merged_tags),
             Some(new_importance),
-            expires_at,
+            Some(expires_at),
             merged_metadata.as_ref(),
         )?;
         return Ok(match updated {
@@ -622,7 +627,8 @@ pub fn add_memory_to<S: MemoryStore + GraphStore + ?Sized>(
 
 /// Rewrites the given fields of a memory in any store, guarding a
 /// credential's secret against its masked copy; `None` when the memory
-/// does not exist. Embedding and sealing are left to the caller.
+/// does not exist. `expires_at`: `None` keeps the expiry, `Some(None)`
+/// removes it. Embedding and sealing are left to the caller.
 #[allow(clippy::too_many_arguments)]
 pub fn update_memory_in<S: MemoryStore + GraphStore + ?Sized>(
     store: &S,
@@ -631,7 +637,7 @@ pub fn update_memory_in<S: MemoryStore + GraphStore + ?Sized>(
     kind: Option<&str>,
     tags: Option<&[String]>,
     importance: Option<i32>,
-    expires_at: Option<&str>,
+    expires_at: Option<Option<&str>>,
     metadata: Option<&serde_json::Value>,
 ) -> Result<Option<WriteOutcome>, String> {
     let mut existing = match store.fetch_memory(id)? {
@@ -680,10 +686,9 @@ pub fn update_memory_in<S: MemoryStore + GraphStore + ?Sized>(
         .map(|t| t.to_vec())
         .unwrap_or_else(|| existing.tags.clone());
     let new_imp = importance.unwrap_or(existing.importance).clamp(1, 5);
-    let new_exp = if expires_at.is_some() {
-        expires_at.map(String::from)
-    } else {
-        existing.expires_at.clone()
+    let new_exp = match expires_at {
+        Some(requested) => requested.map(String::from),
+        None => existing.expires_at.clone(),
     };
     let mut new_metadata = metadata.cloned().or_else(|| existing.metadata.clone());
     if new_kind == "credential" && metadata.is_some() {
