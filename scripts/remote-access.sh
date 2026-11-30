@@ -23,6 +23,10 @@ mkdir -p "$LA" "$HOME/.MemoryPilot/logs"
 
 case "$1" in
 server)
+  # ProcessType Interactive: launchd otherwise runs the server as a
+  # background job and holds it back as soon as the machine is busy. Same
+  # binary, same store, machine under load: a memory search took 3.7 to
+  # 6.1 s as a background job, 1.2 to 1.3 s as an interactive one.
   cat > "$SERVER_PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -31,6 +35,7 @@ server)
   <key>ProgramArguments</key><array><string>$BIN</string><string>--http</string><string>$PORT</string></array>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
   <key>StandardErrorPath</key><string>$HOME/.MemoryPilot/logs/http.log</string>
   <key>StandardOutPath</key><string>$HOME/.MemoryPilot/logs/http.log</string>
 </dict></plist>
