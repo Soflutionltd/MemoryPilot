@@ -272,23 +272,28 @@ impl MemoryStore for Database {
         let memories: Vec<Memory> = stmt
             .query_map(param_refs2.as_slice(), |r| Ok(row_to_memory(r)))
             .map_err(|e| format!("List query: {}", e))?
-            .filter_map(|r| r.ok())
-            .collect();
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("List query: {}", e))?;
         Ok((memories, total))
     }
 
-    fn find_by_content_hash(&self, content_hash: &str, project: Option<&str>) -> Option<Memory> {
-        if let Some(p) = project {
+    fn find_by_content_hash(&self, content_hash: &str, project: Option<&str>) -> Result<Option<Memory>, String> {
+        use rusqlite::OptionalExtension;
+        let failed = |e: rusqlite::Error| format!("Dedup (hash): {}", e);
+        let found = if let Some(p) = project {
             self.conn
                 .prepare(&format!("SELECT {} FROM memories WHERE content_hash=?1 AND project=?2 LIMIT 1", MEMORY_COLUMNS))
-                .ok()
-                .and_then(|mut s| s.query_row(params![content_hash, p], |r| Ok(row_to_memory(r))).ok())
+                .map_err(failed)?
+                .query_row(params![content_hash, p], |r| Ok(row_to_memory(r)))
+                .optional()
         } else {
             self.conn
                 .prepare(&format!("SELECT {} FROM memories WHERE content_hash=?1 AND project IS NULL LIMIT 1", MEMORY_COLUMNS))
-                .ok()
-                .and_then(|mut s| s.query_row(params![content_hash], |r| Ok(row_to_memory(r))).ok())
-        }
+                .map_err(failed)?
+                .query_row(params![content_hash], |r| Ok(row_to_memory(r)))
+                .optional()
+        };
+        found.map_err(failed)
     }
 
     fn recent_memories(&self, project: Option<&str>, limit: usize) -> Result<Vec<Memory>, String> {
@@ -300,7 +305,7 @@ impl MemoryStore for Database {
             let rows = stmt
                 .query_map(params![p, limit as i64], |r| Ok(row_to_memory(r)))
                 .map_err(|e| format!("Dedup: {}", e))?;
-            Ok(rows.flatten().collect())
+            rows.collect::<Result<_, _>>().map_err(|e| format!("Dedup: {}", e))
         } else {
             let mut stmt = self
                 .conn
@@ -309,7 +314,7 @@ impl MemoryStore for Database {
             let rows = stmt
                 .query_map(params![limit as i64], |r| Ok(row_to_memory(r)))
                 .map_err(|e| format!("Dedup: {}", e))?;
-            Ok(rows.flatten().collect())
+            rows.collect::<Result<_, _>>().map_err(|e| format!("Dedup: {}", e))
         }
     }
 }
@@ -737,24 +742,22 @@ impl RecallStore for Database {
         values
     }
 
-    fn recent_project_contents(&self, project: &str, days: u32, limit: usize) -> Vec<String> {
+    fn recent_project_contents(&self, project: &str, days: u32, limit: usize) -> Result<Vec<String>, String> {
         let sql = format!(
             "SELECT content, kind, metadata FROM memories WHERE project = ?1 AND updated_at > datetime('now', ?2) ORDER BY updated_at DESC LIMIT {}",
             limit
         );
-        let Ok(mut stmt) = self.conn.prepare(&sql) else {
-            return Vec::new();
-        };
+        let failed = |e: rusqlite::Error| format!("Recent project contents: {}", e);
+        let mut stmt = self.conn.prepare(&sql).map_err(failed)?;
         let window = format!("-{} days", days);
-        let rows = stmt.query_map(params![project, window], |r| {
-            let metadata: Option<String> = r.get(2)?;
-            let metadata: Option<serde_json::Value> = metadata.and_then(|m| serde_json::from_str(&m).ok());
-            Ok(vault::read_content(&r.get::<_, String>(1)?, r.get(0)?, metadata.as_ref()))
-        });
-        match rows {
-            Ok(rows) => rows.flatten().collect(),
-            Err(_) => Vec::new(),
-        }
+        let rows = stmt
+            .query_map(params![project, window], |r| {
+                let metadata: Option<String> = r.get(2)?;
+                let metadata: Option<serde_json::Value> = metadata.and_then(|m| serde_json::from_str(&m).ok());
+                Ok(vault::read_content(&r.get::<_, String>(1)?, r.get(0)?, metadata.as_ref()))
+            })
+            .map_err(failed)?;
+        rows.collect::<Result<_, _>>().map_err(failed)
     }
 
     fn important_memories(&self, min_importance: i32, limit: usize) -> Result<Vec<Memory>, String> {
@@ -768,7 +771,7 @@ impl RecallStore for Database {
         let rows = stmt
             .query_map(params![min_importance], |r| Ok(row_to_memory(r)))
             .map_err(|e| format!("Recall critical: {}", e))?;
-        Ok(rows.flatten().collect())
+        rows.collect::<Result<_, _>>().map_err(|e| format!("Recall critical: {}", e))
     }
 
     fn pinned_memories(&self) -> Result<Vec<Memory>, String> {
@@ -780,7 +783,7 @@ impl RecallStore for Database {
         let rows = stmt
             .query_map([], |r| Ok(row_to_memory(r)))
             .map_err(|e| format!("Recall pinned: {}", e))?;
-        Ok(rows.flatten().collect())
+        rows.collect::<Result<_, _>>().map_err(|e| format!("Recall pinned: {}", e))
     }
 
     fn memory_count(&self, kind: Option<&str>) -> i64 {

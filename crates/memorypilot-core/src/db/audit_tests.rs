@@ -834,3 +834,33 @@ fn an_add_is_not_merged_into_an_expired_duplicate() {
     }
     cleanup(&path);
 }
+
+/// Reads of the memory store dropped the rows that failed while the
+/// statement ran (`.ok()`, `.flatten()`): an I/O or decoding error became
+/// "no duplicate" or a shorter list instead of an error.
+#[test]
+fn store_reads_report_failing_rows_instead_of_dropping_them() {
+    use super::{MemoryStore, RecallStore};
+    let path = temp_db_path("row-errors");
+    {
+        let db = Database::open_at(&path).expect("db");
+        let (memory, _) = add(&db, "The numbat build cache lives on the shared volume", "fact", "proj");
+        db.add_memory("The bilby lint rules live in the root config", "fact", None, &[], "test", 3, None, None, &MemoryScope::default())
+            .expect("global memory");
+        db.conn.execute("UPDATE memories SET importance=5, tags='[\"pinned\"]' WHERE id=?1", rusqlite::params![memory.id]).expect("pin");
+        // Every read of `memories` now fails while the statement runs, not when it is prepared.
+        db.conn
+            .execute_batch(
+                "ALTER TABLE memories RENAME TO memories_kept;
+                 CREATE VIEW memories AS SELECT * FROM memories_kept WHERE json(content || '{') IS NOT NULL;",
+            )
+            .expect("failing view");
+        assert!(db.find_by_content_hash(&super::content_hash(&memory.content), Some("proj")).is_err());
+        assert!(db.recent_memories(Some("proj"), 10).is_err());
+        assert!(db.recent_memories(None, 10).is_err());
+        assert!(db.recent_project_contents("proj", 7, 10).is_err());
+        assert!(db.important_memories(1, 10).is_err());
+        assert!(db.pinned_memories().is_err());
+    }
+    cleanup(&path);
+}

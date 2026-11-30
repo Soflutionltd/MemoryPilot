@@ -280,7 +280,7 @@ impl Database {
         }
 
         let mut recent_content = Vec::new();
-        for content in self.recent_project_contents(&canonical_project, 7, 10) {
+        for content in self.recent_project_contents(&canonical_project, 7, 10)? {
             if current_chars + content.len() > max_chars { break; }
             current_chars += content.len();
             recent_content.push(content);

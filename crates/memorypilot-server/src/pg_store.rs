@@ -1292,7 +1292,7 @@ impl MemoryStore for PgStore {
         Ok((memories, total))
     }
 
-    fn find_by_content_hash(&self, content_hash: &str, project: Option<&str>) -> Option<Memory> {
+    fn find_by_content_hash(&self, content_hash: &str, project: Option<&str>) -> Result<Option<Memory>, String> {
         let mut extra: Vec<Param> = vec![Box::new(content_hash.to_string())];
         let project_filter = match project {
             Some(p) => {
@@ -1307,7 +1307,9 @@ impl MemoryStore for PgStore {
             owned("m"),
             project_filter
         );
-        reported(self.memories(&sql, extra), "content hash lookup").pop()
+        self.memories(&sql, extra)
+            .map(|mut found| found.pop())
+            .map_err(|e| format!("Dedup (hash): {}", e))
     }
 
     fn recent_memories(&self, project: Option<&str>, limit: usize) -> Result<Vec<Memory>, String> {
@@ -1615,7 +1617,7 @@ impl RecallStore for PgStore {
         )
     }
 
-    fn recent_project_contents(&self, project: &str, days: u32, limit: usize) -> Vec<String> {
+    fn recent_project_contents(&self, project: &str, days: u32, limit: usize) -> Result<Vec<String>, String> {
         let sql = format!(
             "SELECT m.content FROM memories m
              WHERE {} AND m.project = $4 AND m.updated_at > now() - make_interval(days => $5)
@@ -1624,10 +1626,8 @@ impl RecallStore for PgStore {
             limit
         );
         let days = i32::try_from(days).unwrap_or(i32::MAX);
-        reported(
-            self.strings(&sql, vec![Box::new(project.to_string()), Box::new(days)]),
-            "recent project contents",
-        )
+        self.strings(&sql, vec![Box::new(project.to_string()), Box::new(days)])
+            .map_err(|e| format!("Recent project contents: {}", e))
     }
 
     fn important_memories(&self, min_importance: i32, limit: usize) -> Result<Vec<Memory>, String> {

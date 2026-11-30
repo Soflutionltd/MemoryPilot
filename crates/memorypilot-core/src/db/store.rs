@@ -44,7 +44,7 @@ pub trait MemoryStore {
 
     /// A memory of the same project (`None`: no project) whose content has
     /// this hash.
-    fn find_by_content_hash(&self, content_hash: &str, project: Option<&str>) -> Option<Memory>;
+    fn find_by_content_hash(&self, content_hash: &str, project: Option<&str>) -> Result<Option<Memory>, String>;
 
     /// The most recently updated memories of a project (`None`: no project).
     fn recent_memories(&self, project: Option<&str>, limit: usize) -> Result<Vec<Memory>, String>;
@@ -147,7 +147,7 @@ pub trait RecallStore {
 
     /// Contents (credentials masked) of a project's memories updated in the
     /// last `days` days, newest first.
-    fn recent_project_contents(&self, project: &str, days: u32, limit: usize) -> Vec<String>;
+    fn recent_project_contents(&self, project: &str, days: u32, limit: usize) -> Result<Vec<String>, String>;
 
     /// Unexpired memories of importance `min_importance` or more, most
     /// important then most recent first.

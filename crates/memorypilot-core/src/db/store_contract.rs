@@ -41,8 +41,8 @@ pub fn assert_memory_store_contract(store: &dyn MemoryStore) {
     assert!(store.fetch_memory("missing").expect("fetch").is_none());
 
     let hash = content_hash(&older.content);
-    assert_eq!(store.find_by_content_hash(&hash, Some("acme")).map(|m| m.id), Some("m-old".into()));
-    assert!(store.find_by_content_hash(&hash, None).is_none(), "hash lookup stays inside the project");
+    assert_eq!(store.find_by_content_hash(&hash, Some("acme")).expect("hash lookup").map(|m| m.id), Some("m-old".into()));
+    assert!(store.find_by_content_hash(&hash, None).expect("hash lookup").is_none(), "hash lookup stays inside the project");
 
     let recent: Vec<String> = store.recent_memories(Some("acme"), 10).expect("recent").into_iter().map(|m| m.id).collect();
     assert_eq!(recent, vec!["m-new", "m-old"]);
@@ -69,8 +69,8 @@ pub fn assert_memory_store_contract(store: &dyn MemoryStore) {
     assert_eq!((reread.content.as_str(), reread.importance), (edited.content.as_str(), 5));
     assert_eq!(reread.tags, edited.tags);
     assert_eq!(reread.updated_at, edited.updated_at);
-    assert_eq!(store.find_by_content_hash(&content_hash(&edited.content), Some("acme")).map(|m| m.id), Some("m-old".into()));
-    assert!(store.find_by_content_hash(&hash, Some("acme")).is_none(), "the old hash is replaced");
+    assert_eq!(store.find_by_content_hash(&content_hash(&edited.content), Some("acme")).expect("hash lookup").map(|m| m.id), Some("m-old".into()));
+    assert!(store.find_by_content_hash(&hash, Some("acme")).expect("hash lookup").is_none(), "the old hash is replaced");
     assert_eq!(store.recent_memories(Some("acme"), 1).expect("recent")[0].id, "m-old");
 
     assert!(store.remove_memory("m-old").expect("remove"));

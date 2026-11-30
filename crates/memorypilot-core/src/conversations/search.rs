@@ -309,7 +309,7 @@ impl ConversationStore {
                     .prepare_cached("SELECT rowid FROM segments_fts WHERE segments_fts MATCH ?1 ORDER BY rank LIMIT ?2")
                     .map_err(failed)?;
                 let rows = statement.query_map(params![expression, depth], read).map_err(failed)?;
-                rows.filter_map(Result::ok).collect()
+                rows.collect::<Result<_, _>>().map_err(failed)?
             }
             Scope::Conversation(conversation) => {
                 let mut statement = self
@@ -321,7 +321,7 @@ impl ConversationStore {
                     )
                     .map_err(failed)?;
                 let rows = statement.query_map(params![expression, depth, conversation], read).map_err(failed)?;
-                rows.filter_map(Result::ok).collect()
+                rows.collect::<Result<_, _>>().map_err(failed)?
             }
             Scope::Filtered { after, before } => {
                 let mut statement = self
@@ -337,7 +337,7 @@ impl ConversationStore {
                     ))
                     .map_err(failed)?;
                 let rows = statement.query_map(params![expression, depth, after, before], read).map_err(failed)?;
-                rows.filter_map(Result::ok).collect()
+                rows.collect::<Result<_, _>>().map_err(failed)?
             }
         };
         Ok(rows)
@@ -859,6 +859,18 @@ mod tests {
         let forms = term_forms(&terms, &[("gina".to_string(), "jina".to_string())]);
         assert_eq!(coverage(&forms, "Les comparaisons Jina et BGE pour le tri des souvenirs"), 1.0);
         assert!((coverage(&forms, "Le tri des factures") - 1.0 / 3.0).abs() < 1e-9);
+    }
+
+    /// A row that fails while the statement runs (here a malformed full text
+    /// expression) was dropped: the search answered "nothing found".
+    #[test]
+    fn a_failing_full_text_query_is_an_error_not_an_empty_answer() {
+        let (store, dir) = store_with("fts-error", &[("c1", &[("user", "la facture Revolut du mois")])]);
+        for scope in [Scope::All, Scope::Conversation("c1")] {
+            assert!(store.fts_ranked("\"facture", scope).is_err(), "a malformed expression must fail");
+        }
+        assert_eq!(store.fts_ranked("\"facture\"", Scope::All).expect("valid").len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

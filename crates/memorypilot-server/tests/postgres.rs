@@ -704,7 +704,7 @@ fn search_and_recall_read_vectors_links_entities_and_triples() {
         store.project_entities("acme", &["tech"], 10),
         vec!["Invoices", "Stripe"]
     );
-    assert_eq!(store.recent_project_contents("acme", 7, 10).len(), 2);
+    assert_eq!(store.recent_project_contents("acme", 7, 10).expect("recent contents").len(), 2);
     assert_eq!(store.project_count(), 1);
 
     let hits = ids(store
@@ -911,6 +911,7 @@ fn another_tenant_reads_and_changes_nothing() {
     );
     assert!(intruder
         .find_by_content_hash("hash-a1", Some("acme"))
+        .expect("hash lookup")
         .is_none());
     assert!(intruder
         .recent_memories(Some("acme"), 10)
@@ -948,7 +949,7 @@ fn another_tenant_reads_and_changes_nothing() {
     );
     assert!(intruder.project_path("acme").is_none());
     assert!(intruder.project_entities("acme", &["tech"], 10).is_empty());
-    assert!(intruder.recent_project_contents("acme", 7, 10).is_empty());
+    assert!(intruder.recent_project_contents("acme", 7, 10).expect("recent contents").is_empty());
     assert!(intruder
         .important_memories(1, 10)
         .expect("important")
@@ -1086,7 +1087,7 @@ fn end_users_see_their_memories_and_the_shared_ones() {
     assert!(!alice.remove_memory("shared-1").expect("remove"));
     assert!(!bob.remove_memory("alice-1").expect("remove"));
     assert!(
-        alice.find_by_content_hash("hash-s", Some("acme")).is_none(),
+        alice.find_by_content_hash("hash-s", Some("acme")).expect("hash lookup").is_none(),
         "dedup only against what it can change"
     );
     assert_eq!(

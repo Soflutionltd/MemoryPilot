@@ -468,7 +468,7 @@ fn find_duplicate<S: MemoryStore + ?Sized>(
     // An expired memory is gone for the reader: a new add is not merged
     // into it (it would inherit its expiry and be removed with it).
     let now = Utc::now();
-    if let Some(mem) = store.find_by_content_hash(&content_hash(content), project).filter(|mem| !is_expired(mem, now)) {
+    if let Some(mem) = store.find_by_content_hash(&content_hash(content), project)?.filter(|mem| !is_expired(mem, now)) {
         return Ok(Some(mem));
     }
     let norm = Database::normalize(content);
