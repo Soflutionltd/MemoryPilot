@@ -238,7 +238,10 @@ fn handle_prompt_hook(
         .and_then(|_| serde_json::from_str::<serde_json::Value>(&body).map_err(|error| format!("Invalid JSON: {}", error)));
     match payload {
         Ok(payload) => {
-            let answer = serde_json::json!({ "context": crate::hooks::prompt_context_in(db, &payload) });
+            let context = memorypilot_core::stages::log_slow("user-prompt hook", crate::tools::slow_request(), crate::tools::nested_steps(""), || {
+                crate::hooks::prompt_context_in(db, &payload)
+            });
+            let answer = serde_json::json!({ "context": context });
             tiny_http::Response::from_string(answer.to_string()).with_header(content_type_json())
         }
         Err(error) => tiny_http::Response::from_string(serde_json::json!({ "error": error }).to_string())

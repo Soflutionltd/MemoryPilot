@@ -340,22 +340,7 @@ impl Drop for EmbedAfterSearch {
     }
 }
 
-/// A search that takes this long says in the log where the time went.
-const SLOW_SEARCH: Duration = Duration::from_secs(2);
-/// Steps timed inside "catch-up" and "search".
-const NESTED_STEPS: [&str; 6] = ["cursor list", "cursor", "cursor archive", "claude", "query vector", "vector scan"];
-
 pub fn handle_find_conversation(db: &Database, args: &Value) -> Value {
-    let started = Instant::now();
-    let (answer, steps) = stages::collect(|| find_conversation(db, args));
-    // Durations only: the query may hold what the user would not want in a log.
-    if let Some(line) = stages::slow_line("find_conversation", started.elapsed(), SLOW_SEARCH, &steps, &NESTED_STEPS) {
-        eprintln!("[MemoryPilot] {}", line);
-    }
-    answer
-}
-
-fn find_conversation(db: &Database, args: &Value) -> Value {
     let text = |key: &str| {
         args.get(key)
             .and_then(Value::as_str)

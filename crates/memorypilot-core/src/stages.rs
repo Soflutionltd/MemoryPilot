@@ -25,12 +25,32 @@ pub fn collect<T>(f: impl FnOnce() -> T) -> (T, Steps) {
 pub fn time<T>(name: &'static str, f: impl FnOnce() -> T) -> T {
     let started = Instant::now();
     let out = f();
-    let elapsed = started.elapsed();
+    note(name, started.elapsed());
+    out
+}
+
+/// Notes a step the caller timed itself, when the steps are collected.
+pub fn note(name: &'static str, took: Duration) {
     STEPS.with(|steps| {
         if let Some(steps) = steps.borrow_mut().as_mut() {
-            steps.push((name, elapsed));
+            steps.push((name, took));
         }
     });
+}
+
+/// Runs `f`, one request, and says in the log where the time went when it
+/// took `threshold` or more. Durations only: what was asked may hold what
+/// the user would not want in a log. A request made inside another is
+/// left to that one, which then shows the steps of both.
+pub fn log_slow<T>(what: &str, threshold: Duration, nested: &[&str], f: impl FnOnce() -> T) -> T {
+    if STEPS.with(|steps| steps.borrow().is_some()) {
+        return f();
+    }
+    let started = Instant::now();
+    let (out, steps) = collect(f);
+    if let Some(line) = slow_line(what, started.elapsed(), threshold, &steps, nested) {
+        eprintln!("[MemoryPilot] {}", line);
+    }
     out
 }
 
@@ -64,6 +84,18 @@ mod tests {
         assert_eq!(steps.iter().map(|(name, _)| *name).collect::<Vec<_>>(), ["inner", "outer"]);
         let (_, after) = collect(|| ());
         assert!(after.is_empty(), "nothing leaks from one collection to the next");
+    }
+
+    #[test]
+    fn a_request_inside_another_leaves_its_steps_to_the_outer_one() {
+        let (_, steps) = collect(|| {
+            log_slow("inner", Duration::ZERO, &[], || note("timed by the caller", Duration::from_millis(5)));
+        });
+        assert_eq!(steps, [("timed by the caller", Duration::from_millis(5))]);
+        // Outside any collection the request collects for itself, and nothing is left behind.
+        log_slow("alone", Duration::from_secs(3_600), &[], || time("step", || ()));
+        let (_, after) = collect(|| ());
+        assert!(after.is_empty());
     }
 
     #[test]

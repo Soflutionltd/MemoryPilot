@@ -294,6 +294,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     // Without the embedding model the search goes on by words: the vector
     // lanes are skipped and the confidence says so.
     let query_emb: Option<Vec<f32>> = cached_embed_text(query).ok();
+    crate::stages::note("memory query vector", embed_start.elapsed());
     if let Some(t) = trace.as_mut() {
         t.timing_ms_embed_query = embed_start.elapsed().as_secs_f64() * 1000.0;
     }
@@ -419,6 +420,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
         None
     };
 
+    crate::stages::note("memory words", bm25_start.elapsed());
     if let Some(t) = trace.as_mut() {
         t.timing_ms_bm25 = bm25_start.elapsed().as_secs_f64() * 1000.0;
         t.candidates_bm25 = bm25_results.len();
@@ -459,6 +461,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
         vr
     };
 
+    crate::stages::note("memory vectors", vector_start.elapsed());
     if let Some(t) = trace.as_mut() {
         t.timing_ms_vector = vector_start.elapsed().as_secs_f64() * 1000.0;
         t.candidates_vector = vector_results.len();
@@ -814,7 +817,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     }
 
     crate::reranking::rerank_local(query, &mut results);
-    let cross_score = crate::reranking::rerank_cross_encoder_if_enabled(query, &mut results);
+    let cross_score = crate::stages::time("memory reranker", || crate::reranking::rerank_cross_encoder_if_enabled(query, &mut results));
     unverified::demote_unverified(&mut results);
 
     // Reserve candidates enter below the weakest finalist, in RRF
@@ -875,6 +878,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
         SearchConfidence::assess(top_cosine, peak, cross_score, margin)
     };
 
+    crate::stages::note("memory ranking", fusion_start.elapsed());
     if let Some(mut t) = trace.take() {
         t.timing_ms_fusion = fusion_start.elapsed().as_secs_f64() * 1000.0;
         t.timing_ms_total = search_start.elapsed().as_secs_f64() * 1000.0;
