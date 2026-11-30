@@ -17,13 +17,13 @@ use memorypilot_core::layout::{self, Area, Move};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SERVICE: &str = "com.soflution.memorypilot-http";
+pub(crate) const SERVICE: &str = "com.soflution.memorypilot-http";
 
 fn uid() -> String {
     Command::new("id").arg("-u").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
-fn service_plist() -> Option<PathBuf> {
+pub(crate) fn service_plist() -> Option<PathBuf> {
     let path = dirs::home_dir()?.join("Library/LaunchAgents").join(format!("{}.plist", SERVICE));
     path.is_file().then_some(path)
 }

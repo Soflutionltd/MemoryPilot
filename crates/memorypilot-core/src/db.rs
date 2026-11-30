@@ -59,7 +59,7 @@ pub fn set_remote_server(on: bool) {
     vault::set_remote(on);
 }
 
-pub use vault::{credentials_readable, seal_text, unwrap_key, wrap_key, RevealConfirm, SEAL_PREFIX};
+pub use vault::{already_sealed, credentials_readable, seal_text, unwrap_key, wrap_key, RevealConfirm, SEAL_PREFIX};
 
 /// Put back a vault key (base64) after checking it opens every sealed credential.
 #[cfg(target_os = "macos")]
@@ -72,7 +72,7 @@ pub fn seal_backup_file(path: &std::path::Path) -> Result<usize, String> {
     vault::seal_file(path)
 }
 
-pub(crate) use vault::credential_clear_texts;
+pub(crate) use vault::{credential_clear_texts, credentials_signature};
 #[path = "db/transcript.rs"]
 mod transcript;
 #[path = "db/lifecycle.rs"]
@@ -256,6 +256,10 @@ pub struct SearchConfidence {
     pub margin: f64,
     pub level: &'static str,
     pub abstain: bool,
+    /// Set when the search ran without the embedding model: the results
+    /// come from word matching only and may miss what is worded otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub degraded: Option<&'static str>,
 }
 
 impl SearchConfidence {
@@ -297,6 +301,22 @@ impl SearchConfidence {
         }
     }
 
+    /// What a search says of itself when the embedding model is unavailable.
+    pub const WORDS_ONLY: &'static str = "embedding model unavailable: these results come from word matching only and may miss memories worded differently";
+
+    /// The verdict of a search made without the embedding model: there is
+    /// no cosine to judge the top hit, so it never claims to be sure.
+    fn words_only(cross_score: Option<f32>, margin: f64) -> Self {
+        Self {
+            cross_score,
+            margin,
+            level: "low",
+            abstain: true,
+            degraded: Some(Self::WORDS_ONLY),
+            ..Self::default()
+        }
+    }
+
     fn assess(top_cosine: f32, peak: f32, cross_score: Option<f32>, margin: f64) -> Self {
         let floor = Self::abstain_cosine();
         let cross_vouches = cross_score
@@ -320,6 +340,7 @@ impl SearchConfidence {
             margin,
             level,
             abstain,
+            degraded: None,
         }
     }
 }

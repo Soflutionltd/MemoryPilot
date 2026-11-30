@@ -46,6 +46,7 @@ impl Database {
                 FOREIGN KEY (memory_id) REFERENCES memories(id) ON DELETE CASCADE
             );
             CREATE INDEX IF NOT EXISTS idx_entities_value ON memory_entities(entity_value);
+            CREATE INDEX IF NOT EXISTS idx_entities_value_lower ON memory_entities(lower(entity_value));
             CREATE INDEX IF NOT EXISTS idx_entities_memory ON memory_entities(memory_id);
 
             CREATE TABLE IF NOT EXISTS knowledge_triples (
@@ -62,6 +63,8 @@ impl Database {
             );
             CREATE INDEX IF NOT EXISTS idx_triples_subject ON knowledge_triples(subject);
             CREATE INDEX IF NOT EXISTS idx_triples_object ON knowledge_triples(object);
+            CREATE INDEX IF NOT EXISTS idx_triples_subject_lower ON knowledge_triples(lower(subject));
+            CREATE INDEX IF NOT EXISTS idx_triples_object_lower ON knowledge_triples(lower(object));
             CREATE INDEX IF NOT EXISTS idx_triples_valid ON knowledge_triples(valid_from, valid_to);
 
             CREATE TABLE IF NOT EXISTS episodes (
@@ -116,6 +119,7 @@ impl Database {
                 tags TEXT NOT NULL DEFAULT '[]',
                 source TEXT NOT NULL DEFAULT '',
                 importance INTEGER NOT NULL DEFAULT 3,
+                expires_at TEXT,
                 metadata TEXT,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
@@ -139,6 +143,16 @@ impl Database {
                 "ALTER TABLE memories ADD COLUMN importance INTEGER NOT NULL DEFAULT 3;
                  ALTER TABLE memories ADD COLUMN expires_at TEXT;",
             );
+        }
+        // An archived original keeps its expiry: restored, it still expires.
+        let archive_has_expiry = || self.conn.prepare("SELECT expires_at FROM memories_archive LIMIT 0").is_ok();
+        if !archive_has_expiry() {
+            // Another process opening the same database may add it first.
+            if let Err(error) = self.conn.execute_batch("ALTER TABLE memories_archive ADD COLUMN expires_at TEXT;") {
+                if !archive_has_expiry() {
+                    return Err(format!("Schema (archive expiry): {}", error));
+                }
+            }
         }
         // v3.0 columns
         let has_embedding: bool = self

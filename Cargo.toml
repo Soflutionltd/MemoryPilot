@@ -3,7 +3,7 @@ members = ["crates/memorypilot-core", "crates/memorypilot-server"]
 default-members = [".", "crates/memorypilot-core", "crates/memorypilot-server"]
 
 [workspace.package]
-version = "4.14.1"
+version = "4.16.0"
 
 [package]
 name = "MemoryPilot"
@@ -38,8 +38,11 @@ minisign-verify = "0.3"
 sha2 = "0.11"
 
 [target.'cfg(unix)'.dependencies]
+libc = "0.2"
 # poll(2) on stdin between requests, liveness of crashed-boot markers.
 rustix = { version = "1", default-features = false, features = ["std", "event", "process"] }
+# A signal that ends a server on probation is a normal stop, not a crash.
+signal-hook = "0.4"
 
 [features]
 default = ["http"]

@@ -155,8 +155,8 @@ impl Database {
             .conn
             .execute(
                 "INSERT OR REPLACE INTO memories_archive
-                 (id,content,kind,project,tags,source,importance,metadata,created_at,updated_at,archived_at,reason,replaced_by)
-                 SELECT id,content,kind,project,tags,source,importance,metadata,created_at,updated_at,?2,?3,?4
+                 (id,content,kind,project,tags,source,importance,expires_at,metadata,created_at,updated_at,archived_at,reason,replaced_by)
+                 SELECT id,content,kind,project,tags,source,importance,expires_at,metadata,created_at,updated_at,?2,?3,?4
                  FROM memories WHERE id=?1",
                 params![id, Utc::now().to_rfc3339(), reason, replaced_by],
             )
@@ -197,7 +197,7 @@ impl Database {
     /// Puts an archived original back among the memories, as it was.
     pub fn restore_archived(&self, id: &str) -> Result<Option<Memory>, String> {
         let row = self.conn.query_row(
-            "SELECT content,kind,project,tags,source,importance,metadata,created_at FROM memories_archive WHERE id=?1",
+            "SELECT content,kind,project,tags,source,importance,metadata,created_at,expires_at FROM memories_archive WHERE id=?1",
             params![id],
             |r| {
                 Ok((
@@ -209,10 +209,11 @@ impl Database {
                     r.get::<_, i32>(5)?,
                     r.get::<_, Option<String>>(6)?,
                     r.get::<_, String>(7)?,
+                    r.get::<_, Option<String>>(8)?,
                 ))
             },
         );
-        let Ok((content, kind, project, tags, source, importance, metadata, created_at)) = row else {
+        let Ok((content, kind, project, tags, source, importance, metadata, created_at, expires_at)) = row else {
             return Ok(None);
         };
         let memory = Memory {
@@ -223,7 +224,7 @@ impl Database {
             tags: serde_json::from_str(&tags).unwrap_or_default(),
             source,
             importance,
-            expires_at: None,
+            expires_at,
             created_at,
             updated_at: Utc::now().to_rfc3339(),
             metadata: metadata.and_then(|m| serde_json::from_str(&m).ok()),
@@ -340,6 +341,7 @@ impl Database {
             .unchecked_transaction()
             .map_err(|e| format!("Tx: {}", e))?;
         let mut count = 0;
+        let mut without_vector: Vec<(String, String)> = Vec::new();
         for (content, kind, project, tags, source) in memories {
             // As any other write: a value is masked, and a text whose value
             // cannot be masked is left to the vault (sealed at next start).
@@ -363,8 +365,12 @@ impl Database {
             let id = Uuid::new_v4().to_string();
             let now = Utc::now().to_rfc3339();
             let tags_json = serde_json::to_string(tags).unwrap_or_else(|_| "[]".into());
-            let emb = crate::embedding::embed_text(content);
-            let emb_blob = crate::embedding::vec_to_blob(&emb);
+            // Without the model the memory is imported all the same, and
+            // handed to the background worker once the import is written.
+            let emb_blob = crate::embedding::embed_text(content).ok().map(|emb| crate::embedding::vec_to_blob(&emb));
+            if emb_blob.is_none() {
+                without_vector.push((id.clone(), content.to_string()));
+            }
             tx.execute(
                 "INSERT INTO memories (id,content,kind,project,tags,source,importance,embedding,created_at,updated_at,access_count) VALUES (?1,?2,?3,?4,?5,?6,3,?7,?8,?9,0)",
                 params![id, content, kind, canonical_project.as_deref(), tags_json, source, emb_blob, now, now],
@@ -384,6 +390,9 @@ impl Database {
             count += 1;
         }
         tx.commit().map_err(|e| format!("Commit: {}", e))?;
+        for (id, content) in &without_vector {
+            queue_embedding_job(id, content, content);
+        }
         Ok(count)
     }
 
@@ -527,7 +536,13 @@ pub fn add_memory_to<S: MemoryStore + GraphStore + ?Sized>(
     };
     let kind = if forced_credential { "credential" } else { kind };
     let canonical_project = Database::canonical_project(project);
-    let scoped_metadata = Database::apply_scope_to_metadata(metadata, scope);
+    let mut scoped_metadata = Database::apply_scope_to_metadata(metadata, scope);
+    // A ciphertext is written by the vault only: one sent by a caller would
+    // pass a text in clear for a sealed credential.
+    if let Some(object) = scoped_metadata.as_mut().and_then(|meta| meta.as_object_mut()) {
+        object.remove("enc");
+        object.remove("sealed");
+    }
     if let Some(existing) = find_duplicate(store, content, canonical_project.as_deref())? {
         // Merge. The new text replaces the old one unless it adds nothing to
         // it (all its words already there): a near-duplicate that changes a

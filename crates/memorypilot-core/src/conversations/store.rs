@@ -113,6 +113,8 @@ impl ConversationStore {
                 _ => {}
             }
         }
+        let mut conn = conn;
+        trim_action_lines_cut_before_masking(&mut conn)?;
         Ok(Self { conn })
     }
 
@@ -132,41 +134,14 @@ impl ConversationStore {
             .map_err(|error| format!("Origin version: {}", error))
     }
 
-    /// Drops the segments of an origin read whole whose message is no
-    /// longer among `kept` (message keys). A Claude Code session resumed
-    /// from another was once read under the id of that one: its messages
-    /// stood in the earlier conversation, and leave it here once the
-    /// resumed session is indexed under its own id. Returns how many
-    /// segments were dropped.
-    pub(super) fn prune_origin(&mut self, source: &SourceConversation, kept: &std::collections::HashSet<&str>) -> Result<usize, String> {
-        let prefix = format!("{}:{}:", source.tool, source.origin_id);
-        let tx = self.conn.transaction().map_err(|error| format!("Prune transaction: {}", error))?;
-        let stale: Vec<(i64, String)> = {
-            let mut statement = tx
-                .prepare("SELECT id, source_key FROM segments WHERE origin_id = ?1")
-                .map_err(|error| format!("Prune: {}", error))?;
-            let rows: Vec<(i64, String)> = statement
-                .query_map([&source.origin_id], |row| Ok((row.get(0)?, row.get(1)?)))
-                .and_then(|rows| rows.collect())
-                .map_err(|error| format!("Prune: {}", error))?;
-            rows.into_iter()
-                .filter(|(_, key)| {
-                    let Some(rest) = key.strip_prefix(&prefix) else { return false };
-                    let message = rest.split('#').next().unwrap_or(rest);
-                    message != "start" && !kept.contains(message)
-                })
-                .collect()
-        };
-        for (id, _) in &stale {
-            tx.execute("DELETE FROM segments_fts WHERE rowid = ?1", [id]).map_err(|error| format!("FTS delete: {}", error))?;
-            tx.execute("DELETE FROM refs WHERE segment_id = ?1", [id]).map_err(|error| format!("Refs delete: {}", error))?;
-            tx.execute("DELETE FROM segments WHERE id = ?1", [id]).map_err(|error| format!("Segment delete: {}", error))?;
-        }
-        if !stale.is_empty() {
-            refresh_totals(&tx, &source.root_id)?;
-        }
-        tx.commit().map_err(|error| format!("Prune commit: {}", error))?;
-        Ok(stale.len())
+    /// The origins of `tool` already in the index.
+    pub(super) fn origin_ids(&self, tool: &str) -> Result<std::collections::HashSet<String>, String> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT o.id FROM origins o JOIN conversations c ON c.id = o.conversation_id WHERE c.tool = ?1")
+            .map_err(|error| format!("Origins: {}", error))?;
+        let rows = statement.query_map([tool], |row| row.get(0)).map_err(|error| format!("Origins: {}", error))?;
+        rows.collect::<Result<_, _>>().map_err(|error| format!("Origins: {}", error))
     }
 
     pub(super) fn seen_hashes(&self, origin_id: &str) -> Result<Vec<u64>, String> {
@@ -192,6 +167,45 @@ impl ConversationStore {
         messages: &[Message],
         seen: &[u64],
     ) -> Result<usize, String> {
+        self.apply_with(source, is_main, messages, seen, None)
+    }
+
+    /// `apply` for an origin read whole, from its first message (a Claude
+    /// Code session file): what the index holds of it and the source no
+    /// longer does is dropped, and the days it was seen running without
+    /// saying anything are forgotten, in the same transaction as the
+    /// version that marks the file as read. Done apart, a sync stopped in
+    /// between left the stale messages in place for good.
+    pub(crate) fn apply_whole(
+        &mut self,
+        source: &SourceConversation,
+        messages: &[Message],
+        seen: &[u64],
+        days_said: &std::collections::BTreeSet<String>,
+        today: &str,
+        drop_what_is_gone: bool,
+    ) -> Result<usize, String> {
+        self.apply_with(source, true, messages, seen, Some(Whole { days_said, today, drop_what_is_gone }))
+    }
+
+    fn apply_with(
+        &mut self,
+        source: &SourceConversation,
+        is_main: bool,
+        messages: &[Message],
+        seen: &[u64],
+        whole: Option<Whole>,
+    ) -> Result<usize, String> {
+        // Every writer lands here (Cursor, Claude Code, the archive, the
+        // importers): with a stored credential whose value cannot be read,
+        // a conversation quoting it would be written in clear.
+        let unreadable = secrets::unreadable_credentials();
+        if unreadable > 0 {
+            return Err(format!(
+                "{} stored credential(s) cannot be read (vault key out of reach): their values would not be masked. Nothing was written.",
+                if unreadable == usize::MAX { "The".to_string() } else { unreadable.to_string() }
+            ));
+        }
         // Every source (Cursor, Claude Code, importers) lands here: secrets
         // are masked before anything is hashed, indexed or embedded.
         let redacted = SourceConversation {
@@ -239,15 +253,21 @@ impl ConversationStore {
         // what it wrote at length on the way (a draft, a plan), and the
         // actions of the turn. Its short progress notes ("checking X") are
         // nine messages out of ten and carry no recall value.
-        let mut current_turn: Option<String> = tx
-            .query_row(
-                "SELECT source_key FROM segments WHERE origin_id = ?1 AND role = 'user' AND source_key NOT GLOB '*#p[0-9]*'
-                 ORDER BY at DESC, id DESC LIMIT 1",
-                [&source.origin_id],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|error| format!("Current turn: {}", error))?;
+        // New messages continue the last turn the index holds; a source
+        // read from its first message starts before any turn (what the
+        // agent wrote first would otherwise be filed under the last request).
+        let mut current_turn: Option<String> = match whole {
+            Some(_) => None,
+            None => tx
+                .query_row(
+                    "SELECT source_key FROM segments WHERE origin_id = ?1 AND role = 'user' AND source_key NOT GLOB '*#p[0-9]*'
+                     ORDER BY at DESC, id DESC LIMIT 1",
+                    [&source.origin_id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(|error| format!("Current turn: {}", error))?,
+        };
         let turn_key = |turn: &Option<String>| turn.clone().unwrap_or_else(|| format!("{}:{}:start", source.tool, source.origin_id));
         let mut answer: Option<&Message> = None;
         let mut actions: Vec<&str> = Vec::new();
@@ -330,7 +350,7 @@ impl ConversationStore {
                 }
                 Role::User => {
                     written += flush(&tx, &current_turn, answer.take(), std::mem::take(&mut previous_kept))?;
-                    written += upsert_actions(&tx, source, &turn_key(&current_turn), actions_at.take(), &std::mem::take(&mut actions))?;
+                    written += upsert_actions(&tx, source, &turn_key(&current_turn), actions_at.take(), &std::mem::take(&mut actions), whole.is_some())?;
                     let key = format!("{}:{}:{}", source.tool, source.origin_id, message.key);
                     let body = text::typed_text(&message.text);
                     if body.chars().count() >= MIN_USER_CHARS {
@@ -341,7 +361,7 @@ impl ConversationStore {
             }
         }
         written += flush(&tx, &current_turn, answer.take(), previous_kept)?;
-        written += upsert_actions(&tx, source, &turn_key(&current_turn), actions_at, &actions)?;
+        written += upsert_actions(&tx, source, &turn_key(&current_turn), actions_at, &actions, whole.is_some())?;
 
         let mut blob = Vec::with_capacity(seen.len() * 8);
         for hash in seen {
@@ -355,6 +375,13 @@ impl ConversationStore {
         )
         .map_err(|error| format!("Origin upsert: {}", error))?;
 
+        if let Some(whole) = whole {
+            if whole.drop_what_is_gone {
+                let kept: std::collections::HashSet<&str> = messages.iter().map(|message| message.key.as_str()).collect();
+                prune_in(&tx, source, &kept)?;
+            }
+            super::coverage::forget_silent_days_in(&tx, &source.root_id, whole.days_said, whole.today)?;
+        }
         refresh_totals(&tx, &source.root_id)?;
         tx.commit().map_err(|error| format!("Sync commit: {}", error))?;
         Ok(written)
@@ -596,6 +623,48 @@ pub fn project_name(workspace: &str) -> String {
         .to_string()
 }
 
+/// What `apply_whole` needs beyond the messages.
+#[derive(Clone, Copy)]
+struct Whole<'a> {
+    days_said: &'a std::collections::BTreeSet<String>,
+    today: &'a str,
+    /// False when a file of the session has gone since it was last read:
+    /// the messages it alone held are then kept.
+    drop_what_is_gone: bool,
+}
+
+/// Drops the segments of an origin read whole whose message is no longer
+/// among `kept` (message keys). A Claude Code session resumed from another
+/// was once read under the id of that one: its messages stood in the
+/// earlier conversation, and leave it once the resumed session is indexed
+/// under its own id. Returns how many segments were dropped.
+fn prune_in(tx: &rusqlite::Transaction, source: &SourceConversation, kept: &std::collections::HashSet<&str>) -> Result<usize, String> {
+    let prefix = format!("{}:{}:", source.tool, source.origin_id);
+    let stale: Vec<i64> = {
+        let mut statement = tx
+            .prepare("SELECT id, source_key FROM segments WHERE origin_id = ?1")
+            .map_err(|error| format!("Prune: {}", error))?;
+        let rows: Vec<(i64, String)> = statement
+            .query_map([&source.origin_id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .and_then(|rows| rows.collect())
+            .map_err(|error| format!("Prune: {}", error))?;
+        rows.into_iter()
+            .filter(|(_, key)| {
+                let Some(rest) = key.strip_prefix(&prefix) else { return false };
+                let message = rest.split('#').next().unwrap_or(rest);
+                message != "start" && !kept.contains(message)
+            })
+            .map(|(id, _)| id)
+            .collect()
+    };
+    for id in &stale {
+        tx.execute("DELETE FROM segments_fts WHERE rowid = ?1", [id]).map_err(|error| format!("FTS delete: {}", error))?;
+        tx.execute("DELETE FROM refs WHERE segment_id = ?1", [id]).map_err(|error| format!("Refs delete: {}", error))?;
+        tx.execute("DELETE FROM segments WHERE id = ?1", [id]).map_err(|error| format!("Segment delete: {}", error))?;
+    }
+    Ok(stale.len())
+}
+
 fn refresh_totals(tx: &rusqlite::Transaction, conversation_id: &str) -> Result<(), String> {
     tx.execute(
         "UPDATE conversations SET
@@ -745,31 +814,38 @@ fn delete_segment(tx: &rusqlite::Transaction, key: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Adds the actions of a turn to the ones already stored for it: a turn
-/// is read in several syncs while it runs.
+/// Writes the actions of a turn. A source read as it grows (Cursor) adds
+/// them to the ones already stored: a turn is read in several syncs while
+/// it runs. A source read whole gives every action of the turn, and
+/// `replace` then drops what was stored: lines written by an earlier
+/// reader are not kept beside the new ones.
 fn upsert_actions(
     tx: &rusqlite::Transaction,
     source: &SourceConversation,
     turn_key: &str,
     at: Option<&str>,
     actions: &[&str],
+    replace: bool,
 ) -> Result<usize, String> {
     if actions.is_empty() {
         return Ok(0);
     }
     let key = format!("{}#actions", turn_key);
-    let mut stored = String::new();
-    for index in 0..MAX_PARTS {
-        let part_key = if index == 0 { key.clone() } else { format!("{}#p{}", key, index + 1) };
-        let part: Option<String> = tx
-            .query_row("SELECT text FROM segments WHERE source_key = ?1", [&part_key], |row| row.get(0))
-            .optional()
-            .map_err(|error| format!("Actions lookup: {}", error))?;
-        let Some(part) = part else { break };
-        stored.push_str(&part);
-        stored.push('\n');
+    let mut lines: Vec<String> = Vec::new();
+    if !replace {
+        let mut stored = String::new();
+        for index in 0..MAX_PARTS {
+            let part_key = if index == 0 { key.clone() } else { format!("{}#p{}", key, index + 1) };
+            let part: Option<String> = tx
+                .query_row("SELECT text FROM segments WHERE source_key = ?1", [&part_key], |row| row.get(0))
+                .optional()
+                .map_err(|error| format!("Actions lookup: {}", error))?;
+            let Some(part) = part else { break };
+            stored.push_str(&part);
+            stored.push('\n');
+        }
+        lines = stored.lines().map(str::to_string).filter(|line| !line.is_empty()).collect();
     }
-    let mut lines: Vec<String> = stored.lines().map(str::to_string).filter(|line| !line.is_empty()).collect();
     for action in actions {
         let action = secrets::redact(action).into_owned();
         if !lines.contains(&action) {
@@ -777,6 +853,76 @@ fn upsert_actions(
         }
     }
     upsert_parts(tx, source, "action", &key, at, &lines.join("\n"), text::MAX_ANSWER_CHARS)
+}
+
+/// What can be kept of an action line cut by the reader that cut before
+/// masking: a secret across the cut stayed in clear at the end of the line,
+/// too short for the filter to recognise. The unfinished last word goes,
+/// and an unfinished key block with it; the rest of the line says what was
+/// done and is kept. `None` when nothing is left to keep.
+fn trimmed_cut_line(line: &str) -> Option<String> {
+    let body = line.strip_suffix('…')?;
+    let kept = match body.rfind("-----BEGIN") {
+        Some(start) if !body[start..].contains("-----END") => body[..start].trim_end(),
+        _ => match body.trim_end().rsplit_once(char::is_whitespace) {
+            Some((before, _unfinished)) => before.trim_end(),
+            None => "",
+        },
+    };
+    (!kept.is_empty()).then(|| format!("{} …", secrets::redact(kept)))
+}
+
+/// Once per index: rewrites the action lines cut before masking (see
+/// `trimmed_cut_line`). The other lines of a turn, and the vector of the
+/// segment, stay as they are. Returns how many segments were rewritten.
+fn trim_action_lines_cut_before_masking(conn: &mut Connection) -> Result<usize, String> {
+    const DONE: &str = "action-lines-cut-before-masking-trimmed";
+    let failed = |error: rusqlite::Error| format!("Conversations upkeep: {}", error);
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS upkeep (name TEXT PRIMARY KEY, at TEXT NOT NULL)").map_err(failed)?;
+    let done: Option<String> =
+        conn.query_row("SELECT at FROM upkeep WHERE name = ?1", [DONE], |row| row.get(0)).optional().map_err(failed)?;
+    if done.is_some() {
+        return Ok(0);
+    }
+    let tx = conn.transaction().map_err(failed)?;
+    let cut: Vec<(i64, String)> = {
+        let mut statement = tx.prepare("SELECT id, text FROM segments WHERE role = 'action'").map_err(failed)?;
+        let rows = statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))).map_err(failed)?;
+        let mut found = Vec::new();
+        for row in rows {
+            let (id, text) = row.map_err(failed)?;
+            if text.lines().any(|line| line.ends_with('…')) {
+                found.push((id, text));
+            }
+        }
+        found
+    };
+    for (id, text) in &cut {
+        let lines: Vec<String> = text
+            .lines()
+            .filter_map(|line| if line.ends_with('…') { trimmed_cut_line(line) } else { Some(line.to_string()) })
+            .collect();
+        let body = lines.join("\n");
+        tx.execute("DELETE FROM segments_fts WHERE rowid = ?1", [id]).map_err(failed)?;
+        if body.is_empty() {
+            tx.execute("DELETE FROM refs WHERE segment_id = ?1", [id]).map_err(failed)?;
+            tx.execute("DELETE FROM segments WHERE id = ?1", [id]).map_err(failed)?;
+            continue;
+        }
+        tx.execute(
+            "UPDATE segments SET text = ?2, text_hash = ?3 WHERE id = ?1",
+            params![id, body, crate::db::content_hash(&body)],
+        )
+        .map_err(failed)?;
+        tx.execute(
+            "INSERT INTO segments_fts (rowid, body) VALUES (?1, ?2)",
+            params![id, format!("{}\n{}", body, crate::stemming::stem_text(&body))],
+        )
+        .map_err(failed)?;
+    }
+    tx.execute("INSERT INTO upkeep (name, at) VALUES (?1, ?2)", params![DONE, chrono::Utc::now().to_rfc3339()]).map_err(failed)?;
+    tx.commit().map_err(failed)?;
+    Ok(cut.len())
 }
 
 /// Writes the FTS row and the references of a segment whose old ones

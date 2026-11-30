@@ -1,8 +1,9 @@
 //! Command-line entry points for the conversation index.
 
 use crate::protocol::{tool_error, tool_result};
-use memorypilot_core::conversations::{self, ConversationStore, SearchOptions, SyncOptions};
+use memorypilot_core::conversations::{self, keeper, ConversationStore, SearchOptions, Sources, SyncOptions};
 use memorypilot_core::db::Database;
+use memorypilot_core::stages;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::Mutex;
@@ -31,7 +32,7 @@ pub fn run_index(args: &[String]) {
             }
         }
     }
-    let report = conversations::sync(&mut store, &SyncOptions { budget: None });
+    let report = conversations::sync(&mut store, &SyncOptions { budget: None, sources: Sources::ALL });
     println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
     // A conversation belongs to the project of its folder or repository,
     // whatever the folder is called today.
@@ -277,19 +278,66 @@ pub fn run_benchmark(args: &[String]) {
     );
 }
 
+/// Called by a server that stays up (stdio or `--http`): it offers to keep
+/// the conversation index current, so that a search does not wait to bring
+/// it up to date. Not on another database (`MEMORYPILOT_DB`, a test or a
+/// trial): that server does not stand for the installation.
+pub fn keep_index_current() {
+    let on_another_database = std::env::var("MEMORYPILOT_DB").is_ok_and(|path| !path.trim().is_empty());
+    if on_another_database || keeper::disabled() {
+        return;
+    }
+    if let Err(error) = conversations::store::default_path().and_then(keeper::start) {
+        eprintln!("[MemoryPilot] {}", error);
+    }
+}
+
 /// Catch-up before a search, at most once a minute and within a small
 /// budget: the conversation the user is in right now keeps changing,
-/// and a full catch-up belongs to `--index-conversations`.
-fn refresh(store: &mut ConversationStore) {
+/// and a full catch-up belongs to `--index-conversations`. The vectors of
+/// what it read are computed once the search that holds the returned
+/// guard has answered, whatever its answer. Nothing to do while a server
+/// keeps the index current, in this process or another.
+fn refresh(store: &mut ConversationStore) -> EmbedAfterSearch {
+    if keeper::state() != keeper::State::Off {
+        return EmbedAfterSearch { due: false };
+    }
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
-    let Ok(mut last) = LAST.lock() else { return };
+    let Ok(mut last) = LAST.lock() else { return EmbedAfterSearch { due: false } };
     if last.is_some_and(|at| at.elapsed() < Duration::from_secs(60)) {
-        return;
+        return EmbedAfterSearch { due: false };
     }
     *last = Some(Instant::now());
     drop(last);
-    conversations::sync(store, &SyncOptions { budget: Some(Duration::from_secs(3)) });
-    let _ = conversations::embed_pending(store, Some(Duration::from_millis(1500)));
+    stages::time("catch-up", || conversations::sync(store, &SyncOptions { budget: Some(Duration::from_secs(3)), sources: Sources::ALL }));
+    EmbedAfterSearch { due: true }
+}
+
+/// Said with the answer while the server is still reading what was said
+/// since it last ran: the search did not wait for it.
+fn catching_up_warning() -> Option<String> {
+    (keeper::state() == keeper::State::CatchingUp).then(|| {
+        "The conversation index is being brought up to date right now: the most recent conversations may be missing from this answer. Search again in a moment before concluding something is not there.".to_string()
+    })
+}
+
+/// Starts the vectors of the new messages when the search ends: the
+/// search used to wait for them, 5 to 20 s. On drop, so that a search
+/// ending on an error does not leave them for a minute more.
+struct EmbedAfterSearch {
+    due: bool,
+}
+
+impl Drop for EmbedAfterSearch {
+    fn drop(&mut self) {
+        if !self.due {
+            return;
+        }
+        match conversations::store::default_path() {
+            Ok(path) => drop(conversations::embed_pending_in_background(path)),
+            Err(error) => eprintln!("[MemoryPilot] conversation vectors not computed: {}", error),
+        }
+    }
 }
 
 pub fn handle_find_conversation(db: &Database, args: &Value) -> Value {
@@ -305,13 +353,14 @@ pub fn handle_find_conversation(db: &Database, args: &Value) -> Value {
     if query.is_none() && reference.is_none() {
         return tool_error("query or reference required");
     }
+    // Bounds that keep offset + limit + 2 within `search::MAX_RESULTS`.
     let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(5).clamp(1, 20) as usize;
     let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0).min(200) as usize;
-    let mut store = match ConversationStore::open_default() {
+    let mut store = match stages::time("open index", ConversationStore::open_default) {
         Ok(store) => store,
         Err(error) => return tool_error(&error),
     };
-    refresh(&mut store);
+    let _embed_after = refresh(&mut store);
     // The conversation the caller is in holds the question just asked:
     // it is left out unless asked for.
     let include_current = args.get("include_current").and_then(Value::as_bool).unwrap_or(false);
@@ -333,7 +382,7 @@ pub fn handle_find_conversation(db: &Database, args: &Value) -> Value {
             vec![("file", reference.to_string()), ("url", reference.to_string())]
         };
         for (kind, value) in lookups {
-            let found = match store.by_reference(kind, &value, offset + limit + 1 + spare) {
+            let found = match stages::time("reference", || store.by_reference(kind, &value, offset + limit + 1 + spare)) {
                 Ok(found) => found,
                 Err(error) => return tool_error(&error),
             };
@@ -358,11 +407,15 @@ pub fn handle_find_conversation(db: &Database, args: &Value) -> Value {
             before: text("before"),
             use_vectors: true,
         };
-        match store.search(&options) {
+        match stages::time("search", || store.search(&options)) {
             Ok(found) => hits.extend(found.into_iter().map(|hit| json!(hit))),
             Err(error) => return tool_error(&error),
         }
-        if let Ok(memories) = db.search(query, 3, text("project").as_deref(), None, None, None) {
+        // A side note to the conversations: not worth the cross-encoder.
+        let related = stages::time("related memories", || {
+            memorypilot_core::reranking::without_cross_rerank(|| db.search(query, 3, text("project").as_deref(), None, None, None))
+        });
+        if let Ok(memories) = related {
             related_memories = memories
                 .into_iter()
                 .map(|r| {
@@ -386,7 +439,8 @@ pub fn handle_find_conversation(db: &Database, args: &Value) -> Value {
     let note = page.is_empty().then_some(
         "Nothing found. This does not prove it never happened: a session may be missing from the index, or written in another language or with other words. Say it was not found, not that it does not exist.",
     );
-    let coverage_warnings = store.coverage_warnings(None, chrono::Utc::now());
+    let mut coverage_warnings = stages::time("coverage warnings", || store.coverage_warnings(None, chrono::Utc::now()));
+    coverage_warnings.extend(catching_up_warning());
     let body = json!({
         "conversations": page,
         "note": note,
@@ -475,7 +529,7 @@ pub fn handle_search_in_conversation(args: &Value) -> Value {
         Ok(store) => store,
         Err(error) => return tool_error(&error),
     };
-    refresh(&mut store);
+    let _embed_after = refresh(&mut store);
     match store.search_within(conversation_id, query, limit, true) {
         Ok(None) => tool_error(&format!(
             "No conversation {}: pass the full conversation_id returned by find_conversation",
@@ -485,7 +539,8 @@ pub fn handle_search_in_conversation(args: &Value) -> Value {
             let note = messages.is_empty().then_some(
                 "No message matches. The index keeps each request, the answers and longer drafts of the agent and its actions: try other words or the other language before concluding it is not there.",
             );
-            let coverage_warnings = store.coverage_warnings(Some(conversation_id), chrono::Utc::now());
+            let mut coverage_warnings = store.coverage_warnings(Some(conversation_id), chrono::Utc::now());
+            coverage_warnings.extend(catching_up_warning());
             tool_result(&compact_json(json!({
                 "conversation_id": conversation_id,
                 "messages": messages,

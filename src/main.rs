@@ -13,6 +13,7 @@ mod http;
 mod migrate_layout;
 mod plugins;
 mod protocol;
+mod service;
 mod tools;
 mod auto_update;
 mod update;
@@ -107,6 +108,16 @@ fn main() {
     }
     if args.iter().any(|a| a == "--rollback-update") {
         std::process::exit(hooks::alone_on_agents_updates(|| auto_update::rollback_cli(&args)));
+    }
+    // A command run by hand that embeds waits for the model, a first
+    // download included: a server answers by words meanwhile, a command
+    // would only fail.
+    let embeds = args.iter().any(|a| a == "--backfill" || a == "--backfill-force" || a.starts_with("--benchmark") || a == "--index-conversations")
+        && !args.iter().any(|a| a == "--no-embed");
+    if embeds && !memorypilot_core::embedding::is_cached() {
+        if let Err(error) = memorypilot_core::embedding::prefetch() {
+            eprintln!("[MemoryPilot] Embedding model not downloaded: {}", error);
+        }
     }
     if args.iter().any(|a| a == "--index-conversations") {
         conversations_cli::run_index(&args);
@@ -385,6 +396,8 @@ fn run_mcp_server() {
         Ok(n) if n > 0 => eprintln!("[MemoryPilot] Sealed {} credential(s) at rest.", n),
         _ => {}
     }
+    // After the vault key is read: the keeper reads it too, to mask secrets.
+    conversations_cli::keep_index_current();
     if let Ok((removed, added)) = db.repair_fts() {
         if removed + added > 0 {
             eprintln!("[MemoryPilot] FTS index repaired ({} orphan rows removed, {} missing added).", removed, added);
@@ -561,6 +574,7 @@ fn run_http_server(port: u16) {
     db::set_secret_reveal(reveal);
     db::set_remote_server(true);
     active_session::set_remote_server();
+    service::keep_interactive();
     let db_arc = std::sync::Arc::new(db);
     http::start_http_server(db_arc, port);
 }

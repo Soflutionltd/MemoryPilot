@@ -29,8 +29,9 @@
 /// produced by one model are mathematically incompatible with queries
 /// produced by another, so the database records the active model label
 /// and re-embeds everything when it changes (see `Database::open_at`).
+use crate::model_pin::PinnedFile;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// Legacy 384-dim layouts kept for backwards compatibility on existing
 /// on-disk blobs (small model). Anything else is rejected as unknown.
@@ -38,7 +39,42 @@ const LEGACY_SMALL_DIM: usize = 384;
 const LEGACY_SMALL_QUANTIZED_BLOB_LEN: usize = 4 + LEGACY_SMALL_DIM;
 const LEGACY_SMALL_F32_BLOB_LEN: usize = LEGACY_SMALL_DIM * 4;
 
-const JINA_REPO: &str = "jinaai/jina-embeddings-v5-text-nano-retrieval";
+/// The embedding model, at the revision its files below were hashed at:
+/// a repository followed on its main branch can change under an
+/// installation. Moving to a later revision means new prints here.
+const JINA: crate::model_pin::PinnedRepo = crate::model_pin::PinnedRepo {
+    repo: "jinaai/jina-embeddings-v5-text-nano-retrieval",
+    revision: "ac5d898c8d382b17167c33e5c8af644a3519b47d",
+};
+const JINA_TOKENIZER: PinnedFile = PinnedFile {
+    path: "tokenizer.json",
+    bytes: 17_210_235,
+    sha256: "98d4a1d32152d6cedf85b5e88f3b205106dca1fe72aaab34e0ac13c238421069",
+};
+const JINA_QUANTIZED: [PinnedFile; 2] = [
+    PinnedFile {
+        path: "onnx/model_quantized.onnx",
+        bytes: 131_365,
+        sha256: "ac93a7417c216e5076e37da2b3599f7ef16513934098a477680440c09f735a08",
+    },
+    PinnedFile {
+        path: "onnx/model_quantized.onnx_data",
+        bytes: 247_006_208,
+        sha256: "ee7870eb143a7353be08b33f79992a51de3e32b41f684ccd82953a710c2f2f9c",
+    },
+];
+const JINA_Q4: [PinnedFile; 2] = [
+    PinnedFile {
+        path: "onnx/model_q4.onnx",
+        bytes: 129_099,
+        sha256: "a44811eb61f90bfcc24720c04e774ce9f5dc1d1539fe32a814aa40b16efbaa1f",
+    },
+    PinnedFile {
+        path: "onnx/model_q4.onnx_data",
+        bytes: 137_824_256,
+        sha256: "6f63e71508c585ac8221f0d6a3c1afd3200ab2952cbd08421e10e9aa1f9e7c46",
+    },
+];
 const JINA_QUERY_PREFIX: &str = "Query: ";
 const JINA_DOCUMENT_PREFIX: &str = "Document: ";
 /// Memories are short (a few hundred tokens at most); capping the
@@ -66,14 +102,26 @@ impl SelectedModel {
         768
     }
 
-    /// ONNX graph file inside the jina repository. Both variants ship
-    /// their weights as an external `.onnx_data` sibling, resolved by
-    /// ONNX Runtime relative to the graph path.
-    fn jina_onnx_file(self) -> &'static str {
-        match self {
-            SelectedModel::JinaV5Nano => "onnx/model_quantized.onnx",
-            SelectedModel::JinaV5NanoQ4 => "onnx/model_q4.onnx",
-        }
+    /// The ONNX graph and its weights, an external `.onnx_data` sibling
+    /// ONNX Runtime resolves relative to the graph path, then the tokenizer.
+    fn files(self) -> [PinnedFile; 3] {
+        let [graph, weights] = match self {
+            SelectedModel::JinaV5Nano => JINA_QUANTIZED,
+            SelectedModel::JinaV5NanoQ4 => JINA_Q4,
+        };
+        [graph, weights, JINA_TOKENIZER]
+    }
+
+    /// The files of the model in the cache, checked against their prints
+    /// (hashed once, see `model_pin`), downloaded on first use. Returns the
+    /// graph and the tokenizer.
+    fn fetch(self, show_progress: bool) -> Result<(PathBuf, PathBuf), String> {
+        let cache = fastembed_cache_dir();
+        let [graph, weights, tokenizer] = self.files();
+        let graph_path = JINA.file(&cache, &graph, show_progress)?;
+        JINA.file(&cache, &weights, show_progress)?;
+        let tokenizer_path = JINA.file(&cache, &tokenizer, show_progress)?;
+        Ok((graph_path, tokenizer_path))
     }
 
     /// Human-readable label "name (dim-dim)" for logs and the HTTP /info
@@ -178,13 +226,29 @@ struct OrtEmbedder {
 }
 
 impl OrtEmbedder {
+    /// Loads the model. When it does not load, its files are hashed again:
+    /// a damaged one is removed and the load is tried once more, which
+    /// downloads it. A model whose files are sound fails for another
+    /// reason, reported as it is.
     fn load(model: SelectedModel) -> Result<Self, String> {
-        let onnx = model.jina_onnx_file();
-        let graph_path = hf_file(JINA_REPO, onnx, true)?;
-        // External weights: fetched for their side effect (present next
-        // to the graph); ONNX Runtime opens them by relative path.
-        hf_file(JINA_REPO, &format!("{}_data", onnx), true)?;
-        let tokenizer_path = hf_file(JINA_REPO, "tokenizer.json", true)?;
+        match Self::load_from_cache(model) {
+            Ok(loaded) => Ok(loaded),
+            Err(error) => {
+                let removed = JINA.repair(&fastembed_cache_dir(), &model.files());
+                if removed == 0 {
+                    return Err(error);
+                }
+                eprintln!(
+                    "[MemoryPilot] {} file(s) of the embedding model were damaged ({}): removed, downloading again",
+                    removed, error
+                );
+                Self::load_from_cache(model)
+            }
+        }
+    }
+
+    fn load_from_cache(model: SelectedModel) -> Result<Self, String> {
+        let (graph_path, tokenizer_path) = model.fetch(true)?;
         let tokenizer = crate::tokenizer::ByteLevelBpe::from_file(&tokenizer_path)
             .map_err(|error| format!("tokenizer load: {}", error))?;
 
@@ -316,15 +380,27 @@ impl OrtEmbedder {
 // ─── Engine pool ────────────────────────────────────
 
 enum Engine {
-    Ort(OrtEmbedder),
+    Ort(Box<OrtEmbedder>),
+    /// The model could not be loaded: why, and when it was tried.
+    Unavailable(String, std::time::Instant),
 }
 
+/// A model that failed to load is tried again after this long.
+const UNAVAILABLE_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
+/// How long a caller waits for the model to load. From the cache it takes
+/// under a second; a first download goes on in the background past this,
+/// and is picked up by the first call made after it ends. Below the ten
+/// seconds an agent gives a prompt hook.
+const LOAD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(8);
+
 impl Engine {
-    fn embed(&mut self, texts: Vec<String>) -> Vec<Vec<f32>> {
+    fn embed(&mut self, texts: Vec<String>) -> Result<Vec<Vec<f32>>, String> {
+        if matches!(self, Engine::Unavailable(_, tried) if tried.elapsed() >= UNAVAILABLE_RETRY) || (matches!(self, Engine::Unavailable(..)) && load_has_ended()) {
+            *self = build_engine();
+        }
         match self {
-            Engine::Ort(model) => model
-                .embed(&texts)
-                .unwrap_or_else(|error| panic!("[MemoryPilot] jina embed failed: {}", error)),
+            Engine::Ort(model) => model.embed(&texts).map_err(|error| format!("embedding failed: {}", error)),
+            Engine::Unavailable(error, _) => Err(error.clone()),
         }
     }
 }
@@ -343,15 +419,94 @@ impl Engine {
 /// at 8 to keep memory predictable). 
 static EMBED_POOL: OnceLock<crate::pool::IdlePool<Engine>> = OnceLock::new();
 
+/// A load that outlived `LOAD_DEADLINE` (a first download, a network that
+/// accepts and does not answer), with when it began: the next attempt reads
+/// its outcome instead of starting a second one over the same files.
+struct RunningLoad {
+    began: std::time::Instant,
+    outcome: std::sync::mpsc::Receiver<Result<OrtEmbedder, String>>,
+}
+
+static PENDING_LOAD: Mutex<Option<RunningLoad>> = Mutex::new(None);
+
+/// A load that has not ended after this long is given up: its thread is
+/// left to itself and a new attempt is made.
+const LOAD_ABANDONED: std::time::Duration = std::time::Duration::from_secs(600);
+
+fn pending_load() -> std::sync::MutexGuard<'static, Option<RunningLoad>> {
+    match PENDING_LOAD.lock() {
+        Ok(pending) => pending,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// Whether a load left running in the background is worth another look:
+/// it has ended, or it is given up.
+fn load_has_ended() -> bool {
+    let mut pending = pending_load();
+    let Some(running) = pending.take() else {
+        return false;
+    };
+    match running.outcome.try_recv() {
+        Err(std::sync::mpsc::TryRecvError::Empty) if running.began.elapsed() < LOAD_ABANDONED => {
+            *pending = Some(running);
+            false
+        }
+        Err(std::sync::mpsc::TryRecvError::Empty) => true,
+        // Its outcome goes back in the slot for `build_engine` to read.
+        outcome => {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let _ = sender.send(outcome.unwrap_or_else(|_| Err("the loading thread stopped without an answer".to_string())));
+            *pending = Some(RunningLoad { began: running.began, outcome: receiver });
+            true
+        }
+    }
+}
+
+/// The embedding engine, or why there is none. Never stops the process: a
+/// search falls back on words, a write keeps its memory and embeds it later.
 fn build_engine() -> Engine {
     let model = selected_model();
-    Engine::Ort(OrtEmbedder::load(model).unwrap_or_else(|error| {
-        panic!(
-            "[MemoryPilot] jina embedding init failed ({}): {} — cannot start without embedding engine",
+    let unavailable = |error: String| {
+        eprintln!(
+            "[MemoryPilot] Embedding model {} unavailable: {}. Searches use word matching only; new memories are embedded once it is back.",
             model.label(),
             error
-        )
-    }))
+        );
+        Engine::Unavailable(error, std::time::Instant::now())
+    };
+    let mut pending = pending_load();
+    let loaded = match pending.take() {
+        Some(running) if running.began.elapsed() < LOAD_ABANDONED => match running.outcome.try_recv() {
+            Ok(loaded) => loaded,
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                let waiting = running.began.elapsed().as_secs();
+                *pending = Some(running);
+                Err(format!("still loading after {} s (download in progress, or a network that does not answer)", waiting))
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => Err("the loading thread stopped without an answer".to_string()),
+        },
+        _ => {
+            let (sender, receiver) = std::sync::mpsc::channel();
+            let began = std::time::Instant::now();
+            let spawned = std::thread::Builder::new().name("mp-embed-load".into()).spawn(move || {
+                let _ = sender.send(OrtEmbedder::load(model));
+            });
+            match spawned.map(|_| receiver.recv_timeout(LOAD_DEADLINE)) {
+                Ok(Ok(loaded)) => loaded,
+                Ok(Err(std::sync::mpsc::RecvTimeoutError::Timeout)) => {
+                    *pending = Some(RunningLoad { began, outcome: receiver });
+                    Err(format!("still loading after {} s (download in progress, or a network that does not answer)", LOAD_DEADLINE.as_secs()))
+                }
+                Ok(Err(std::sync::mpsc::RecvTimeoutError::Disconnected)) => Err("the loading thread stopped without an answer".to_string()),
+                Err(error) => Err(format!("cannot start the loading thread: {}", error)),
+            }
+        }
+    };
+    match loaded {
+        Ok(engine) => Engine::Ort(Box::new(engine)),
+        Err(error) => unavailable(error),
+    }
 }
 
 fn embed_pool() -> &'static crate::pool::IdlePool<Engine> {
@@ -399,41 +554,80 @@ fn with_prefix(text: &str, prefix: &str) -> String {
     prefixed
 }
 
-fn embed_prefixed(texts: Vec<String>) -> Vec<Vec<f32>> {
-    if texts.is_empty() {
-        return Vec::new();
+/// Whether the last embedding asked for failed.
+static MODEL_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the embedding model was unavailable the last time it was asked:
+/// what a caller that only read results (a recall) tells its reader.
+pub fn model_is_down() -> bool {
+    #[cfg(test)]
+    if outage::is_on() {
+        return true;
     }
-    let mut pooled = embed_pool().acquire();
-    pooled.get().embed(texts)
+    MODEL_DOWN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn embed_prefixed(texts: Vec<String>) -> Result<Vec<Vec<f32>>, String> {
+    if texts.is_empty() {
+        return Ok(Vec::new());
+    }
+    // A test of the outage fails its own calls, not the engine every other
+    // test shares.
+    #[cfg(test)]
+    if outage::is_on() {
+        return Err("embedding model unavailable (test)".to_string());
+    }
+    let expected = texts.len();
+    let embedded = {
+        let mut pooled = embed_pool().acquire();
+        pooled.get().embed(texts)
+    }
+    .and_then(|vectors| {
+        if vectors.len() == expected {
+            Ok(vectors)
+        } else {
+            Err(format!("embedding returned {} vectors for {} texts", vectors.len(), expected))
+        }
+    });
+    MODEL_DOWN.store(embedded.is_err(), std::sync::atomic::Ordering::Relaxed);
+    embedded
+}
+
+fn embed_one(text: &str, prefix: &str) -> Result<Vec<f32>, String> {
+    embed_prefixed(vec![with_prefix(text, prefix)])?
+        .pop()
+        .ok_or_else(|| "embedding returned no vector".to_string())
 }
 
 /// Embed a *search query*. Use this for the text a user is looking
-/// with, never for stored content.
-pub fn embed_query(text: &str) -> Vec<f32> {
-    embed_prefixed(vec![with_prefix(text, JINA_QUERY_PREFIX)])
-        .pop()
-        .unwrap_or_else(|| vec![0.0; vector_dim()])
+/// with, never for stored content. `Err` when the model is unavailable:
+/// the caller searches by words, it does not stop.
+pub fn embed_query(text: &str) -> Result<Vec<f32>, String> {
+    embed_one(text, JINA_QUERY_PREFIX)
 }
 
-/// Embed one stored memory (document side).
-pub fn embed_text(text: &str) -> Vec<f32> {
-    embed_prefixed(vec![with_prefix(text, JINA_DOCUMENT_PREFIX)])
-        .pop()
-        .unwrap_or_else(|| vec![0.0; vector_dim()])
+/// Embed one stored memory (document side). `Err` when the model is
+/// unavailable: the memory is kept without a vector and embedded later.
+pub fn embed_text(text: &str) -> Result<Vec<f32>, String> {
+    embed_one(text, JINA_DOCUMENT_PREFIX)
+}
+
+/// Whether the files of the active model are in the cache: loading it then
+/// needs no network and takes under a second.
+pub fn is_cached() -> bool {
+    let cache = fastembed_cache_dir();
+    selected_model().files().iter().all(|file| JINA.is_cached(&cache, file))
 }
 
 /// Downloads the active model's files into the cache (Docker image, first
-/// boot). Does not run inference.
+/// boot, a command that needs the model whatever the wait). Does not run
+/// inference.
 pub fn prefetch() -> Result<(), String> {
-    let onnx = selected_model().jina_onnx_file();
-    hf_file(JINA_REPO, onnx, true)?;
-    hf_file(JINA_REPO, &format!("{}_data", onnx), true)?;
-    hf_file(JINA_REPO, "tokenizer.json", true)?;
-    Ok(())
+    selected_model().fetch(true).map(|_| ())
 }
 
 /// Embed a batch of stored memories (document side).
-pub fn embed_batch(texts: &[&str]) -> Vec<Vec<f32>> {
+pub fn embed_batch(texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
     embed_prefixed(
         texts
             .iter()
@@ -528,9 +722,66 @@ pub fn similarity_with_blob(query: &[f32], blob: &[u8]) -> f32 {
     }
 }
 
+/// Tests of what happens without the model: an outage for the calls of the
+/// current thread only.
+#[cfg(test)]
+pub(crate) mod outage {
+    thread_local! {
+        static ON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub(crate) fn is_on() -> bool {
+        ON.with(|on| on.get())
+    }
+
+    /// The model is down for this thread until the guard is dropped.
+    pub(crate) struct Outage;
+
+    pub(crate) fn start() -> Outage {
+        ON.with(|on| on.set(true));
+        Outage
+    }
+
+    impl Drop for Outage {
+        fn drop(&mut self) {
+            ON.with(|on| on.set(false));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn embed_query(text: &str) -> Vec<f32> {
+        super::embed_query(text).expect("embedding model")
+    }
+
+    fn embed_text(text: &str) -> Vec<f32> {
+        super::embed_text(text).expect("embedding model")
+    }
+
+    fn embed_batch(texts: &[&str]) -> Vec<Vec<f32>> {
+        super::embed_batch(texts).expect("embedding model")
+    }
+
+    #[test]
+    fn an_engine_that_could_not_load_answers_with_its_reason_until_the_next_try() {
+        let mut engine = Engine::Unavailable("model file missing".to_string(), std::time::Instant::now());
+        assert_eq!(engine.embed(vec!["a text".to_string()]), Err("model file missing".to_string()));
+        // Asked again at once: the same reason, no new load.
+        assert_eq!(engine.embed(vec!["another".to_string()]), Err("model file missing".to_string()));
+        assert!(matches!(engine, Engine::Unavailable(..)));
+    }
+
+    #[test]
+    fn an_outage_is_an_error_not_a_stop() {
+        let _outage = outage::start();
+        assert!(super::embed_query("anything").is_err());
+        assert!(super::embed_text("anything").is_err());
+        assert!(super::embed_batch(&["a", "b"]).is_err());
+        assert_eq!(super::embed_batch(&[]), Ok(Vec::new()), "nothing to embed needs no model");
+    }
 
     #[test]
     fn test_similar_texts() {

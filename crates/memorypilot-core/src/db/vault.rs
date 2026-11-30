@@ -161,6 +161,22 @@ pub fn credentials_readable(db_path: &std::path::Path) -> Result<(usize, usize),
     Ok((total as usize, credential_clear_texts(db_path)?.len()))
 }
 
+/// How many credentials the database holds and when one last changed: a
+/// value that moves whenever a credential is stored, changed or removed.
+pub(crate) fn credentials_signature(db_path: &std::path::Path) -> Result<(usize, String), String> {
+    let conn = rusqlite::Connection::open_with_flags(
+        db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|e| format!("open {}: {}", db_path.display(), e))?;
+    conn.query_row(
+        "SELECT COUNT(*), COALESCE(MAX(updated_at), '') FROM memories WHERE kind = 'credential'",
+        [],
+        |row| Ok((row.get::<_, i64>(0)? as usize, row.get(1)?)),
+    )
+    .map_err(|e| e.to_string())
+}
+
 pub(crate) fn credential_clear_texts(db_path: &std::path::Path) -> Result<Vec<String>, String> {
     let conn = rusqlite::Connection::open_with_flags(
         db_path,
@@ -217,6 +233,23 @@ pub fn decrypt_bytes(key: &[u8; 32], blob: &[u8]) -> Option<Vec<u8>> {
     let (nonce, ct) = blob.split_at(24);
     let cipher = XChaCha20Poly1305::new(key.into());
     cipher.decrypt(XNonce::from_slice(nonce), ct).ok()
+}
+
+/// Whether a credential row is already sealed, so that a write leaves it as
+/// it is. A row read back from the store keeps its label and its ciphertext,
+/// whatever key that ciphertext was made with: sealing it again would
+/// replace the secret by its masked label. A new row is sealed only when it
+/// carries a ciphertext: the 🔒 prefix alone is a text any caller can type
+/// (and callers cannot supply a ciphertext, see `add_memory_to`).
+pub fn already_sealed(content: &str, metadata: Option<&serde_json::Value>, new_row: bool) -> bool {
+    if !content.starts_with(SEAL_PREFIX) {
+        return false;
+    }
+    !new_row
+        || metadata
+            .and_then(|meta| meta.get("enc"))
+            .and_then(|enc| enc.as_str())
+            .is_some_and(|enc| !enc.is_empty())
 }
 
 /// Searchable masked label plus the ciphertext (base64) for `metadata.enc`.
@@ -1121,14 +1154,16 @@ fn vault_disabled() -> bool {
 /// so the secret never lands in the table, the FTS index or the WAL.
 /// `None` when nothing has to change (not a credential, already sealed, or
 /// vault turned off on purpose). Fails closed when the key is unavailable.
-pub(crate) fn seal_for_write(memory: &Memory) -> Result<Option<Memory>, String> {
-    if memory.kind != "credential" || memory.content.starts_with(SEAL_PREFIX) || vault_disabled() {
+pub(crate) fn seal_for_write(memory: &Memory, new_row: bool) -> Result<Option<Memory>, String> {
+    if memory.kind != "credential" || vault_disabled() || already_sealed(&memory.content, memory.metadata.as_ref(), new_row) {
         return Ok(None);
     }
-    let Some(enc) = encrypt(&memory.content) else {
+    // A new text that starts with the lock is a secret still in clear.
+    let plain = memory.content.trim_start_matches(SEAL_PREFIX);
+    let Some(enc) = encrypt(plain) else {
         return Err("Credential not stored: the vault key is unavailable (Keychain refused or key file unreadable). Set MEMORYPILOT_VAULT=off to store credentials in clear on purpose.".into());
     };
-    if decrypt(&enc).as_deref() != Some(memory.content.as_str()) {
+    if decrypt(&enc).as_deref() != Some(plain) {
         return Err("Credential not stored: the ciphertext could not be read back".into());
     }
     let mut meta = memory.metadata.clone().unwrap_or_else(|| serde_json::json!({}));
@@ -1138,7 +1173,7 @@ pub(crate) fn seal_for_write(memory: &Memory) -> Result<Option<Memory>, String> 
     meta["enc"] = serde_json::Value::String(enc);
     meta["sealed"] = serde_json::Value::Bool(true);
     let mut sealed = memory.clone();
-    sealed.content = masked_label(&memory.content);
+    sealed.content = masked_label(plain);
     sealed.metadata = Some(meta);
     Ok(Some(sealed))
 }

@@ -3,8 +3,8 @@
 #
 #   scripts/release-macos.sh
 #
-# Builds the tag of the workspace version (vX.Y.Z, already pushed and checked
-# out), signs it with the Developer ID of the login Keychain, notarizes it with
+# Runs the tests, builds the tag of the workspace version (vX.Y.Z, already
+# pushed and checked out), signs it with the Developer ID of the login Keychain, notarizes it with
 # the App Store Connect API key, uploads MemoryPilot-aarch64-apple-darwin.tar.gz
 # (+ .sha256) to the GitHub release, then points the Homebrew tap at it.
 #
@@ -37,6 +37,28 @@ TAG="v${VERSION}"
 git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null || die "tag ${TAG} is not on origin: push it first"
 [ "$(git rev-parse HEAD)" = "$(git rev-parse "${TAG}^{commit}")" ] || die "HEAD is not ${TAG}: check out the tag"
 git diff --quiet HEAD || die "uncommitted changes: the asset must be the tag, nothing else"
+
+# Signing again gives the archive another digest (the signature carries its
+# time), while the update manifest already published pins the first one:
+# every installed copy would then refuse the update, and the manifest step
+# below would restart a rollout that may have been paused on purpose.
+if RELEASE_ASSETS="$(gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[].name' 2>"${TMPDIR:-/tmp}/release-macos.$$")"; then
+	rm -f "${TMPDIR:-/tmp}/release-macos.$$"
+	if echo "$RELEASE_ASSETS" | grep -qx "latest.json"; then
+		die "${TAG} is already announced to the updater (latest.json is on the release): publish a new version instead"
+	fi
+else
+	# No release yet is the normal first run; anything else (network, login)
+	# must not be read as "nothing published".
+	REASON="$(cat "${TMPDIR:-/tmp}/release-macos.$$")"
+	rm -f "${TMPDIR:-/tmp}/release-macos.$$"
+	echo "$REASON" | grep -qi "release not found" || die "cannot read the ${TAG} release: ${REASON}"
+fi
+
+# Nothing is signed, uploaded or announced to the updater from a tag whose
+# tests fail: a build that compiles is not a build that works.
+echo "▸ test ${TAG}"
+cargo test --workspace --locked --features http || die "tests fail on ${TAG}: nothing was built or published"
 
 echo "▸ build ${TAG} (${TARGET})"
 cargo build --release --locked --features http --bin MemoryPilot --target "$TARGET"

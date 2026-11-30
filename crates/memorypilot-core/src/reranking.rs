@@ -428,6 +428,19 @@ fn is_confident_top(results: &[SearchResult]) -> bool {
 thread_local! {
     static FORCE_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static WIDE_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SKIP_SCOPE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with the cross-encoder left out of every search it makes,
+/// whatever the query and the setting. Used where the memories are a
+/// side note to another answer (the ones `find_conversation` attaches):
+/// their order is not worth the 0.7 to 1.1 s the model takes on a
+/// query it finds hard.
+pub fn without_cross_rerank<T>(f: impl FnOnce() -> T) -> T {
+    let previous = SKIP_SCOPE.with(|c| c.replace(true));
+    let out = f();
+    SKIP_SCOPE.with(|c| c.set(previous));
+    out
 }
 
 /// Candidates the cross-encoder rescores by default, and in a wide rerank.
@@ -485,6 +498,9 @@ fn is_force_enabled() -> bool {
 }
 
 fn should_run_cross_encoder(query: &str) -> bool {
+    if SKIP_SCOPE.with(|c| c.get()) {
+        return false;
+    }
     // Default: `adaptive`. Empirically the right operating point —
     // `1`/`true` blanket-on inflates p50 latency from ~50ms to ~2s on
     // LongMemEval (43x) for a +0.5pp R@5 gain, while `adaptive` keeps
@@ -719,8 +735,15 @@ fn discard_corrupt_files(spec: OrtRerankerSpec) -> String {
     notes
 }
 
-/// Rerank runs on 12 short query/document pairs; two threads saturate
-/// it. `MEMORYPILOT_RERANK_THREADS` overrides.
+/// Threads of one rerank: half the cores, between 2 and 8. Memories are
+/// often long (pairs of up to 512 tokens), and the rerank is most of a
+/// memory search. Measured on an M2 Max (8 fast cores of 12) over a real
+/// store, model loaded: 2.1 s with 2 threads, 1.3 to 1.8 s with 4, 1.0 s
+/// with 6, 0.9 to 1.1 s with 8, same ranking and same memory with each.
+/// A machine of 8 cores or fewer keeps what it had (2 to 4 threads). The
+/// pool holds one model by default, so reranks queue instead of adding up;
+/// `MEMORYPILOT_RERANK_POOL_SIZE` multiplies this figure.
+/// `MEMORYPILOT_RERANK_THREADS` overrides.
 fn rerank_intra_threads() -> usize {
     let available = std::thread::available_parallelism()
         .map(|n| n.get())
@@ -728,8 +751,12 @@ fn rerank_intra_threads() -> usize {
     std::env::var("MEMORYPILOT_RERANK_THREADS")
         .ok()
         .and_then(|raw| raw.parse::<usize>().ok())
-        .unwrap_or_else(|| available.min(2))
+        .unwrap_or_else(|| default_rerank_threads(available))
         .clamp(1, available.max(1))
+}
+
+fn default_rerank_threads(available: usize) -> usize {
+    (available / 2).clamp(2, 8)
 }
 
 fn cross_reranker_model() -> RerankerChoice {
@@ -916,6 +943,14 @@ const STOPWORDS: &[&str] = &[
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn rerank_threads_follow_the_machine_between_two_and_eight() {
+        // Up to 8 cores as before; a larger machine gives the rerank half of them.
+        for (cores, threads) in [(1, 2), (2, 2), (4, 2), (6, 3), (8, 4), (10, 5), (12, 6), (16, 8), (32, 8)] {
+            assert_eq!(super::default_rerank_threads(cores), threads, "{cores} cores");
+        }
+    }
+
     use super::*;
     use crate::db::Memory;
 
@@ -1016,6 +1051,17 @@ mod tests {
             assert!(WIDE_SCOPE.with(|c| c.get()) && forced_scope());
         });
         assert!(!WIDE_SCOPE.with(|c| c.get()) && !forced_scope());
+    }
+
+    #[test]
+    fn a_search_run_without_the_cross_encoder_skips_it_even_when_forced() {
+        let hard = "où est rangée la clé de signature ?";
+        assert!(should_run_cross_encoder(hard));
+        without_cross_rerank(|| {
+            assert!(!should_run_cross_encoder(hard));
+            with_forced_rerank(|| assert!(!should_run_cross_encoder(hard)));
+        });
+        assert!(should_run_cross_encoder(hard));
     }
 
     #[test]

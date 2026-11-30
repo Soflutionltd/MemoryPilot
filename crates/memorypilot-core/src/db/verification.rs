@@ -350,7 +350,7 @@ impl Database {
         }
         let started = Instant::now();
         let mut checked: HashMap<String, Option<Value>> = HashMap::new();
-        self.annotate_node(value, started, &mut checked);
+        crate::stages::time("verification", || self.annotate_node(value, started, &mut checked));
     }
 
     fn annotate_node(

@@ -289,15 +289,19 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     }
 
     store.expire_memories();
+    crate::stages::note("memory preparation", search_start.elapsed());
 
     let embed_start = std::time::Instant::now();
-    let query_emb = cached_embed_text(query);
+    // Without the embedding model the search goes on by words: the vector
+    // lanes are skipped and the confidence says so.
+    let query_emb: Option<Vec<f32>> = cached_embed_text(query).ok();
+    crate::stages::note("memory query vector", embed_start.elapsed());
     if let Some(t) = trace.as_mut() {
         t.timing_ms_embed_query = embed_start.elapsed().as_secs_f64() * 1000.0;
     }
 
     // Pre-compute KG expansion terms for post-retrieval scoring boost
-    let kg_expansion = store.get_kg_expansion_terms(query);
+    let kg_expansion = crate::stages::time("memory graph terms", || store.get_kg_expansion_terms(query));
 
     let mut bm25_results = std::collections::HashMap::new();
     let mut all_memories = std::collections::HashMap::new();
@@ -385,7 +389,10 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     // 2a. Optional ANN pre-filter. Marks candidates with `vector_ann` so the
     // explain output exposes which retrieval stage surfaced them. The full
     // scan below stays authoritative for ranking — ANN only annotates here.
-    let ann_hits: Vec<(String, f32)> = store.approximate_neighbours(&query_emb, 200);
+    let ann_hits: Vec<(String, f32)> = query_emb
+        .as_deref()
+        .map(|query_emb| store.approximate_neighbours(query_emb, 200))
+        .unwrap_or_default();
     for (id, _) in &ann_hits {
         candidate_sources
             .entry(id.clone())
@@ -414,6 +421,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
         None
     };
 
+    crate::stages::note("memory words", bm25_start.elapsed());
     if let Some(t) = trace.as_mut() {
         t.timing_ms_bm25 = bm25_start.elapsed().as_secs_f64() * 1000.0;
         t.candidates_bm25 = bm25_results.len();
@@ -421,12 +429,10 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
 
     let vector_start = std::time::Instant::now();
     let vector_results = {
-        let rows = store.vector_candidates(
-            &query_emb,
-            canonical_project.as_deref(),
-            kind,
-            restricted_ids.as_deref(),
-        )?;
+        let rows = match query_emb.as_deref() {
+            Some(query_emb) => store.vector_candidates(query_emb, canonical_project.as_deref(), kind, restricted_ids.as_deref())?,
+            None => Vec::new(),
+        };
         let mut vector_scores: Vec<(String, f32)> = Vec::new();
         for (mem, similarity) in rows {
             all_memories
@@ -456,6 +462,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
         vr
     };
 
+    crate::stages::note("memory vectors", vector_start.elapsed());
     if let Some(t) = trace.as_mut() {
         t.timing_ms_vector = vector_start.elapsed().as_secs_f64() * 1000.0;
         t.candidates_vector = vector_results.len();
@@ -710,6 +717,14 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
             // If it's not already in results, fetch it and add it
             if !results.iter().any(|r| r.memory.id == rel_id) {
                 if let Ok(Some(mem)) = store.fetch_memory(&rel_id) {
+                    // A neighbour is held to the filters of the search, as
+                    // the lexical and vector lanes are: a link may cross
+                    // projects and kinds, the answer to a filtered search may not.
+                    let in_project = canonical_project.as_deref().is_none_or(|wanted| mem.project.as_deref() == Some(wanted));
+                    let of_kind = kind.is_none_or(|wanted| mem.kind == wanted);
+                    if !in_project || !of_kind {
+                        continue;
+                    }
                     results.push(SearchResult {
                         memory: mem,
                         score: graph_score,
@@ -803,7 +818,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     }
 
     crate::reranking::rerank_local(query, &mut results);
-    let cross_score = crate::reranking::rerank_cross_encoder_if_enabled(query, &mut results);
+    let cross_score = crate::stages::time_within("memory reranker", || crate::reranking::rerank_cross_encoder_if_enabled(query, &mut results));
     unverified::demote_unverified(&mut results);
 
     // Reserve candidates enter below the weakest finalist, in RRF
@@ -829,15 +844,16 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     // MMR redundancy term and the confidence cosine.
     let finalist_ids: Vec<&String> = results.iter().map(|r| &r.memory.id).collect();
     let finalist_vectors = store.batch_memory_vectors(&finalist_ids);
+    let cosine_to_query = |vector: &Vec<f32>| query_emb.as_deref().map(|query_emb| crate::embedding::cosine_similarity(query_emb, vector));
     let finalist_cosines: Vec<f32> = results
         .iter()
         .filter_map(|result| finalist_vectors.get(&result.memory.id))
-        .map(|vector| crate::embedding::cosine_similarity(&query_emb, vector))
+        .filter_map(cosine_to_query)
         .collect();
     let top_cosine = results
         .first()
         .and_then(|top| finalist_vectors.get(&top.memory.id))
-        .map(|vector| crate::embedding::cosine_similarity(&query_emb, vector))
+        .and_then(cosine_to_query)
         .unwrap_or(0.0);
     let peak = if finalist_cosines.len() >= 3 {
         let others: Vec<f32> = finalist_cosines.iter().skip(1).copied().collect();
@@ -855,12 +871,15 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
 
     results = final_order(query, results, &finalist_vectors, limit, wide);
 
-    let confidence = if results.is_empty() {
+    let confidence = if query_emb.is_none() {
+        SearchConfidence::words_only(cross_score, margin)
+    } else if results.is_empty() {
         SearchConfidence::none()
     } else {
         SearchConfidence::assess(top_cosine, peak, cross_score, margin)
     };
 
+    crate::stages::note("memory ranking", fusion_start.elapsed());
     if let Some(mut t) = trace.take() {
         t.timing_ms_fusion = fusion_start.elapsed().as_secs_f64() * 1000.0;
         t.timing_ms_total = search_start.elapsed().as_secs_f64() * 1000.0;
@@ -873,7 +892,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     }
 
     let returned: Vec<String> = results.iter().map(|res| res.memory.id.clone()).collect();
-    store.record_access(&returned);
+    crate::stages::time("memory access log", || store.record_access(&returned));
 
     Ok((results, confidence))
 }

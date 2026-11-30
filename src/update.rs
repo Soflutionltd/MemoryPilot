@@ -46,11 +46,15 @@ const PROBATION: Duration = Duration::from_secs(120);
 const MAX_CRASHED_BOOTS: usize = 3;
 const SELF_TEST_TIMEOUT: Duration = Duration::from_secs(120);
 const BACKUPS_KEPT: usize = 3;
+/// Start of the name of a database copy still being written.
+const PARTIAL_BACKUP_PREFIX: &str = ".partial-memory-before-v";
 const LOCK_STALE_AFTER: Duration = Duration::from_secs(2 * 3600);
 
 static EXECUTABLE: OnceLock<Option<Executable>> = OnceLock::new();
 static RESTART_FAILED: AtomicBool = AtomicBool::new(false);
 static HEALTHY: AtomicBool = AtomicBool::new(false);
+/// Updates this process is installing right now (one at most, see `UpdateLock`).
+static INSTALLING: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Deserialize)]
 struct Manifest {
@@ -59,6 +63,19 @@ struct Manifest {
     #[serde(default)]
     paused: bool,
     assets: HashMap<String, String>,
+    /// Unix time of the release, and of the last change to its rollout
+    /// (pause, resume, full); the latter is absent before v4.15.
+    #[serde(default)]
+    published_at: u64,
+    #[serde(default)]
+    issued_at: u64,
+}
+
+impl Manifest {
+    /// When this manifest was signed: later for every new one.
+    fn signed_at(&self) -> u64 {
+        self.issued_at.max(self.published_at)
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -142,33 +159,80 @@ fn memory_backups_dir(root: &Path) -> PathBuf {
 /// freshly installed version (rollback after repeated startup crashes).
 pub fn startup_guard() {
     let Some(exe) = executable() else { return };
+    if stays_as_started(&exe.path).is_some() {
+        return;
+    }
     let Some(dir) = update_dir() else { return };
     let mut state = read_state(&dir);
-    let action = on_boot(&mut state, VERSION, crashed_boots(&dir, VERSION));
+    let on_probation = state.pending.clone();
+    let action = on_boot(&mut state, VERSION, &exe.path, crashed_boots(&dir, VERSION));
+    if action == BootAction::RollBack {
+        if let Some(pending) = on_probation.as_ref() {
+            roll_back(&dir, exe, pending, &state);
+        }
+        return;
+    }
     if let Err(error) = write_state(&dir, &state) {
         log(error);
     }
-    match action {
-        BootAction::Continue => {}
-        BootAction::Probation => {
-            if let Err(error) = create_boot_marker(&dir) {
-                log(error);
-            }
+    if action == BootAction::Probation {
+        if let Err(error) = create_boot_marker(&dir) {
+            log(error);
         }
-        BootAction::RollBack => {
-            remove_boot_markers(&dir, VERSION);
-            log(format!(
-                "v{} crashed {} times at startup: restoring the previous version",
-                VERSION, MAX_CRASHED_BOOTS
-            ));
-            let old = old_binary(&exe.path);
-            if let Err(error) = fs::rename(&old, &exe.path) {
-                log(format!("cannot restore {}: {}", old.display(), error));
-                return;
-            }
-            restart_process(&exe.path);
+        clear_boot_marker_on_signals();
+        if let Some(pending) = on_probation.as_ref() {
+            refresh_backup_before_upgrade(pending, memorypilot_core::db::SCHEMA_VERSION);
         }
     }
+}
+
+/// Puts the previous binary back, and the database from before the update
+/// if the new version upgraded its schema. One process at a time (the update
+/// lock); the state is only written once the files are in place, so a
+/// rollback cut short is taken up again by the next server that starts.
+/// Returns only if this process keeps running the version it started as.
+fn roll_back(dir: &Path, exe: &Executable, pending: &Pending, rolled_back: &UpdateState) {
+    let Ok(lock) = UpdateLock::acquire(dir) else {
+        log("another MemoryPilot is restoring the previous version");
+        return;
+    };
+    let old = old_binary(&exe.path);
+    if !old.is_file() {
+        log(format!("v{} crashed at startup, but {} is missing: staying on it", VERSION, old.display()));
+        if let Err(error) = write_state(dir, rolled_back) {
+            log(error);
+        }
+        remove_boot_markers(dir, VERSION);
+        return;
+    }
+    log(format!(
+        "v{} crashed {} times at startup: restoring the previous version",
+        VERSION, MAX_CRASHED_BOOTS
+    ));
+    if let Some(root) = data_dir() {
+        match restore_database_before(pending, &memory_backups_dir(&root)) {
+            Ok(Some(aside)) => log(format!(
+                "the database v{} upgraded is kept as {}; the copy taken before the update is back in place",
+                pending.to,
+                aside.display()
+            )),
+            Ok(None) => {}
+            Err(error) => log(format!(
+                "the database stays as v{} left it ({}): the previous version may refuse to open it",
+                pending.to, error
+            )),
+        }
+    }
+    if let Err(error) = fs::rename(&old, &exe.path) {
+        log(format!("cannot restore {}: {}", old.display(), error));
+        return;
+    }
+    if let Err(error) = write_state(dir, rolled_back) {
+        log(error);
+    }
+    remove_boot_markers(dir, VERSION);
+    drop(lock);
+    restart_process(&exe.path);
 }
 
 /// Background work of a long-running server: probation confirmation by
@@ -211,12 +275,89 @@ fn check_loop() {
 
 /// True once the binary on disk differs from the one this process started
 /// from: an update was installed and this process should switch to it.
+/// Never true for a process that must stay as it was started.
 pub fn restart_pending() -> bool {
-    if RESTART_FAILED.load(Ordering::Relaxed) {
+    if RESTART_FAILED.load(Ordering::Relaxed) || INSTALLING.load(Ordering::SeqCst) {
         return false;
     }
     let Some(exe) = executable() else { return false };
+    static STAYS: OnceLock<bool> = OnceLock::new();
+    if *STAYS.get_or_init(|| stays_as_started(&exe.path).is_some()) {
+        return false;
+    }
     exe.fingerprint.is_some() && exe.path.is_file() && fingerprint(&exe.path) != exe.fingerprint
+}
+
+/// Why this process neither switches to a binary installed under it nor
+/// takes part in the probation of an update, if it does not: the user turned
+/// updates off for it, or it is a development build, which shares the state
+/// directory with the installed binary without being the one that was updated.
+fn stays_as_started(exe: &Path) -> Option<&'static str> {
+    if auto_update_disabled(std::env::var("MEMORYPILOT_AUTO_UPDATE").ok().as_deref()) {
+        return Some("MEMORYPILOT_AUTO_UPDATE=0");
+    }
+    development_build(exe, cfg!(debug_assertions))
+}
+
+fn development_build(exe: &Path, debug_build: bool) -> Option<&'static str> {
+    if debug_build {
+        return Some("debug build");
+    }
+    if exe.components().any(|component| component.as_os_str() == "target") {
+        return Some("binary inside a cargo target directory");
+    }
+    None
+}
+
+/// A signal that ends the process (session closed, service restarted, machine
+/// shutting down) is a normal stop: without this, three of them during the
+/// probation of an update would count as three startup crashes and roll a
+/// working version back.
+#[cfg(unix)]
+fn clear_boot_marker_on_signals() {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    // A signal the process was started to ignore (nohup, a background job of
+    // a non-interactive shell) stays ignored: watching it would end a server
+    // that was meant to survive it.
+    let watched: Vec<i32> = [SIGHUP, SIGINT, SIGTERM]
+        .into_iter()
+        .filter(|signal| !signal_is_ignored(*signal))
+        .collect();
+    let mut signals = match signal_hook::iterator::Signals::new(&watched) {
+        Ok(signals) => signals,
+        Err(error) => {
+            log(format!("cannot watch termination signals: {}", error));
+            return;
+        }
+    };
+    std::thread::spawn(move || {
+        if let Some(signal) = signals.forever().next() {
+            mark_clean_exit();
+            if let Err(error) = signal_hook::low_level::emulate_default_handler(signal) {
+                log(format!("signal {}: {}", signal, error));
+                std::process::exit(128 + signal);
+            }
+        }
+    });
+}
+
+#[cfg(not(unix))]
+fn clear_boot_marker_on_signals() {}
+
+/// Whether `signal` is currently set to be ignored by this process.
+#[cfg(unix)]
+fn signal_is_ignored(signal: i32) -> bool {
+    let mut current = std::mem::MaybeUninit::<libc::sigaction>::zeroed();
+    // SAFETY: with a null new action, sigaction only writes the current
+    // disposition of `signal` into `current`, a valid, writable sigaction;
+    // it is read only after the call reported success.
+    let read = unsafe { libc::sigaction(signal, std::ptr::null(), current.as_mut_ptr()) };
+    if read != 0 {
+        return false;
+    }
+    // SAFETY: the call above succeeded, so the kernel filled `current`.
+    let current = unsafe { current.assume_init() };
+    current.sa_sigaction == libc::SIG_IGN
 }
 
 /// Replaces this process with the binary on disk, same arguments, same open
@@ -272,10 +413,11 @@ pub fn mark_healthy() {
     }
     let Some(dir) = update_dir() else { return };
     let mut state = read_state(&dir);
+    let own = executable().filter(|exe| stays_as_started(&exe.path).is_none());
     let Some(from) = state
         .pending
         .as_ref()
-        .filter(|pending| pending.to == VERSION)
+        .filter(|pending| own.is_some_and(|exe| pending.is_for(VERSION, &exe.path)))
         .map(|pending| pending.from.clone())
     else {
         mark_clean_exit();
@@ -344,11 +486,8 @@ pub fn run_cli(check_only: bool) -> i32 {
 
 /// Why this binary must not replace itself, if it must not.
 fn installation_blocked(exe: &Path, debug_build: bool) -> Option<&'static str> {
-    if debug_build {
-        return Some("debug build");
-    }
-    if exe.components().any(|component| component.as_os_str() == "target") {
-        return Some("binary inside a cargo target directory");
+    if let Some(reason) = development_build(exe, debug_build) {
+        return Some(reason);
     }
     let path = exe.to_string_lossy();
     if path.contains("/Cellar/") || path.contains("/homebrew/") || path.contains("/linuxbrew/") {
@@ -364,10 +503,20 @@ fn automatic_updates_blocked() -> Option<String> {
     if auto_update_disabled(std::env::var("MEMORYPILOT_AUTO_UPDATE").ok().as_deref()) {
         return Some("MEMORYPILOT_AUTO_UPDATE=0".to_string());
     }
+    // The copy and the self-test are made on the database of the installation:
+    // a server on another one (a test, a trial) would install a version that
+    // was never tried on the database it serves.
+    if serves_another_database(std::env::var("MEMORYPILOT_DB").ok().as_deref()) {
+        return Some("MEMORYPILOT_DB is set: this server is not on the database of the installation".to_string());
+    }
     let Some(exe) = executable() else {
         return Some("executable path unknown".to_string());
     };
     installation_blocked(&exe.path, cfg!(debug_assertions)).map(str::to_string)
+}
+
+fn serves_another_database(raw: Option<&str>) -> bool {
+    raw.is_some_and(|path| !path.trim().is_empty())
 }
 
 fn auto_update_disabled(raw: Option<&str>) -> bool {
@@ -390,9 +539,16 @@ fn check_and_install(trigger: Trigger) -> Result<Outcome, String> {
         ensure_private_dir(parent)?;
     }
     ensure_private_dir(&dir)?;
+    // Declared first, released last: this process does not switch to the
+    // binary it installs before the lock and the work directory are gone.
+    let _installing = Installing::begin();
     let _lock = UpdateLock::acquire(&dir)?;
 
     let manifest = fetch_manifest()?;
+    let mut seen = read_state(&dir);
+    if note_manifest(&mut seen, &manifest)? {
+        write_state(&dir, &seen)?;
+    }
     if !is_newer(&manifest.version, VERSION) {
         return Ok(Outcome::UpToDate);
     }
@@ -424,16 +580,35 @@ fn check_and_install(trigger: Trigger) -> Result<Outcome, String> {
         return Err("the downloaded binary does not start or reports another version".into());
     }
     let backup = backup_database(&data, &manifest.version)?;
+    // Here and not after the install: a version whose self-test keeps failing
+    // is tried again every few hours, one more copy each time.
+    prune_backups(&memory_backups_dir(&data), BACKUPS_KEPT);
     self_test(&new_binary, backup.as_deref(), &work.path)?;
-    install_binary(&exe.path, &new_binary)?;
+    let schema_before = match backup.as_deref().map(schema_version_of) {
+        Some(Ok(version)) => Some(version),
+        Some(Err(error)) => return Err(format!("the copy of the database cannot be read back: {}", error)),
+        None => None,
+    };
 
-    let mut state = read_state(&dir);
+    // The probation is recorded before the binary is replaced: a new binary
+    // in place without it could never be rolled back.
+    let previous = read_state(&dir);
+    let mut state = previous.clone();
     state.pending = Some(Pending {
         from: VERSION.to_string(),
         to: manifest.version.clone(),
+        exe: Some(exe.path.clone()),
+        database: backup.as_ref().map(|_| live_database(&data)),
+        backup: backup.clone(),
+        schema_before,
     });
     write_state(&dir, &state)?;
-    prune_backups(&memory_backups_dir(&data), BACKUPS_KEPT);
+    if let Err(error) = install_binary(&exe.path, &new_binary) {
+        if let Err(state_error) = write_state(&dir, &previous) {
+            log(state_error);
+        }
+        return Err(error);
+    }
     Ok(Outcome::Installed {
         version: manifest.version,
         backup,
@@ -461,6 +636,19 @@ fn verify_manifest(body: &[u8], signature: &str, public_key: &str) -> Result<Man
         return Err("malformed manifest: version or rollout".into());
     }
     Ok(manifest)
+}
+
+/// A signed manifest older than one this machine has already seen is a
+/// replay: whoever serves the release could bring back a paused rollout or an
+/// earlier version that way. Returns whether `state` changed.
+fn note_manifest(state: &mut UpdateState, manifest: &Manifest) -> Result<bool, String> {
+    let signed_at = manifest.signed_at();
+    if signed_at < state.manifest_seen {
+        return Err("the release manifest is older than one already seen on this machine: ignored".into());
+    }
+    let newer = signed_at > state.manifest_seen;
+    state.manifest_seen = signed_at;
+    Ok(newer)
 }
 
 fn rollout_allows(manifest: &Manifest, bucket: u8, now: u64) -> bool {
@@ -588,8 +776,12 @@ fn reports_version(binary: &Path, version: &str) -> bool {
 
 /// Copy of `memory.db` taken before the new version touches it, kept in
 /// `~/.MemoryPilot/backups/memory/` (owner only). `None` on a fresh install.
+///
+/// The copy is written under a temporary name and only takes its final name
+/// once complete, and it never replaces an earlier copy made for the same
+/// version: a failed attempt leaves the earlier copies as they were.
 fn backup_database(data: &Path, version: &str) -> Result<Option<PathBuf>, String> {
-    let live = memorypilot_core::layout::path_in(data, memorypilot_core::layout::Area::Data, "memory.db");
+    let live = live_database(data);
     if !live.is_file() {
         return Ok(None);
     }
@@ -598,29 +790,225 @@ fn backup_database(data: &Path, version: &str) -> Result<Option<PathBuf>, String
         ensure_private_dir(parent)?;
     }
     ensure_private_dir(&backups)?;
-    let target = backups.join(format!("memory-before-v{}.db", version));
-    let _ = fs::remove_file(&target);
-    let conn = rusqlite::Connection::open_with_flags(&live, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+    let partial = backups.join(format!("{}{}.{}", PARTIAL_BACKUP_PREFIX, version, std::process::id()));
+    let _ = fs::remove_file(&partial);
+    if let Err(error) = copy_database(&live, &partial) {
+        let _ = fs::remove_file(&partial);
+        return Err(error);
+    }
+    let target = unused_backup_path(&backups, version);
+    fs::rename(&partial, &target).map_err(|error| {
+        let _ = fs::remove_file(&partial);
+        format!("database backup to {}: {}", target.display(), error)
+    })?;
+    Ok(Some(target))
+}
+
+fn live_database(data: &Path) -> PathBuf {
+    memorypilot_core::layout::path_in(data, memorypilot_core::layout::Area::Data, "memory.db")
+}
+
+fn schema_version_of(database: &Path) -> Result<i32, String> {
+    let conn = rusqlite::Connection::open_with_flags(database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| format!("open {}: {}", database.display(), error))?;
+    conn.busy_timeout(Duration::from_secs(10))
+        .map_err(|error| format!("busy timeout: {}", error))?;
+    conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|error| format!("schema version of {}: {}", database.display(), error))
+}
+
+/// First start of a version on probation that is about to upgrade the schema:
+/// the copy taken at install time is replaced by one taken now, so that a
+/// rollback loses nothing the previous version wrote in between. Skipped once
+/// the schema has moved (the copy must stay the one from before).
+fn refresh_backup_before_upgrade(pending: &Pending, schema_of_this_binary: i32) {
+    let (Some(live), Some(backup), Some(before)) =
+        (pending.database.as_deref(), pending.backup.as_deref(), pending.schema_before)
+    else {
+        return;
+    };
+    if before >= schema_of_this_binary {
+        return;
+    }
+    match schema_version_of(live) {
+        Ok(current) if current == before => {}
+        Ok(_) => return,
+        Err(error) => {
+            log(format!("copy before the schema upgrade not refreshed: {}", error));
+            return;
+        }
+    }
+    let Some(backups) = backup.parent() else { return };
+    let fresh = backups.join(format!("{}{}.{}", PARTIAL_BACKUP_PREFIX, pending.to, std::process::id()));
+    let _ = fs::remove_file(&fresh);
+    let refreshed = copy_database(live, &fresh)
+        .and_then(|()| schema_version_of(&fresh))
+        .and_then(|copied| {
+            if copied != before {
+                // Another server upgraded the database while this one copied it.
+                return Ok(false);
+            }
+            fs::rename(&fresh, backup)
+                .map(|()| true)
+                .map_err(|error| format!("{}: {}", backup.display(), error))
+        });
+    match refreshed {
+        Ok(true) => {}
+        Ok(false) => {
+            let _ = fs::remove_file(&fresh);
+        }
+        Err(error) => {
+            let _ = fs::remove_file(&fresh);
+            log(format!("copy before the schema upgrade not refreshed: {}", error));
+        }
+    }
+}
+
+/// Rollback of a version that upgraded the schema: the previous binary cannot
+/// read that database. It is moved aside, untouched, next to the other copies
+/// and the copy taken before the update takes its place. Returns where the
+/// upgraded database went, `None` when the schema did not move.
+fn restore_database_before(pending: &Pending, backups: &Path) -> Result<Option<PathBuf>, String> {
+    let (Some(live), Some(backup), Some(before)) =
+        (pending.database.as_deref(), pending.backup.as_deref(), pending.schema_before)
+    else {
+        return Ok(None);
+    };
+    let aside_stem = format!("memory-upgraded-by-v{}", pending.to);
+    let staged = with_suffix(live, ".restoring");
+    if !live.is_file() {
+        // An earlier rollback moved the upgraded database aside and stopped
+        // before the copy was in place.
+        let Some(aside) = latest_named(backups, &aside_stem) else {
+            return Ok(None);
+        };
+        put_copy_in_place(backup, before, &staged, live)?;
+        return Ok(Some(aside));
+    }
+    if schema_version_of(live)? <= before {
+        return Ok(None);
+    }
+    ensure_private_dir(backups)?;
+    let aside = unused_path(backups, &aside_stem);
+    stage_copy(backup, before, &staged)?;
+    let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for suffix in DATABASE_FILE_SUFFIXES {
+        let from = with_suffix(live, suffix);
+        if !from.exists() {
+            continue;
+        }
+        let to = with_suffix(&aside, suffix);
+        if let Err(error) = fs::rename(&from, &to) {
+            for (from, to) in moved.iter().rev() {
+                let _ = fs::rename(to, from);
+            }
+            let _ = fs::remove_file(&staged);
+            return Err(format!("move {} aside: {}", from.display(), error));
+        }
+        moved.push((from, to));
+    }
+    if let Err(error) = fs::rename(&staged, live) {
+        for (from, to) in moved.iter().rev() {
+            let _ = fs::rename(to, from);
+        }
+        let _ = fs::remove_file(&staged);
+        return Err(format!("put {} back: {}", backup.display(), error));
+    }
+    Ok(Some(aside))
+}
+
+/// A private copy of `backup` at `staged`, after checking that `backup` is
+/// the database from before the update.
+fn stage_copy(backup: &Path, before: i32, staged: &Path) -> Result<(), String> {
+    if schema_version_of(backup)? != before {
+        return Err(format!("{} is not the copy from before the update", backup.display()));
+    }
+    let _ = fs::remove_file(staged);
+    fs::copy(backup, staged).map_err(|error| format!("copy {}: {}", backup.display(), error))?;
+    restrict_to_owner(staged)
+}
+
+fn put_copy_in_place(backup: &Path, before: i32, staged: &Path, live: &Path) -> Result<(), String> {
+    stage_copy(backup, before, staged)?;
+    fs::rename(staged, live).map_err(|error| {
+        let _ = fs::remove_file(staged);
+        format!("put {} back: {}", backup.display(), error)
+    })
+}
+
+/// The most recent `<stem>.db` or `<stem>-<unix time>.db` of `dir`.
+fn latest_named(dir: &Path, stem: &str) -> Option<PathBuf> {
+    let plain = format!("{}.db", stem);
+    let dated = format!("{}-", stem);
+    fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name == plain || (name.starts_with(&dated) && name.ends_with(".db"))
+        })
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .max_by(|left, right| left.0.cmp(&right.0))
+        .map(|(_, path)| path)
+}
+
+/// The database file and what SQLite and the vector index keep next to it.
+const DATABASE_FILE_SUFFIXES: [&str; 5] = ["", "-wal", "-shm", ".ann.usearch", ".ann.usearch.keys.json"];
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn copy_database(live: &Path, target: &Path) -> Result<(), String> {
+    let conn = rusqlite::Connection::open_with_flags(live, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(|error| format!("open {} for backup: {}", live.display(), error))?;
     conn.busy_timeout(Duration::from_secs(10))
         .map_err(|error| format!("backup busy timeout: {}", error))?;
     let target_text = target.to_string_lossy().into_owned();
     conn.execute("VACUUM INTO ?1", [target_text.as_str()])
         .map_err(|error| format!("database backup to {}: {}", target.display(), error))?;
-    restrict_to_owner(&target)?;
-    Ok(Some(target))
+    restrict_to_owner(target)
 }
 
+/// `memory-before-v<version>.db`, or the same name with the time of the copy
+/// when an earlier attempt at this version already left one.
+fn unused_backup_path(backups: &Path, version: &str) -> PathBuf {
+    unused_path(backups, &format!("memory-before-v{}", version))
+}
+
+/// `<stem>.db` in `dir`, or `<stem>-<unix time>.db` when that name is taken.
+fn unused_path(dir: &Path, stem: &str) -> PathBuf {
+    let first = dir.join(format!("{}.db", stem));
+    if !first.exists() {
+        return first;
+    }
+    let now = unix_now();
+    (0u32..)
+        .map(|attempt| dir.join(format!("{}-{}.db", stem, now + u64::from(attempt))))
+        .find(|path| !path.exists())
+        .unwrap_or(first)
+}
+
+/// Keeps the `keep` latest copies and removes the unfinished ones left by
+/// update attempts whose process is gone.
 fn prune_backups(dir: &Path, keep: usize) {
     let Ok(entries) = fs::read_dir(dir) else { return };
-    let mut backups: Vec<(SystemTime, PathBuf)> = entries
-        .filter_map(Result::ok)
-        .filter(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            name.starts_with("memory-before-v") && name.ends_with(".db")
-        })
-        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
-        .collect();
+    let mut backups: Vec<(SystemTime, PathBuf)> = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(rest) = name.strip_prefix(PARTIAL_BACKUP_PREFIX) {
+            let owner = rest.rsplit('.').next().and_then(|pid| pid.parse::<u32>().ok());
+            if owner.is_none_or(|pid| !process_alive(pid)) {
+                let _ = fs::remove_file(entry.path());
+            }
+        } else if name.starts_with("memory-before-v") && name.ends_with(".db") {
+            if let Some(modified) = entry.metadata().ok().and_then(|meta| meta.modified().ok()) {
+                backups.push((modified, entry.path()));
+            }
+        }
+    }
     backups.sort_by(|left, right| right.0.cmp(&left.0));
     for (_, path) in backups.into_iter().skip(keep) {
         let _ = fs::remove_file(path);
@@ -698,19 +1086,47 @@ fn install_binary(exe: &Path, new_binary: &Path) -> Result<(), String> {
 // Probation and rollback
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
 struct UpdateState {
     #[serde(default)]
     pending: Option<Pending>,
     /// Versions rolled back on this machine: never offered automatically again.
     #[serde(default)]
     rejected: Vec<String>,
+    /// `Manifest::signed_at` of the latest manifest seen here.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    manifest_seen: u64,
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+fn is_zero(value: &u64) -> bool {
+    *value == 0
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 struct Pending {
     from: String,
     to: String,
+    /// The binary that was replaced. Absent in a state written before v4.15.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exe: Option<PathBuf>,
+    /// The database that was copied before the update, the copy, and the
+    /// schema version both had: what a rollback needs to put the copy back
+    /// if the new version upgraded the schema.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    database: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    backup: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    schema_before: Option<i32>,
+}
+
+impl Pending {
+    /// True for a process running version `running` from the binary this
+    /// update replaced: another binary of the same version (a local build)
+    /// says nothing about the installed one.
+    fn is_for(&self, running: &str, exe: &Path) -> bool {
+        self.to == running && self.exe.as_deref().is_none_or(|updated| updated == exe)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -720,10 +1136,13 @@ enum BootAction {
     RollBack,
 }
 
-fn on_boot(state: &mut UpdateState, running: &str, crashed: usize) -> BootAction {
+fn on_boot(state: &mut UpdateState, running: &str, exe: &Path, crashed: usize) -> BootAction {
     let Some(pending) = state.pending.as_ref() else {
         return BootAction::Continue;
     };
+    if pending.exe.as_deref().is_some_and(|updated| updated != exe) {
+        return BootAction::Continue;
+    }
     if pending.to != running {
         // A process still on the previous version says nothing about the
         // new one; a newer version than the one on probation supersedes it.
@@ -900,6 +1319,22 @@ fn ensure_private_dir(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Held while this process installs an update: see `restart_pending`.
+struct Installing;
+
+impl Installing {
+    fn begin() -> Self {
+        INSTALLING.store(true, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Installing {
+    fn drop(&mut self) {
+        INSTALLING.store(false, Ordering::SeqCst);
+    }
+}
+
 /// One update at a time across every MemoryPilot process of the machine.
 struct UpdateLock {
     path: PathBuf,
@@ -1044,22 +1479,234 @@ mod tests {
 
     #[test]
     fn version_crashing_at_startup_is_rolled_back() {
-        let pending = || Some(Pending { from: "4.11.1".into(), to: "4.12.0".into() });
-        let mut state = UpdateState { pending: pending(), rejected: vec![] };
+        let installed = Path::new("/Users/someone/.local/bin/MemoryPilot");
+        let pending = || {
+            Some(Pending {
+                from: "4.11.1".into(),
+                to: "4.12.0".into(),
+                exe: Some(installed.to_path_buf()),
+                database: None,
+                backup: None,
+                schema_before: None,
+            })
+        };
+        let mut state = UpdateState { pending: pending(), rejected: vec![], manifest_seen: 0 };
         for crashed in 0..MAX_CRASHED_BOOTS {
-            assert_eq!(on_boot(&mut state, "4.12.0", crashed), BootAction::Probation);
+            assert_eq!(on_boot(&mut state, "4.12.0", installed, crashed), BootAction::Probation);
         }
-        assert_eq!(on_boot(&mut state, "4.12.0", MAX_CRASHED_BOOTS), BootAction::RollBack);
+        assert_eq!(on_boot(&mut state, "4.12.0", installed, MAX_CRASHED_BOOTS), BootAction::RollBack);
         assert_eq!(state.pending, None);
         assert_eq!(state.rejected, vec!["4.12.0".to_string()]);
 
-        let mut other = UpdateState { pending: pending(), rejected: vec![] };
+        let mut other = UpdateState { pending: pending(), rejected: vec![], manifest_seen: 0 };
         // A process still on the previous version leaves the probation alone.
-        assert_eq!(on_boot(&mut other, "4.11.1", 5), BootAction::Continue);
+        assert_eq!(on_boot(&mut other, "4.11.1", installed, 5), BootAction::Continue);
         assert_eq!(other.pending, pending());
+        // Another binary of the version on probation (a local build) neither
+        // rolls the installed one back nor confirms it.
+        let local = Path::new("/Users/someone/src/MemoryPilot/out/MemoryPilot");
+        assert_eq!(on_boot(&mut other, "4.12.0", local, MAX_CRASHED_BOOTS), BootAction::Continue);
+        assert_eq!(other.pending, pending());
+        assert!(!pending().unwrap().is_for("4.12.0", local));
+        assert!(pending().unwrap().is_for("4.12.0", installed));
         // A newer version than the one on probation supersedes it.
-        assert_eq!(on_boot(&mut other, "4.13.0", 0), BootAction::Continue);
+        assert_eq!(on_boot(&mut other, "4.13.0", installed, 0), BootAction::Continue);
         assert_eq!(other.pending, None);
+    }
+
+    #[test]
+    fn state_written_before_the_binary_was_recorded_still_applies() {
+        let old: UpdateState =
+            serde_json::from_str(r#"{"pending":{"from":"4.14.1","to":"4.15.0"},"rejected":[]}"#).unwrap();
+        let mut state = old;
+        let anywhere = Path::new("/usr/local/bin/MemoryPilot");
+        assert_eq!(on_boot(&mut state, "4.15.0", anywhere, MAX_CRASHED_BOOTS), BootAction::RollBack);
+    }
+
+    fn database_at(path: &Path, version: i32, ids: &[&str]) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let conn = rusqlite::Connection::open(path).unwrap();
+        conn.execute_batch(&format!("CREATE TABLE memories (id TEXT); PRAGMA user_version = {};", version))
+            .unwrap();
+        for id in ids {
+            conn.execute("INSERT INTO memories VALUES (?1)", [id]).unwrap();
+        }
+    }
+
+    fn ids_in(path: &Path) -> Vec<String> {
+        let conn = rusqlite::Connection::open(path).unwrap();
+        let mut statement = conn.prepare("SELECT id FROM memories ORDER BY id").unwrap();
+        let rows = statement.query_map([], |row| row.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    }
+
+    fn pending_with_database(data: &Path, before: i32) -> Pending {
+        let backup = backup_database(data, "9.5.0").unwrap().unwrap();
+        Pending {
+            from: "9.4.0".into(),
+            to: "9.5.0".into(),
+            exe: None,
+            database: Some(live_database(data)),
+            backup: Some(backup),
+            schema_before: Some(before),
+        }
+    }
+
+    #[test]
+    fn rollback_puts_the_copy_back_when_the_schema_was_upgraded() {
+        let data = PrivateDir::create().unwrap();
+        let live = live_database(&data.path);
+        database_at(&live, 2, &["a"]);
+        let pending = pending_with_database(&data.path, 2);
+        let backups = memory_backups_dir(&data.path);
+
+        // Same schema: nothing to restore, the database keeps what was added.
+        rusqlite::Connection::open(&live).unwrap().execute("INSERT INTO memories VALUES ('b')", []).unwrap();
+        assert_eq!(restore_database_before(&pending, &backups).unwrap(), None);
+        assert_eq!(ids_in(&live), vec!["a", "b"]);
+
+        // The new version upgraded the schema before crashing.
+        rusqlite::Connection::open(&live)
+            .unwrap()
+            .execute_batch("ALTER TABLE memories ADD COLUMN next TEXT; PRAGMA user_version = 3;")
+            .unwrap();
+        fs::write(with_suffix(&live, ".ann.usearch"), b"index of the upgraded database").unwrap();
+        let aside = restore_database_before(&pending, &backups).unwrap().unwrap();
+        assert_eq!(schema_version_of(&live).unwrap(), 2);
+        assert_eq!(ids_in(&live), vec!["a"]);
+        assert_eq!(schema_version_of(&aside).unwrap(), 3);
+        assert_eq!(ids_in(&aside), vec!["a", "b"]);
+        assert!(!with_suffix(&live, ".ann.usearch").exists());
+        assert!(with_suffix(&aside, ".ann.usearch").exists());
+        // The copies used by a later rollback are untouched and not pruned.
+        prune_backups(&backups, 0);
+        assert!(aside.exists());
+    }
+
+    #[test]
+    fn a_rollback_cut_short_is_finished_by_the_next_one() {
+        let data = PrivateDir::create().unwrap();
+        let live = live_database(&data.path);
+        database_at(&live, 2, &["a"]);
+        let pending = pending_with_database(&data.path, 2);
+        let backups = memory_backups_dir(&data.path);
+        // The first rollback moved the upgraded database aside, then died.
+        rusqlite::Connection::open(&live)
+            .unwrap()
+            .execute_batch("INSERT INTO memories VALUES ('b'); PRAGMA user_version = 3;")
+            .unwrap();
+        let aside = backups.join("memory-upgraded-by-v9.5.0.db");
+        fs::rename(&live, &aside).unwrap();
+        fs::write(with_suffix(&live, ".restoring"), b"half a copy").unwrap();
+
+        assert_eq!(restore_database_before(&pending, &backups).unwrap(), Some(aside.clone()));
+        assert_eq!((schema_version_of(&live).unwrap(), ids_in(&live)), (2, vec!["a".to_string()]));
+        assert_eq!(ids_in(&aside), vec!["a", "b"]);
+        assert!(!with_suffix(&live, ".restoring").exists());
+        // Done: a third pass changes nothing.
+        assert_eq!(restore_database_before(&pending, &backups).unwrap(), None);
+        assert_eq!(ids_in(&live), vec!["a"]);
+    }
+
+    #[test]
+    fn a_database_that_was_never_there_is_not_invented() {
+        let data = PrivateDir::create().unwrap();
+        let live = live_database(&data.path);
+        database_at(&live, 2, &["a"]);
+        let pending = pending_with_database(&data.path, 2);
+        fs::remove_file(&live).unwrap();
+        assert_eq!(restore_database_before(&pending, &memory_backups_dir(&data.path)).unwrap(), None);
+        assert!(!live.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signal_with_its_default_action_is_not_seen_as_ignored() {
+        // SIGTERM has its default action in the test process; a signal that
+        // does not exist is reported as not ignored. The ignored case is
+        // covered by the trial on a real server started with SIGHUP ignored.
+        assert!(!signal_is_ignored(libc::SIGTERM));
+        assert!(!signal_is_ignored(-1));
+    }
+
+    #[test]
+    fn rollback_refuses_a_copy_that_is_not_from_before_the_update() {
+        let data = PrivateDir::create().unwrap();
+        let live = live_database(&data.path);
+        database_at(&live, 3, &["a"]);
+        let mut pending = pending_with_database(&data.path, 3);
+        pending.schema_before = Some(2);
+        let error = restore_database_before(&pending, &memory_backups_dir(&data.path)).unwrap_err();
+        assert!(error.contains("not the copy from before"), "{}", error);
+        assert_eq!(schema_version_of(&live).unwrap(), 3);
+        assert_eq!(ids_in(&live), vec!["a"]);
+    }
+
+    #[test]
+    fn the_copy_is_refreshed_just_before_the_schema_upgrade_and_never_after() {
+        let data = PrivateDir::create().unwrap();
+        let live = live_database(&data.path);
+        database_at(&live, 2, &["a"]);
+        let pending = pending_with_database(&data.path, 2);
+        let backup = pending.backup.clone().unwrap();
+
+        // Written by the previous version between the install and the switch.
+        rusqlite::Connection::open(&live).unwrap().execute("INSERT INTO memories VALUES ('b')", []).unwrap();
+        refresh_backup_before_upgrade(&pending, 2);
+        assert_eq!(ids_in(&backup), vec!["a"], "no upgrade ahead: the copy is left alone");
+        refresh_backup_before_upgrade(&pending, 3);
+        assert_eq!(ids_in(&backup), vec!["a", "b"]);
+        assert_eq!(schema_version_of(&backup).unwrap(), 2);
+
+        rusqlite::Connection::open(&live)
+            .unwrap()
+            .execute_batch("INSERT INTO memories VALUES ('c'); PRAGMA user_version = 3;")
+            .unwrap();
+        refresh_backup_before_upgrade(&pending, 3);
+        assert_eq!(ids_in(&backup), vec!["a", "b"], "an upgraded database never replaces the copy");
+        let leftovers = fs::read_dir(memory_backups_dir(&data.path))
+            .unwrap()
+            .filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().contains("fresh"))
+            .count();
+        assert_eq!(leftovers, 0);
+    }
+
+    #[test]
+    fn a_process_does_not_switch_while_it_installs() {
+        assert!(!INSTALLING.load(Ordering::SeqCst));
+        {
+            let _installing = Installing::begin();
+            assert!(INSTALLING.load(Ordering::SeqCst));
+        }
+        assert!(!INSTALLING.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_manifest_older_than_one_already_seen_is_refused() {
+        let mut manifest = fixture();
+        assert_eq!(manifest.signed_at(), 1_790_000_000);
+        let mut state = UpdateState::default();
+        assert_eq!(note_manifest(&mut state, &manifest), Ok(true));
+        assert_eq!(note_manifest(&mut state, &manifest), Ok(false));
+
+        // The rollout is paused: a later manifest for the same version.
+        manifest.paused = true;
+        manifest.issued_at = 1_790_000_600;
+        assert_eq!(note_manifest(&mut state, &manifest), Ok(true));
+        assert_eq!(state.manifest_seen, 1_790_000_600);
+
+        // Whoever serves the release brings the manifest from before the pause back.
+        let replayed = note_manifest(&mut state, &fixture()).unwrap_err();
+        assert!(replayed.contains("older than one already seen"), "{}", replayed);
+        assert_eq!(state.manifest_seen, 1_790_000_600);
+    }
+
+    #[test]
+    fn development_builds_stay_out_of_updates() {
+        let installed = Path::new("/Users/someone/.local/bin/MemoryPilot");
+        assert_eq!(development_build(installed, false), None);
+        assert_eq!(development_build(installed, true), Some("debug build"));
+        assert!(development_build(Path::new("/repo/target/release/MemoryPilot"), false).is_some());
     }
 
     #[test]
@@ -1097,8 +1744,9 @@ mod tests {
         let dir = PrivateDir::create().unwrap();
         assert_eq!(read_state(&dir.path), UpdateState::default());
         let state = UpdateState {
-            pending: Some(Pending { from: "4.11.1".into(), to: "4.12.0".into() }),
+            pending: Some(Pending { from: "4.11.1".into(), to: "4.12.0".into(), exe: None, database: None, backup: None, schema_before: None }),
             rejected: vec!["4.11.5".into()],
+            manifest_seen: 1_790_000_000,
         };
         write_state(&dir.path, &state).unwrap();
         assert_eq!(read_state(&dir.path), state);
@@ -1150,6 +1798,51 @@ mod tests {
     }
 
     #[test]
+    fn failed_backup_keeps_the_earlier_copy_and_a_second_one_never_replaces_it() {
+        let data = PrivateDir::create().unwrap();
+        let live = data.path.join("memory.db");
+        let conn = rusqlite::Connection::open(&live).unwrap();
+        conn.execute_batch("CREATE TABLE memories (id TEXT); INSERT INTO memories VALUES ('a');")
+            .unwrap();
+        let first = backup_database(&data.path, "9.1.0").unwrap().unwrap();
+        conn.execute_batch("INSERT INTO memories VALUES ('b');").unwrap();
+        drop(conn);
+
+        let second = backup_database(&data.path, "9.1.0").unwrap().unwrap();
+        assert_ne!(first, second);
+        let rows = |path: &Path| -> i64 {
+            rusqlite::Connection::open(path)
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM memories", [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!((rows(&first), rows(&second)), (1, 2));
+
+        fs::write(&live, b"this is not a database any more, whatever happened to the disk").unwrap();
+        assert!(backup_database(&data.path, "9.1.0").is_err());
+        assert_eq!((rows(&first), rows(&second)), (1, 2));
+        let unfinished = fs::read_dir(memory_backups_dir(&data.path))
+            .unwrap()
+            .filter(|entry| entry.as_ref().unwrap().file_name().to_string_lossy().starts_with(PARTIAL_BACKUP_PREFIX))
+            .count();
+        assert_eq!(unfinished, 0);
+    }
+
+    #[test]
+    fn unfinished_copies_of_dead_updates_are_removed() {
+        let data = PrivateDir::create().unwrap();
+        let backups = memory_backups_dir(&data.path);
+        fs::create_dir_all(&backups).unwrap();
+        let dead = backups.join(format!("{}9.2.0.{}", PARTIAL_BACKUP_PREFIX, 0x7fff_fff0u32));
+        let running = backups.join(format!("{}9.2.0.{}", PARTIAL_BACKUP_PREFIX, std::process::id()));
+        fs::write(&dead, b"half").unwrap();
+        fs::write(&running, b"half").unwrap();
+        prune_backups(&backups, BACKUPS_KEPT);
+        assert!(!dead.exists());
+        assert!(running.exists());
+    }
+
+    #[test]
     fn installs_that_must_not_replace_themselves() {
         let local = Path::new("/Users/someone/.local/bin/MemoryPilot");
         assert_eq!(installation_blocked(local, true), Some("debug build"));
@@ -1168,5 +1861,8 @@ mod tests {
         for off in ["0", "off", "false", "no", " OFF "] {
             assert!(auto_update_disabled(Some(off)), "{}", off);
         }
+        assert!(!serves_another_database(None));
+        assert!(!serves_another_database(Some("  ")));
+        assert!(serves_another_database(Some("/tmp/trial.db")));
     }
 }

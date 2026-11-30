@@ -7,9 +7,123 @@ use std::collections::{HashMap, HashSet};
 
 const MEMORY_COLUMNS: &str = "id,content,kind,project,tags,source,importance,expires_at,metadata,created_at,updated_at,last_accessed_at,access_count";
 
+impl Database {
+    /// Runs `writes` as one unit: all of them are kept, or none. A savepoint,
+    /// so it also works inside a transaction a caller already opened.
+    pub(super) fn atomically<T>(&self, writes: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        self.conn
+            .execute_batch("SAVEPOINT memory_write")
+            .map_err(|e| format!("Write begin: {}", e))?;
+        match writes() {
+            Ok(value) => {
+                self.conn
+                    .execute_batch("RELEASE memory_write")
+                    .map_err(|e| format!("Write commit: {}", e))?;
+                Ok(value)
+            }
+            Err(error) => {
+                if let Err(rollback) = self.conn.execute_batch("ROLLBACK TO memory_write; RELEASE memory_write") {
+                    return Err(format!("{} (and the rollback failed: {})", error, rollback));
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// Deletes the row of a memory and its full-text entry. `false` when
+    /// there was no such memory.
+    fn remove_row(&self, id: &str) -> Result<bool, String> {
+        self.conn
+            .execute(
+                "DELETE FROM memories_fts WHERE rowid IN (SELECT rowid FROM memories WHERE id=?1)",
+                params![id],
+            )
+            .map_err(|e| format!("FTS delete: {}", e))?;
+        self.conn
+            .execute("DELETE FROM memories WHERE id=?1", params![id])
+            .map(|affected| affected > 0)
+            .map_err(|e| format!("Delete: {}", e))
+    }
+
+    /// Removes these memories as one unit: rows, full-text entries, the
+    /// episodes built on them and, once written, their vectors. Returns how
+    /// many existed.
+    pub(super) fn remove_memories(&self, ids: &[String]) -> Result<usize, String> {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let removed = self.atomically(|| {
+            let mut removed: Vec<&str> = Vec::new();
+            for id in ids {
+                if self.remove_row(id)? {
+                    removed.push(id);
+                }
+            }
+            self.forget_in_episodes(&removed)?;
+            Ok(removed)
+        })?;
+        if let Some(ann) = self.ann.as_ref() {
+            for id in &removed {
+                let _ = ann.remove(id);
+            }
+        }
+        Ok(removed.len())
+    }
+
+    /// Deletes every episode built from these memories, and every summary
+    /// built on those episodes, up to the top level: a deleted memory must
+    /// not live on in a daily or monthly summary. The next rollup rebuilds
+    /// them from what is left. One read of the episodes, whatever the number
+    /// of memories.
+    fn forget_in_episodes(&self, memory_ids: &[&str]) -> Result<(), String> {
+        if memory_ids.is_empty() {
+            return Ok(());
+        }
+        let episodes: Vec<(String, Vec<String>, Vec<String>)> = {
+            let mut stmt = self
+                .conn
+                .prepare_cached("SELECT id, source_ids, child_ids FROM episodes")
+                .map_err(|e| format!("Episodes of a memory: {}", e))?;
+            let rows = stmt
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+                .map_err(|e| format!("Episodes of a memory: {}", e))?;
+            let mut episodes = Vec::new();
+            for row in rows {
+                let (id, sources, children) = row.map_err(|e| format!("Episodes of a memory: {}", e))?;
+                let ids_of = |json: &str| serde_json::from_str::<Vec<String>>(json).map_err(|e| format!("Episode {}: unreadable id list: {}", id, e));
+                episodes.push((id.clone(), ids_of(&sources)?, ids_of(&children)?));
+            }
+            episodes
+        };
+        let gone: HashSet<&str> = memory_ids.iter().copied().collect();
+        let mut doomed: HashSet<&str> = episodes
+            .iter()
+            .filter(|(_, sources, _)| sources.iter().any(|source| gone.contains(source.as_str())))
+            .map(|(id, _, _)| id.as_str())
+            .collect();
+        loop {
+            let parents: Vec<&str> = episodes
+                .iter()
+                .filter(|(id, _, children)| !doomed.contains(id.as_str()) && children.iter().any(|child| doomed.contains(child.as_str())))
+                .map(|(id, _, _)| id.as_str())
+                .collect();
+            if parents.is_empty() {
+                break;
+            }
+            doomed.extend(parents);
+        }
+        for episode_id in doomed {
+            self.conn
+                .execute("DELETE FROM episodes WHERE id=?1", params![episode_id])
+                .map_err(|e| format!("Episode delete: {}", e))?;
+        }
+        Ok(())
+    }
+}
+
 impl MemoryStore for Database {
     fn insert_memory(&self, memory: &Memory, content_hash: &str) -> Result<(), String> {
-        let sealed = vault::seal_for_write(memory)?;
+        let sealed = vault::seal_for_write(memory, true)?;
         let sealed_hash = sealed.as_ref().map(|m| super::content_hash(&m.content));
         let memory = sealed.as_ref().unwrap_or(memory);
         let content_hash = sealed_hash.as_deref().unwrap_or(content_hash);
@@ -18,18 +132,20 @@ impl MemoryStore for Database {
             .metadata
             .as_ref()
             .map(|m| serde_json::to_string(m).unwrap_or_default());
-        self.conn.execute(
-            "INSERT INTO memories (id,content,kind,project,tags,source,importance,expires_at,metadata,embedding,content_hash,created_at,updated_at,access_count)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,NULL,?10,?11,?12,0)",
-            params![memory.id, memory.content, memory.kind, memory.project.as_deref(), tags_json, memory.source, memory.importance, memory.expires_at.as_deref(), meta_json, content_hash, memory.created_at, memory.updated_at],
-        ).map_err(|e| format!("Insert: {}", e))?;
-        let rowid = self.conn.last_insert_rowid();
         let fts_content = Self::fts_index_content(&memory.content);
-        self.conn.execute(
-            "INSERT INTO memories_fts (rowid,content,tags,kind,project) VALUES (?1,?2,?3,?4,?5)",
-            params![rowid, fts_content, tags_json, memory.kind, memory.project.as_deref().unwrap_or("")],
-        ).map_err(|e| format!("FTS insert: {}", e))?;
-        Ok(())
+        self.atomically(|| {
+            self.conn.execute(
+                "INSERT INTO memories (id,content,kind,project,tags,source,importance,expires_at,metadata,embedding,content_hash,created_at,updated_at,access_count)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,NULL,?10,?11,?12,0)",
+                params![memory.id, memory.content, memory.kind, memory.project.as_deref(), tags_json, memory.source, memory.importance, memory.expires_at.as_deref(), meta_json, content_hash, memory.created_at, memory.updated_at],
+            ).map_err(|e| format!("Insert: {}", e))?;
+            let rowid = self.conn.last_insert_rowid();
+            self.conn.execute(
+                "INSERT INTO memories_fts (rowid,content,tags,kind,project) VALUES (?1,?2,?3,?4,?5)",
+                params![rowid, fts_content, tags_json, memory.kind, memory.project.as_deref().unwrap_or("")],
+            ).map_err(|e| format!("FTS insert: {}", e))?;
+            Ok(())
+        })
     }
 
     fn fetch_memory(&self, id: &str) -> Result<Option<Memory>, String> {
@@ -53,7 +169,7 @@ impl MemoryStore for Database {
     }
 
     fn write_memory(&self, memory: &Memory, content_hash: &str, content_changed: bool) -> Result<(), String> {
-        let sealed = vault::seal_for_write(memory)?;
+        let sealed = vault::seal_for_write(memory, false)?;
         let sealed_hash = sealed.as_ref().map(|m| super::content_hash(&m.content));
         let memory = sealed.as_ref().unwrap_or(memory);
         let content_hash = sealed_hash.as_deref().unwrap_or(content_hash);
@@ -62,60 +178,41 @@ impl MemoryStore for Database {
             .metadata
             .as_ref()
             .map(|value| serde_json::to_string(value).unwrap_or_default());
-        if content_changed {
-            self.conn.execute(
-                "UPDATE memories SET content=?1,kind=?2,tags=?3,importance=?4,expires_at=?5,metadata=?6,updated_at=?7,embedding=NULL,content_hash=?8 WHERE id=?9",
-                params![memory.content, memory.kind, tags_json, memory.importance, memory.expires_at, metadata_json, memory.updated_at, content_hash, memory.id],
-            ).map_err(|e| format!("Update: {}", e))?;
-        } else {
-            self.conn.execute(
-                "UPDATE memories SET content=?1,kind=?2,tags=?3,importance=?4,expires_at=?5,metadata=?6,updated_at=?7 WHERE id=?8",
-                params![memory.content, memory.kind, tags_json, memory.importance, memory.expires_at, metadata_json, memory.updated_at, memory.id],
-            ).map_err(|e| format!("Update: {}", e))?;
-        }
-        if let Ok(rowid) = self.conn.query_row::<i64, _, _>(
-            "SELECT rowid FROM memories WHERE id=?1",
-            params![memory.id],
-            |r| r.get(0),
-        ) {
-            let _ = self
-                .conn
-                .execute("DELETE FROM memories_fts WHERE rowid=?1", params![rowid]);
-            let proj = memory.project.as_deref().unwrap_or("");
-            let fts_content = Self::fts_index_content(&memory.content);
-            let _ = self.conn.execute(
-                "INSERT INTO memories_fts (rowid,content,tags,kind,project) VALUES (?1,?2,?3,?4,?5)",
-                params![rowid, fts_content, tags_json, memory.kind, proj]);
-        }
-        Ok(())
+        let fts_content = Self::fts_index_content(&memory.content);
+        self.atomically(|| {
+            // The index entry goes first, while the row still tells its rowid.
+            self.conn
+                .execute(
+                    "DELETE FROM memories_fts WHERE rowid IN (SELECT rowid FROM memories WHERE id=?1)",
+                    params![memory.id],
+                )
+                .map_err(|e| format!("FTS update: {}", e))?;
+            let updated = if content_changed {
+                self.conn.execute(
+                    "UPDATE memories SET content=?1,kind=?2,tags=?3,importance=?4,expires_at=?5,metadata=?6,updated_at=?7,embedding=NULL,content_hash=?8 WHERE id=?9",
+                    params![memory.content, memory.kind, tags_json, memory.importance, memory.expires_at, metadata_json, memory.updated_at, content_hash, memory.id],
+                )
+            } else {
+                self.conn.execute(
+                    "UPDATE memories SET content=?1,kind=?2,tags=?3,importance=?4,expires_at=?5,metadata=?6,updated_at=?7 WHERE id=?8",
+                    params![memory.content, memory.kind, tags_json, memory.importance, memory.expires_at, metadata_json, memory.updated_at, memory.id],
+                )
+            }
+            .map_err(|e| format!("Update: {}", e))?;
+            if updated > 0 {
+                self.conn
+                    .execute(
+                        "INSERT INTO memories_fts (rowid,content,tags,kind,project) SELECT rowid,?2,?3,?4,?5 FROM memories WHERE id=?1",
+                        params![memory.id, fts_content, tags_json, memory.kind, memory.project.as_deref().unwrap_or("")],
+                    )
+                    .map_err(|e| format!("FTS update: {}", e))?;
+            }
+            Ok(())
+        })
     }
 
     fn remove_memory(&self, id: &str) -> Result<bool, String> {
-        if let Ok(rowid) = self.conn.query_row::<i64, _, _>(
-            "SELECT rowid FROM memories WHERE id=?1",
-            params![id],
-            |r| r.get(0),
-        ) {
-            let _ = self
-                .conn
-                .execute("DELETE FROM memories_fts WHERE rowid=?1", params![rowid]);
-        }
-        let affected = self
-            .conn
-            .execute("DELETE FROM memories WHERE id=?1", params![id])
-            .map_err(|e| format!("Delete: {}", e))?;
-        if let Some(ann) = self.ann.as_ref() {
-            let _ = ann.remove(id);
-        }
-        if affected > 0 {
-            // A deleted memory must not live on in an episode summary; the
-            // next rollup rebuilds the episode from what is left.
-            let _ = self.conn.execute(
-                "DELETE FROM episodes WHERE source_ids LIKE ?1",
-                params![format!("%\"{}\"%", id)],
-            );
-        }
-        Ok(affected > 0)
+        self.remove_memories(&[id.to_string()]).map(|removed| removed > 0)
     }
 
     fn list_memory_rows(
@@ -297,6 +394,41 @@ impl GraphStore for Database {
     }
 }
 
+/// What SQLite's `lower()` makes of the values a lowercased `word` stands
+/// for. It folds ASCII letters only: "Éclair" stays "Éclair", and a word
+/// lowercased by Rust ("éclair") never equalled it, so an entity written
+/// with an accented capital was never related to anything. Each letter
+/// outside ASCII is therefore tried in both cases: up to four such letters,
+/// sixteen forms. A word with five or more (Cyrillic, Greek) keeps two
+/// forms, as typed and with a capital first letter.
+fn stored_forms(word: &str) -> Vec<String> {
+    let capital = |c: char| -> Option<char> {
+        let mut upper = c.to_uppercase();
+        match (upper.next(), upper.next()) {
+            (Some(upper), None) if upper != c && !upper.is_ascii() => Some(upper),
+            _ => None,
+        }
+    };
+    let foldable: Vec<usize> = word.chars().enumerate().filter(|(_, c)| capital(*c).is_some()).map(|(index, _)| index).collect();
+    let with_capitals = |chosen: &[usize]| -> String {
+        word.chars().enumerate().map(|(index, c)| if chosen.contains(&index) { capital(c).unwrap_or(c) } else { c }).collect()
+    };
+    if foldable.len() > 4 {
+        let first: Vec<usize> = foldable.iter().copied().filter(|index| *index == 0).collect();
+        let mut forms = vec![word.to_string()];
+        if !first.is_empty() {
+            forms.push(with_capitals(&first));
+        }
+        return forms;
+    }
+    (0..1usize << foldable.len())
+        .map(|mask| {
+            let chosen: Vec<usize> = foldable.iter().enumerate().filter(|(bit, _)| mask & (1 << bit) != 0).map(|(_, index)| *index).collect();
+            with_capitals(&chosen)
+        })
+        .collect()
+}
+
 fn placeholders(count: usize) -> String {
     (1..=count).map(|i| format!("?{}", i)).collect::<Vec<_>>().join(",")
 }
@@ -433,17 +565,26 @@ impl RecallStore for Database {
         rows_data
     }
 
+    /// Read through the indexes on the lowercased columns: without them
+    /// each of the three was a scan of its whole table, for every word of
+    /// the query (24 ms a word measured on a store of 21,665 entities,
+    /// 0.02 ms with them). The order is the one those scans gave, by value,
+    /// now asked for: the same terms come back.
     fn related_terms(&self, word: &str) -> Vec<String> {
+        let forms = stored_forms(word);
+        let marks = placeholders(forms.len());
         let mut terms = Vec::new();
         for sql in [
-            "SELECT DISTINCT object FROM knowledge_triples WHERE lower(subject) = ?1 AND valid_to IS NULL LIMIT 3",
-            "SELECT DISTINCT subject FROM knowledge_triples WHERE lower(object) = ?1 AND valid_to IS NULL LIMIT 3",
-            "SELECT DISTINCT b.entity_value FROM memory_entities a \
-             JOIN memory_entities b ON a.memory_id = b.memory_id AND a.entity_value != b.entity_value \
-             WHERE lower(a.entity_value) = ?1 LIMIT 4",
+            format!("SELECT DISTINCT object FROM knowledge_triples WHERE lower(subject) IN ({marks}) AND valid_to IS NULL ORDER BY object LIMIT 3"),
+            format!("SELECT DISTINCT subject FROM knowledge_triples WHERE lower(object) IN ({marks}) AND valid_to IS NULL ORDER BY subject LIMIT 3"),
+            format!(
+                "SELECT DISTINCT b.entity_value FROM memory_entities a \
+                 JOIN memory_entities b ON a.memory_id = b.memory_id AND a.entity_value != b.entity_value \
+                 WHERE lower(a.entity_value) IN ({marks}) ORDER BY b.entity_value LIMIT 4"
+            ),
         ] {
-            if let Ok(mut stmt) = self.conn.prepare(sql) {
-                if let Ok(rows) = stmt.query_map(params![word], |r| r.get::<_, String>(0)) {
+            if let Ok(mut stmt) = self.conn.prepare(&sql) {
+                if let Ok(rows) = stmt.query_map(rusqlite::params_from_iter(forms.iter()), |r| r.get::<_, String>(0)) {
                     terms.extend(rows.flatten());
                 }
             }

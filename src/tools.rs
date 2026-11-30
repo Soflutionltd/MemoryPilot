@@ -1118,8 +1118,41 @@ fn bare_tool_definitions() -> Value {
         }
     ]})
 }
+/// A request that takes this long says in the log where the time went:
+/// 2 s, or `MEMORYPILOT_SLOW_REQUEST_MS` milliseconds.
+pub fn slow_request() -> std::time::Duration {
+    static THRESHOLD: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
+    *THRESHOLD.get_or_init(|| {
+        let default = std::time::Duration::from_secs(2);
+        match std::env::var("MEMORYPILOT_SLOW_REQUEST_MS") {
+            Err(_) => default,
+            Ok(asked) => match asked.trim().parse::<u64>() {
+                Ok(milliseconds) => std::time::Duration::from_millis(milliseconds),
+                Err(_) => {
+                    eprintln!("[MemoryPilot] MEMORYPILOT_SLOW_REQUEST_MS is not a number of milliseconds: 2000 is used");
+                    default
+                }
+            },
+        }
+    })
+}
+
+/// The name a slow request is logged under: the caller chooses the name
+/// it sends, and only the name of a tool that exists goes to the log.
+fn logged_name(name: &str) -> &'static str {
+    TOOL_ANNOTATIONS.iter().find(|(known, _, _)| *known == name).map_or("unknown tool", |(known, _, _)| known)
+}
+
 /// Handle a tools/call request.
 pub fn handle_tool_call(db: &Database, name: &str, args: &Value) -> Value {
+    // `memory_admin` only passes the call on: the tool it calls is the one timed.
+    if name == "memory_admin" {
+        return dispatch_tool_call(db, name, args);
+    }
+    memorypilot_core::stages::log_slow(logged_name(name), slow_request(), || dispatch_tool_call(db, name, args))
+}
+
+fn dispatch_tool_call(db: &Database, name: &str, args: &Value) -> Value {
     let resolved = with_resolved_projects(db, args);
     let args = resolved.as_ref().unwrap_or(args);
     match name {
@@ -1859,7 +1892,13 @@ fn handle_search(db: &Database, args: &Value) -> Value {
                 "confidence": confidence,
                 "results": listed
             });
-            if confidence.abstain {
+            if let Some(degraded) = confidence.degraded {
+                // An agent must not take a search by words for a full one.
+                output["warning"] = json!(degraded);
+                output["note"] = json!(
+                    "The embedding model is unavailable, so only memories that share words with the query were searched. A memory worded differently was not looked at: do not conclude that something is absent, and search again later or with other words."
+                );
+            } else if confidence.abstain {
                 output["note"] = json!(
                     "No stored memory answers this query with confidence; treat the results as loosely related context, not as an answer. Finding nothing does not prove that nothing happened: sessions may be missing from the index. Do not store 'it never happened' as a fact; say it was not found."
                 );
@@ -3024,6 +3063,22 @@ fn handle_project_facts(db: &Database, args: &Value) -> Value {
 mod tests {
     use super::*;
 
+    #[test]
+    fn only_the_name_of_a_tool_that_exists_goes_to_the_log() {
+        assert_eq!(logged_name("search_memory"), "search_memory");
+        assert_eq!(logged_name("find_conversation"), "find_conversation");
+        assert_eq!(logged_name("search_memory\n[MemoryPilot] forged line"), "unknown tool");
+        assert_eq!(logged_name(""), "unknown tool");
+    }
+
+    /// The tool profile is one switch for the whole process: a test that
+    /// flips it, or reads the list it gives, holds this while it does.
+    static TOOL_PROFILE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn hold_tool_profile() -> std::sync::MutexGuard<'static, ()> {
+        TOOL_PROFILE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn text_of(response: &Value) -> Value {
         serde_json::from_str(response["content"][0]["text"].as_str().expect("text")).expect("json")
     }
@@ -3098,6 +3153,7 @@ mod tests {
 
     #[test]
     fn the_admin_tool_is_announced_as_able_to_remove() {
+        let _profile = hold_tool_profile();
         let definitions = tool_definitions();
         let admin = definitions["tools"].as_array().expect("tools").iter().find(|t| t["name"] == "memory_admin").expect("memory_admin");
         assert_eq!(admin["annotations"]["readOnlyHint"], false);
@@ -3195,6 +3251,7 @@ mod tests {
     /// in `memory_admin` lost their hint when the list grew past the limit.
     #[test]
     fn no_tool_description_is_longer_than_what_clients_keep() {
+        let _profile = hold_tool_profile();
         for (profile, full) in [("core", false), ("full", true)] {
             TOOLS_FULL.store(full, std::sync::atomic::Ordering::Relaxed);
             let definitions = tool_definitions();
@@ -3214,6 +3271,7 @@ mod tests {
 
     #[test]
     fn every_admin_action_keeps_a_hint_and_can_be_called() {
+        let _profile = hold_tool_profile();
         TOOLS_FULL.store(false, std::sync::atomic::Ordering::Relaxed);
         let definitions = tool_definitions();
         let admin = definitions["tools"].as_array().expect("tools").iter().find(|tool| tool["name"] == "memory_admin").expect("memory_admin");
