@@ -1123,30 +1123,33 @@ fn bare_tool_definitions() -> Value {
 pub fn slow_request() -> std::time::Duration {
     static THRESHOLD: std::sync::OnceLock<std::time::Duration> = std::sync::OnceLock::new();
     *THRESHOLD.get_or_init(|| {
-        let asked = std::env::var("MEMORYPILOT_SLOW_REQUEST_MS").ok().and_then(|value| value.trim().parse::<u64>().ok());
-        std::time::Duration::from_millis(asked.unwrap_or(2_000))
+        let default = std::time::Duration::from_secs(2);
+        match std::env::var("MEMORYPILOT_SLOW_REQUEST_MS") {
+            Err(_) => default,
+            Ok(asked) => match asked.trim().parse::<u64>() {
+                Ok(milliseconds) => std::time::Duration::from_millis(milliseconds),
+                Err(_) => {
+                    eprintln!("[MemoryPilot] MEMORYPILOT_SLOW_REQUEST_MS is not a number of milliseconds: 2000 is used");
+                    default
+                }
+            },
+        }
     })
 }
 
-/// Steps timed inside another step of the same request, for the log line
-/// of a slow one: the sources and the two halves of a conversation search,
-/// the reranker inside the ranking of a memory search, and, for the tool
-/// that looks memories up beside its own search, that whole memory search.
-pub fn nested_steps(tool: &str) -> &'static [&'static str] {
-    const NESTED: [&str; 11] = [
-        "cursor list", "cursor", "cursor archive", "claude", "query vector", "vector scan", "memory reranker",
-        "memory query vector", "memory words", "memory vectors", "memory ranking",
-    ];
-    if tool == "find_conversation" {
-        &NESTED
-    } else {
-        &NESTED[..7]
-    }
+/// The name a slow request is logged under: the caller chooses the name
+/// it sends, and only the name of a tool that exists goes to the log.
+fn logged_name(name: &str) -> &'static str {
+    TOOL_ANNOTATIONS.iter().find(|(known, _, _)| *known == name).map_or("unknown tool", |(known, _, _)| known)
 }
 
 /// Handle a tools/call request.
 pub fn handle_tool_call(db: &Database, name: &str, args: &Value) -> Value {
-    memorypilot_core::stages::log_slow(name, slow_request(), nested_steps(name), || dispatch_tool_call(db, name, args))
+    // `memory_admin` only passes the call on: the tool it calls is the one timed.
+    if name == "memory_admin" {
+        return dispatch_tool_call(db, name, args);
+    }
+    memorypilot_core::stages::log_slow(logged_name(name), slow_request(), || dispatch_tool_call(db, name, args))
 }
 
 fn dispatch_tool_call(db: &Database, name: &str, args: &Value) -> Value {
@@ -3059,6 +3062,14 @@ fn handle_project_facts(db: &Database, args: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_name_of_a_tool_that_exists_goes_to_the_log() {
+        assert_eq!(logged_name("search_memory"), "search_memory");
+        assert_eq!(logged_name("find_conversation"), "find_conversation");
+        assert_eq!(logged_name("search_memory\n[MemoryPilot] forged line"), "unknown tool");
+        assert_eq!(logged_name(""), "unknown tool");
+    }
 
     /// The tool profile is one switch for the whole process: a test that
     /// flips it, or reads the list it gives, holds this while it does.
