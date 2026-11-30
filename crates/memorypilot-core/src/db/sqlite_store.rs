@@ -398,8 +398,9 @@ impl GraphStore for Database {
 /// for. It folds ASCII letters only: "Éclair" stays "Éclair", and a word
 /// lowercased by Rust ("éclair") never equalled it, so an entity written
 /// with an accented capital was never related to anything. Each letter
-/// outside ASCII is therefore tried in both cases. Words with more than
-/// four of them keep two forms, as typed and with a capital first letter.
+/// outside ASCII is therefore tried in both cases: up to four such letters,
+/// sixteen forms. A word with five or more (Cyrillic, Greek) keeps two
+/// forms, as typed and with a capital first letter.
 fn stored_forms(word: &str) -> Vec<String> {
     let capital = |c: char| -> Option<char> {
         let mut upper = c.to_uppercase();

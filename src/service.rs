@@ -8,14 +8,15 @@
 //! service.
 
 #[cfg(any(target_os = "macos", test))]
-const PROCESS_TYPE_KEY: &str = "<key>ProcessType</key>";
+const PROCESS_TYPE: &str = "ProcessType";
 
 /// The service file with the interactive process type added, or `None`
-/// when it already names a process type or is not the XML property list
-/// this program's scripts write (nothing is guessed about another form).
+/// when it already speaks of a process type, however that is written, or
+/// is not the XML property list this program's scripts write (nothing is
+/// guessed about another form).
 #[cfg(any(target_os = "macos", test))]
 fn interactive(plist: &str) -> Option<String> {
-    if plist.contains(PROCESS_TYPE_KEY) || !plist.trim_start().starts_with("<?xml") {
+    if plist.contains(PROCESS_TYPE) || !plist.trim_start().starts_with("<?xml") {
         return None;
     }
     let end = plist.rfind("</dict>")?;
@@ -24,7 +25,7 @@ fn interactive(plist: &str) -> Option<String> {
     if plist[end + "</dict>".len()..].trim() != "</plist>" {
         return None;
     }
-    Some(format!("{}  {}<string>Interactive</string>\n{}", &plist[..end], PROCESS_TYPE_KEY, &plist[end..]))
+    Some(format!("{}  <key>{}</key><string>Interactive</string>\n{}", &plist[..end], PROCESS_TYPE, &plist[end..]))
 }
 
 /// Called by the HTTP server when it starts. Does something only on macOS,
@@ -39,12 +40,20 @@ pub fn keep_interactive() {
         if std::env::var("XPC_SERVICE_NAME").as_deref() != Ok(SERVICE) {
             return;
         }
-        let Some(path) = service_plist() else { return };
+        // The file itself when the path is a link to it (settings kept in a
+        // repository): the link stays, what it points to is corrected.
+        let Some(path) = service_plist().and_then(|path| path.canonicalize().ok()) else { return };
         let outcome = std::fs::read_to_string(&path).map_err(|error| error.to_string()).and_then(|plist| match interactive(&plist) {
             None => Ok(false),
             Some(fixed) => {
                 let draft = path.with_extension("plist.new");
                 std::fs::write(&draft, fixed).map_err(|error| error.to_string())?;
+                // The corrected file keeps the permissions of the one it replaces.
+                let kept = std::fs::metadata(&path).and_then(|meta| std::fs::set_permissions(&draft, meta.permissions()));
+                if let Err(error) = kept {
+                    let _ = std::fs::remove_file(&draft);
+                    return Err(error.to_string());
+                }
                 let read = std::process::Command::new("plutil").arg("-lint").arg(&draft).output();
                 if !read.is_ok_and(|out| out.status.success()) {
                     let _ = std::fs::remove_file(&draft);
@@ -89,6 +98,8 @@ mod tests {
     fn a_choice_already_made_and_a_file_of_another_form_are_left_alone() {
         let background = WRITTEN_BY_THE_SCRIPT.replace("</dict></plist>", "  <key>ProcessType</key><string>Background</string>\n</dict></plist>");
         assert_eq!(interactive(&background), None, "the user chose a process type");
+        let spaced = WRITTEN_BY_THE_SCRIPT.replace("</dict></plist>", "  <key>ProcessType</key >\n  <string>Adaptive</string>\n</dict></plist>");
+        assert_eq!(interactive(&spaced), None, "a choice is a choice however the key is written");
         assert_eq!(interactive("bplist00\u{1}binary"), None);
         assert_eq!(interactive("<?xml version=\"1.0\"?><plist><array><dict></dict></array></plist>"), None);
         assert_eq!(interactive(""), None);
