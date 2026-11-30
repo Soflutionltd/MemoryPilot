@@ -289,7 +289,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     }
 
     store.expire_memories();
-    crate::stages::note("memory upkeep", search_start.elapsed());
+    crate::stages::note("memory preparation", search_start.elapsed());
 
     let embed_start = std::time::Instant::now();
     // Without the embedding model the search goes on by words: the vector
