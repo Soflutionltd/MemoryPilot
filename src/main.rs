@@ -465,24 +465,33 @@ fn input_ready(input: &std::fs::File) -> bool {
 }
 
 fn answer_line(db: &db::Database, line: &str, out: &mut impl Write) {
+    if respond_line(line, out, |request| handle_request(db, request)) {
+        update::mark_healthy();
+    }
+}
+
+/// Answers one line with `handle`. A panic in it is answered as an internal
+/// error (-32603) and the loop goes on: it used to end the server. True
+/// when a request was answered without panicking.
+fn respond_line(line: &str, out: &mut impl Write, handle: impl Fn(&JsonRpcRequest) -> JsonRpcResponse) -> bool {
     if line.trim().is_empty() {
-        return;
+        return false;
     }
     let request: JsonRpcRequest = match serde_json::from_str(line) {
         Ok(r) => r,
         Err(e) => {
             write_message(out, &JsonRpcResponse::error(None, -32700, format!("Parse: {}", e)));
-            return;
+            return false;
         }
     };
+    let answered = protocol::guarded(request.id.clone(), || handle(&request));
     if request.id.is_none() {
         // JSON-RPC notification: no response expected
-        let _ = handle_request(db, &request);
-        return;
+        return false;
     }
-    let response = handle_request(db, &request);
-    write_message(out, &response);
-    update::mark_healthy();
+    let healthy = answered.is_ok();
+    write_message(out, &answered.unwrap_or_else(|error| error));
+    healthy
 }
 
 fn write_message(out: &mut impl Write, response: &JsonRpcResponse) {
@@ -1447,4 +1456,33 @@ fn print_help() {
         embedding::model_label()
     );
     println!("BUILT BY:   SOFLUTION LTD");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panicking_request_is_answered_and_the_next_one_too() {
+        let handle = |request: &JsonRpcRequest| {
+            if request.method == "boom" {
+                panic!("tool exploded");
+            }
+            JsonRpcResponse::success(request.id.clone(), json!("ok"))
+        };
+        let mut out = Vec::new();
+        assert!(!respond_line(r#"{"jsonrpc":"2.0","id":1,"method":"boom"}"#, &mut out, handle));
+        assert!(!respond_line(r#"{"jsonrpc":"2.0","method":"boom"}"#, &mut out, handle), "a notification is not answered");
+        assert!(respond_line(r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#, &mut out, handle));
+        let lines: Vec<serde_json::Value> = String::from_utf8(out)
+            .expect("utf-8")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("json"))
+            .collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["id"], 1);
+        assert_eq!(lines[0]["error"]["code"], -32603);
+        assert!(lines[0]["error"]["message"].as_str().expect("message").contains("tool exploded"));
+        assert_eq!(lines[1]["result"], "ok");
+    }
 }

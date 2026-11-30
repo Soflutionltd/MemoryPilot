@@ -53,4 +53,7 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
+# Unwind, not abort: a panic in one tool is answered as an internal error
+# (catch_unwind in the stdio loop and the HTTP workers) instead of ending
+# the server.
+panic = "unwind"

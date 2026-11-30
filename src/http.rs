@@ -184,7 +184,7 @@ pub fn start_http_server(_db: Arc<crate::db::Database>, port: u16) {
                     );
                     continue;
                 };
-                let response = match (request.method(), route.as_str()) {
+                let dispatched = guarded_response(|| match (request.method(), route.as_str()) {
                     (&tiny_http::Method::Get, "/health") => handle_health(),
                     (&tiny_http::Method::Post, "/tools/call") => handle_tool_call(&local_db, &mut request),
                     (&tiny_http::Method::Post, crate::hooks::PROMPT_ROUTE) => handle_prompt_hook(&local_db, &mut request),
@@ -198,10 +198,13 @@ pub fn start_http_server(_db: Arc<crate::db::Database>, port: u16) {
                             .with_status_code(404)
                             .with_header(content_type_json())
                     }
-                };
-                let response = add_cors_headers(response, origin.as_deref());
+                });
+                let healthy = dispatched.is_ok();
+                let response = add_cors_headers(dispatched.unwrap_or_else(|error| error), origin.as_deref());
                 let _ = request.respond(response);
-                crate::update::mark_healthy();
+                if healthy {
+                    crate::update::mark_healthy();
+                }
             }
         }));
     }
@@ -209,6 +212,31 @@ pub fn start_http_server(_db: Arc<crate::db::Database>, port: u16) {
     for h in handles {
         let _ = h.join();
     }
+}
+
+#[cfg(feature = "http")]
+type HttpResponse = tiny_http::Response<std::io::Cursor<Vec<u8>>>;
+
+/// Runs one request's handler. A panic is answered 500 with a JSON-RPC
+/// internal error (-32603) and the worker goes on serving: it used to
+/// end the worker thread, one of four. `Err` holds that answer.
+#[cfg(feature = "http")]
+fn guarded_response(handle: impl FnOnce() -> HttpResponse) -> Result<HttpResponse, HttpResponse> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(handle)).map_err(|panic| {
+        let error = crate::protocol::JsonRpcResponse::error(
+            None,
+            crate::protocol::INTERNAL_ERROR,
+            format!("Internal error: {}", crate::protocol::panic_message(panic.as_ref())),
+        );
+        internal_error_response(&error)
+    })
+}
+
+#[cfg(feature = "http")]
+fn internal_error_response(error: &crate::protocol::JsonRpcResponse) -> HttpResponse {
+    tiny_http::Response::from_string(serde_json::to_string(error).unwrap())
+        .with_status_code(500)
+        .with_header(content_type_json())
 }
 
 #[cfg(feature = "http")]
@@ -323,7 +351,12 @@ fn handle_mcp_post(
     };
 
     let is_notification = parsed.id.is_none();
-    let response = handle_mcp_request(db, &parsed);
+    // A panic is answered to the request's own id.
+    let response = match crate::protocol::guarded(parsed.id.clone(), || handle_mcp_request(db, &parsed)) {
+        Ok(response) => response,
+        Err(error) if !is_notification => return internal_error_response(&error),
+        Err(_) => crate::protocol::JsonRpcResponse::success(None, serde_json::Value::Null),
+    };
 
     if is_notification {
         return tiny_http::Response::from_string("")
@@ -462,4 +495,25 @@ fn add_cors_headers(
                 .parse::<tiny_http::Header>()
                 .unwrap(),
         )
+}
+
+#[cfg(all(test, feature = "http"))]
+mod tests {
+    use super::*;
+
+    fn body(response: HttpResponse) -> serde_json::Value {
+        serde_json::from_slice(&response.into_reader().into_inner()).expect("json body")
+    }
+
+    #[test]
+    fn a_panicking_handler_is_answered_500_with_an_internal_error() {
+        let Err(failed) = guarded_response(|| panic!("tool exploded")) else {
+            panic!("the panic must be answered as an error");
+        };
+        assert_eq!(failed.status_code().0, 500);
+        let error = body(failed);
+        assert_eq!(error["error"]["code"], -32603);
+        assert!(error["error"]["message"].as_str().expect("message").contains("tool exploded"));
+        assert!(guarded_response(handle_health).is_ok());
+    }
 }
