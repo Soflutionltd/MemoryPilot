@@ -289,6 +289,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     }
 
     store.expire_memories();
+    crate::stages::note("memory upkeep", search_start.elapsed());
 
     let embed_start = std::time::Instant::now();
     // Without the embedding model the search goes on by words: the vector
@@ -300,7 +301,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     }
 
     // Pre-compute KG expansion terms for post-retrieval scoring boost
-    let kg_expansion = store.get_kg_expansion_terms(query);
+    let kg_expansion = crate::stages::time("memory graph terms", || store.get_kg_expansion_terms(query));
 
     let mut bm25_results = std::collections::HashMap::new();
     let mut all_memories = std::collections::HashMap::new();
@@ -891,7 +892,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     }
 
     let returned: Vec<String> = results.iter().map(|res| res.memory.id.clone()).collect();
-    store.record_access(&returned);
+    crate::stages::time("memory access log", || store.record_access(&returned));
 
     Ok((results, confidence))
 }
