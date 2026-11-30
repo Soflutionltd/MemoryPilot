@@ -338,6 +338,13 @@ No LLM needed — pure regex + keyword heuristics. The AI can still override by 
 
 One tool call returns a dense JSON snapshot of a project under 1500 tokens: tech stack, architecture decisions, active bugs, recent changes, key components, and **team members** (auto-detected person entities). Supports `compact: true` for AAAK compression.
 
+## What's new in v4.16.1
+
+A maintenance release: no new tool, and the rankings do not change (the five benchmarks of the repository give the same results before and after).
+
+- **An empty Cursor window is no longer reported as lost**: Cursor tells MemoryPilot a session started as soon as a window opens, with no hook when something is asked. A window opened and left without a word was then reported by `get_memory_health` as a session "nothing of that day is indexed". A window that holds no message no longer leaves such a day behind, including one read before this release.
+- **Dependencies** moved to their latest compatible releases (`cargo update`, about 200 crates), among them usearch 2.26 and numkong 7.8 under the vector search. `cargo audit` reports no advisory.
+
 ## What's new in v4.16
 
 A speed release. No new tool, and the rankings do not change: the five benchmarks of the repository (`recall`, `search`, `fr`, `episodic`, `longmemeval`) give the same results before and after. Every figure below was measured on one machine (Apple M2 Max, 12 cores) over a copy of a real store of 3,100 memories and 72,000 indexed messages.
@@ -485,7 +492,7 @@ Not updated automatically: Homebrew installs (`brew upgrade memorypilot`), binar
 ```bash
 # Via Cargo, pinned to a release tag — works anywhere Rust runs
 # (unsigned on macOS: Keychain prompt after each update if you store credentials):
-cargo install --git https://github.com/Soflutionltd/MemoryPilot --tag v4.16.0 --bin MemoryPilot
+cargo install --git https://github.com/Soflutionltd/MemoryPilot --tag v4.16.1 --bin MemoryPilot
 
 # Local clone + auto-config (same installer, run from inside the repo):
 git clone https://github.com/Soflutionltd/MemoryPilot.git && cd MemoryPilot && ./install.sh
