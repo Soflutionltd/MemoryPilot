@@ -290,7 +290,7 @@ type HttpResponse = tiny_http::Response<std::io::Cursor<Vec<u8>>>;
 /// end the worker thread, one of four. `Err` holds that answer.
 #[cfg(feature = "http")]
 fn guarded_response(handle: impl FnOnce() -> HttpResponse) -> Result<HttpResponse, HttpResponse> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(handle)).map_err(|panic| {
+    crate::protocol::catch_request(handle).map_err(|panic| {
         let error = crate::protocol::JsonRpcResponse::error(
             None,
             crate::protocol::INTERNAL_ERROR,

@@ -35,6 +35,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 const SERVER_NAME: &str = "MemoryPilot";
 
 fn main() {
+    protocol::install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version" || a == "-v") {
         println!("MemoryPilot v{}", VERSION);
