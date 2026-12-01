@@ -549,7 +549,9 @@ mod tests {
         // An index that cannot be opened ends the thread: the slot is free again.
         let unreadable = path.parent().unwrap().join("projects");
         embed_pending_in_background(unreadable).expect("the slot was freed").join().unwrap();
-        embed_pending_in_background(path).expect("the slot was freed after a failure").join().unwrap();
+        embed_pending_in_background(path.clone()).expect("the slot was freed after a failure").join().unwrap();
+        drop(store);
+        let _ = std::fs::remove_dir_all(path.parent().expect("test folder"));
     }
 
     /// Without the encoder the messages keep waiting: nothing is marked done.
@@ -559,6 +561,8 @@ mod tests {
         let _outage = crate::embedding::outage::start();
         assert!(catch_up(&path).is_err());
         assert_eq!(pending(&store), 3);
+        drop(store);
+        let _ = std::fs::remove_dir_all(path.parent().expect("test folder"));
     }
 
     const TARIFS: &str = "La page des tarifs est prête avec les trois forfaits, le mensuel, l'annuel et l'offre équipe.";
