@@ -702,12 +702,19 @@ fn the_journal_records_each_change_and_never_the_text_of_a_deleted_memory() {
         .expect("journal");
     assert!(!journal.contains("9090"), "the journal keeps no text");
 
+    // A credential shows in the journal as it shows everywhere: by its masked label.
+    db.conn
+        .execute("INSERT INTO memories (id, content, kind, project, source, created_at, updated_at) VALUES ('cred', 'Token: sk_live_0123456789abcdefABCDEF', 'credential', 'vaulted', 'test', ?1, ?1)", params![chrono::Utc::now().to_rfc3339()])
+        .expect("a label left by an older, looser mask");
+    let (vaulted, _) = db.changes_since(before, Some("vaulted"), &[], 100).expect("credential");
+    assert!(vaulted[0].content.as_deref().is_some_and(|shown| !shown.contains("0123456789abcdef")), "{:?}", vaulted[0].content);
+
     let (gadget, _) = db.changes_since(before, Some("gadget"), &[], 100).expect("by project");
     assert_eq!(gadget.len(), 2);
     let (other_author, _) = db.changes_since(before, None, &["cursor".to_string()], 100).expect("by author");
     assert!(other_author.is_empty());
     let (latest, total) = db.changes_since(before, None, &["TEST".to_string()], 2).expect("limit");
-    assert_eq!((latest.len(), total, latest[1].action.as_str()), (2, 6, "deleted"));
+    assert_eq!((latest.len(), total, latest[1].action.as_str()), (2, 7, "added"));
     let (none, _) = db.changes_since(chrono::Utc::now() + chrono::Duration::seconds(5), None, &[], 100).expect("later");
     assert!(none.is_empty());
 }

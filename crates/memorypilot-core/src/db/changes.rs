@@ -69,7 +69,7 @@ impl Database {
         let mut statement = self
             .conn
             .prepare(
-                "SELECT c.at, c.action, c.memory_id, c.kind, c.project, c.source, c.replaced_by, m.content, m.metadata
+                "SELECT c.at, c.action, c.memory_id, c.kind, c.project, c.source, c.replaced_by, m.content, m.metadata, m.kind
                  FROM memory_changes c LEFT JOIN memories m ON m.id = c.memory_id
                  WHERE c.at > ?1 AND (?2 IS NULL OR c.project = ?2)
                  ORDER BY c.seq",
@@ -79,9 +79,11 @@ impl Database {
             .query_map(params![journal_time(since), project], |row| {
                 let content: Option<String> = row.get(7)?;
                 let metadata: Option<String> = row.get(8)?;
-                let conversation_id = metadata
-                    .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
-                    .and_then(|metadata| metadata["origin"]["conversation_id"].as_str().map(String::from));
+                let kind: Option<String> = row.get(9)?;
+                let metadata = metadata.and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok());
+                let conversation_id = metadata.as_ref().and_then(|metadata| metadata["origin"]["conversation_id"].as_str().map(String::from));
+                // As every other read shows it: a credential by its masked label.
+                let content = content.map(|raw| vault::read_content(kind.as_deref().unwrap_or_default(), raw, metadata.as_ref()));
                 Ok(MemoryChange {
                     at: row.get(0)?,
                     action: row.get(1)?,

@@ -118,6 +118,10 @@ pub fn rerank_cross_encoder_if_enabled(
         .map(|result| truncate_document(&result.memory.content))
         .collect::<Vec<_>>();
 
+    // The budget counts from here: waiting for a model another search holds
+    // is time the caller waits too.
+    let deadline = rerank_budget(std::env::var("MEMORYPILOT_RERANK_BUDGET_MS").ok().as_deref())
+        .map(|budget| std::time::Instant::now() + budget);
     let reranked = {
         // Acquire one model from the rerank pool. The pool serializes
         // access only at the level of an individual model — multiple
@@ -127,13 +131,9 @@ pub fn rerank_cross_encoder_if_enabled(
         // (-18% qps when forcing rerank on every query in the
         // concurrency bench).
         match acquire_pooled_reranker() {
-            Some(mut handle) => {
-                let deadline = rerank_budget(std::env::var("MEMORYPILOT_RERANK_BUDGET_MS").ok().as_deref())
-                    .map(|budget| std::time::Instant::now() + budget);
-                handle
-                    .with_model(|model| model.scores_within(query, &documents, deadline))
-                    .flatten()
-            }
+            Some(mut handle) => handle
+                .with_model(|model| model.scores_within(query, &documents, deadline))
+                .flatten(),
             None => None,
         }
     };

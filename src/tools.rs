@@ -1621,6 +1621,11 @@ fn handle_add_bulk(db: &Database, args: &Value) -> Value {
     let conversation = crate::active_session::calling_conversation();
     // Same auto-classification as add_memory when kind or importance is omitted.
     for (item, raw) in items.iter_mut().zip(raw_items.iter()) {
+        // The item's own source, else the batch's, else the calling agent.
+        item.source = match raw.get("source").and_then(|v| v.as_str()).map(str::trim).filter(|source| !source.is_empty()) {
+            Some(own) => own.to_string(),
+            None => crate::caller::source(args),
+        };
         if let Some(metadata) = crate::active_session::with_origin(item.metadata.as_ref(), conversation.as_deref(), chrono::Utc::now()) {
             item.metadata = Some(metadata);
         }
@@ -1855,6 +1860,11 @@ fn read_session_file(path: &str, max_bytes: usize) -> Result<(String, String), S
     Ok((path.to_string(), content))
 }
 
+/// Words of the files recently changed in the folder this process watches.
+pub(crate) fn local_boost_keywords() -> Vec<String> {
+    crate::WATCHER_STATE.get().and_then(|watcher| watcher.lock().ok().map(|state| state.get_boost_keywords())).unwrap_or_default()
+}
+
 /// Candidates ranked when a search keeps only some authors.
 const SOURCE_FILTER_FETCH: usize = 100;
 
@@ -1884,12 +1894,9 @@ fn handle_search(db: &Database, args: &Value) -> Value {
             .collect()
     });
 
-    let mut watcher_keywords = Vec::new();
-    if let Some(watcher) = crate::WATCHER_STATE.get() {
-        if let Ok(state) = watcher.lock() {
-            watcher_keywords = state.get_boost_keywords();
-        }
-    }
+    // A relayed search brings the keywords of the files its agent works on;
+    // this process has its own only when an agent started it.
+    let watcher_keywords = crate::caller::boost_keywords().unwrap_or_else(local_boost_keywords);
 
     let wk_ref = if watcher_keywords.is_empty() {
         None
@@ -1903,12 +1910,13 @@ fn handle_search(db: &Database, args: &Value) -> Value {
     let sources = source_filter(args);
     // The ranking knows nothing of the author: with a `source` filter, more
     // candidates are ranked and the ones of other authors dropped.
-    let fetched = if sources.is_empty() { limit } else { SOURCE_FILTER_FETCH.max(limit) };
+    // What the caller gets: a compact search of a total or an order returns more than `limit`.
+    let wanted = if compact { crate::db::compact_limit(query, limit) } else { limit };
+    let fetched = if sources.is_empty() { wanted } else { SOURCE_FILTER_FETCH.max(wanted) };
 
     let now = chrono::Utc::now();
     let found = if compact {
-        let limit = crate::db::compact_limit(query, fetched);
-        db.search_wide_at(now, query, limit, project, kind, tags.as_deref(), wk_ref)
+        db.search_wide_at(now, query, fetched, project, kind, tags.as_deref(), wk_ref)
     } else {
         db.search_at(now, query, fetched, project, kind, tags.as_deref(), wk_ref)
     };
@@ -1916,7 +1924,7 @@ fn handle_search(db: &Database, args: &Value) -> Value {
         Ok((mut results, confidence)) => {
             if !sources.is_empty() {
                 results.retain(|r| sources.iter().any(|source| source.eq_ignore_ascii_case(&r.memory.source)));
-                results.truncate(limit);
+                results.truncate(wanted);
             }
             let listed: Vec<Value> = if compact {
                 compact_results(query, &results)
@@ -1937,6 +1945,10 @@ fn handle_search(db: &Database, args: &Value) -> Value {
                 "confidence": confidence,
                 "results": listed
             });
+            if !sources.is_empty() {
+                // The confidence was judged on every author's memories.
+                output["source_filter"] = json!({ "kept": sources, "note": "confidence was computed before this filter" });
+            }
             if let Some(degraded) = confidence.degraded {
                 // An agent must not take a search by words for a full one.
                 output["warning"] = json!(degraded);

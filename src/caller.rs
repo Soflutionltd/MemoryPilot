@@ -20,6 +20,37 @@ static CONNECTED: Mutex<Option<String>> = Mutex::new(None);
 thread_local! {
     static CALLING: RefCell<Option<String>> = const { RefCell::new(None) };
     static CONVERSATION: RefCell<Option<String>> = const { RefCell::new(None) };
+    static BOOST: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+const MAX_BOOST_KEYWORDS: usize = 64;
+const MAX_BOOST_CHARS: usize = 64;
+
+/// The file keywords a relayed call carries: plain words, bounded.
+fn boost_from(relay: &serde_json::Value) -> Option<Vec<String>> {
+    let words = relay.get("boost_keywords")?.as_array()?;
+    Some(
+        words
+            .iter()
+            .filter_map(|word| word.as_str())
+            .map(str::trim)
+            .filter(|word| !word.is_empty() && word.chars().count() <= MAX_BOOST_CHARS)
+            .take(MAX_BOOST_KEYWORDS)
+            .map(String::from)
+            .collect(),
+    )
+}
+
+/// Puts the previous caller back when a call ends, a panic in it included:
+/// the server answers the next call on the same thread.
+struct Restore(Option<String>, Option<String>, Option<Vec<String>>);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        CALLING.with(|calling| calling.replace(self.0.take()));
+        CONVERSATION.with(|current| current.replace(self.1.take()));
+        BOOST.with(|boost| boost.replace(self.2.take()));
+    }
 }
 
 /// A conversation id as one names a transcript: short, no path in it.
@@ -65,11 +96,18 @@ pub fn calling<T>(call_params: &serde_json::Value, f: impl FnOnce() -> T) -> T {
         .and_then(|relay| relay.get("conversation_id"))
         .and_then(|id| id.as_str())
         .and_then(conversation_id);
-    let previous = (CALLING.with(|calling| calling.replace(named)), CONVERSATION.with(|current| current.replace(conversation)));
-    let out = f();
-    CALLING.with(|calling| calling.replace(previous.0));
-    CONVERSATION.with(|current| current.replace(previous.1));
-    out
+    let boost = meta.and_then(|meta| meta.get(crate::relay::RELAY_META)).and_then(boost_from);
+    let _restore = Restore(
+        CALLING.with(|calling| calling.replace(named)),
+        CONVERSATION.with(|current| current.replace(conversation)),
+        BOOST.with(|current| current.replace(boost)),
+    );
+    f()
+}
+
+/// The file keywords of a relayed search, as its stdio process watched them.
+pub fn boost_keywords() -> Option<Vec<String>> {
+    BOOST.with(|boost| boost.borrow().clone())
 }
 
 /// The conversation a relayed call is made in, as the stdio process that
@@ -127,7 +165,11 @@ mod tests {
         calling(&relayed, || {
             assert_eq!(source(&json!({})), "cursor");
             assert_eq!(conversation().as_deref(), Some("0b6f-41c2"));
+            assert_eq!(boost_keywords(), None, "a call without keywords leaves the server's own");
         });
+        let watched = json!({ "_meta": { crate::relay::RELAY_META: { "boost_keywords": ["billing", " ", 7, "x".repeat(200), "exporter"] } } });
+        calling(&watched, || assert_eq!(boost_keywords(), Some(vec!["billing".to_string(), "exporter".to_string()])));
+        assert_eq!(boost_keywords(), None);
         let forged = json!({ "_meta": { crate::relay::RELAY_META: { "conversation_id": "../../etc/passwd" } } });
         calling(&forged, || assert_eq!(conversation(), None));
         assert_eq!(conversation(), None);
