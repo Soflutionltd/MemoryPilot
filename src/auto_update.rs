@@ -28,7 +28,7 @@
 //! The background run stages in `.updates-auto/`, never in `.updates/`,
 //! which only ever holds the copy a person asked to read.
 
-use crate::plugins::{self, files, fingerprint};
+use crate::plugins::{self, files, fingerprint, UNDONE_PREFIX};
 use crate::vendor_skills as skills;
 use memorypilot_core::layout::{self, Area};
 use serde::{Deserialize, Serialize};
@@ -40,8 +40,6 @@ const STATE_FILE: &str = "agents-updates.json";
 const REPORT_FILE: &str = "agents-updates-report.json";
 /// Where the background run stages, apart from the copies a person reads.
 const AUTO_DIR: &str = ".updates-auto";
-/// Prefix of a copy set aside by `--rollback-update`.
-const UNDONE_PREFIX: &str = "undone-";
 /// A reason shown to the user quotes upstream file names: kept short.
 const MAX_REASON_CHARS: usize = 160;
 const LOG_FILE: &str = "agents-updates.log";
