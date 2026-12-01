@@ -919,3 +919,36 @@ fn store_reads_report_failing_rows_instead_of_dropping_them() {
     }
     cleanup(&path);
 }
+
+/// Maintenance read its rows with `.flatten()` / `filter_map(|r| r.ok())`:
+/// a failing row made GC, capsules, bulk delete, reports and stats work on
+/// part of the data and answer as if all was well.
+#[test]
+fn maintenance_reports_failing_rows_instead_of_skipping_them() {
+    let path = temp_db_path("maintenance-row-errors");
+    {
+        let db = Database::open_at(&path).expect("db");
+        let old = (chrono::Utc::now() - chrono::Duration::days(400)).to_rfc3339();
+        for (index, kind) in ["note", "fact", "note"].into_iter().enumerate() {
+            let (memory, _) = add(&db, &format!("The quoll deploy note number {index} about the staging host"), kind, "proj");
+            db.conn
+                .execute("UPDATE memories SET importance=1, updated_at=?1, created_at=?1 WHERE id=?2", rusqlite::params![old, memory.id])
+                .expect("age");
+        }
+        db.conn
+            .execute_batch(
+                "ALTER TABLE memories RENAME TO memories_kept;
+                 CREATE VIEW memories AS SELECT * FROM memories_kept WHERE json(content || '{') IS NOT NULL;",
+            )
+            .expect("failing view");
+        assert!(db.run_gc(&crate::gc::GcConfig::default(), true).is_err(), "gc");
+        assert!(db.compact_to_capsules(14, 3).is_err(), "capsules");
+        assert!(db.bulk_delete(Some("note"), None, None, None, None).is_err(), "bulk delete");
+        assert!(db.memory_health_report().is_err(), "health report");
+        assert!(db.dedupe_report(Some("proj"), 0.8).is_err(), "dedupe report");
+        assert!(db.dedupe_report(None, 0.8).is_err(), "dedupe report, every project");
+        assert!(db.stats().is_err(), "stats");
+        assert!(db.backfill_embeddings_force().is_err(), "backfill");
+    }
+    cleanup(&path);
+}

@@ -154,7 +154,14 @@ fn maybe_compact(db: &Database) {
         return;
     }
     let config = crate::gc::GcConfig::default();
-    let gc_report = db.run_gc(&config, false).ok();
+    // A background pass: an error is said, the next pass tries again.
+    let gc_report = match db.run_gc(&config, false) {
+        Ok(report) => Some(report),
+        Err(error) => {
+            eprintln!("[MemoryPilot] Auto-compaction GC failed: {}", error);
+            None
+        }
+    };
 
     let still_high = memory_count as usize >= threshold + (threshold / 2);
     let gc_did_little = gc_report
@@ -163,7 +170,9 @@ fn maybe_compact(db: &Database) {
         .unwrap_or(true);
 
     if still_high || gc_did_little {
-        let _ = db.compact_to_capsules(14, 2);
+        if let Err(error) = db.compact_to_capsules(14, 2) {
+            eprintln!("[MemoryPilot] Auto-compaction into capsules failed: {}", error);
+        }
     }
     COMPACTING.store(false, Ordering::SeqCst);
 }

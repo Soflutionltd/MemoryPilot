@@ -19,6 +19,14 @@ impl Database {
 
     /// A `COUNT(*)` as a `usize`, 0 when the query fails: the hygiene report is
     /// advisory and must not stop on one unreadable table.
+    /// `(key, count)` rows of a `GROUP BY` query; a failing row is an error.
+    fn counts<K: rusqlite::types::FromSql>(&self, sql: &str) -> Result<Vec<(K, i64)>, String> {
+        let failed = |e: rusqlite::Error| format!("Counts: {}", e);
+        let mut stmt = self.conn.prepare(sql).map_err(failed)?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, K>(0)?, r.get::<_, i64>(1)?))).map_err(failed)?;
+        rows.collect::<Result<_, _>>().map_err(failed)
+    }
+
     fn count_rows<P: rusqlite::Params>(&self, sql: &str, params: P) -> usize {
         self.conn
             .query_row(sql, params, |row| row.get::<_, i64>(0))
@@ -103,8 +111,9 @@ impl Database {
 
         for kind in &config.compressible_kinds {
             let sql = "SELECT id, content, project, importance, updated_at FROM memories WHERE kind = ?1 AND tags NOT LIKE '%pinned%' AND expires_at IS NULL";
-            if let Ok(mut stmt) = self.conn.prepare(sql) {
-                if let Ok(rows) = stmt.query_map(params![kind], |r| {
+            {
+                let mut stmt = self.conn.prepare(sql).map_err(|e| format!("GC prepare: {}", e))?;
+                let rows = stmt.query_map(params![kind], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
                         r.get::<_, String>(1)?,
@@ -112,12 +121,14 @@ impl Database {
                         r.get::<_, i32>(3)?,
                         r.get::<_, String>(4)?,
                     ))
-                }) {
+                }).map_err(|e| format!("GC query: {}", e))?;
+                {
                     let mut by_project: std::collections::HashMap<
                         Option<String>,
                         Vec<GcCandidate>,
                     > = std::collections::HashMap::new();
-                    for row in rows.flatten() {
+                    for row in rows {
+                        let row = row.map_err(|e| format!("GC query: {}", e))?;
                         let updated_at = chrono::DateTime::parse_from_rfc3339(&row.4)
                             .unwrap_or_else(|_| chrono::Utc::now().into());
                         let age_days = (now - updated_at.with_timezone(&chrono::Utc)).num_days();
@@ -265,8 +276,8 @@ impl Database {
                 ))
             })
             .map_err(|e| format!("Capsule query: {}", e))?
-            .filter_map(|r| r.ok())
-            .collect();
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("Capsule query: {}", e))?;
 
         let rows: Vec<&CapsuleRow> = all_rows
             .iter()
@@ -373,27 +384,25 @@ impl Database {
         let ids: Vec<String> = stmt
             .query_map(params_ref.as_slice(), |r| r.get::<_, String>(0))
             .map_err(|e| format!("Bulk query: {}", e))?
-            .filter_map(|r| r.ok())
-            .collect();
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("Bulk query: {}", e))?;
 
         // Filter by tag if specified (needs JSON parsing)
         let ids_to_delete: Vec<String> = if let Some(tag_filter) = tag {
-            ids.into_iter()
-                .filter(|id| {
-                    self.get_memory(id)
-                        .ok()
-                        .flatten()
-                        .map(|m| m.tags.iter().any(|t| t == tag_filter))
-                        .unwrap_or(false)
-                })
-                .collect()
+            let mut tagged = Vec::new();
+            for id in ids {
+                if self.get_memory(&id)?.is_some_and(|m| m.tags.iter().any(|t| t == tag_filter)) {
+                    tagged.push(id);
+                }
+            }
+            tagged
         } else {
             ids
         };
 
         let mut deleted = 0;
         for id in &ids_to_delete {
-            if self.delete_memory(id).unwrap_or(false) {
+            if self.delete_memory(id)? {
                 deleted += 1;
             }
         }
@@ -412,33 +421,15 @@ impl Database {
             .unwrap_or(0);
 
         // By kind
-        let mut by_kind: Vec<(String, i64)> = Vec::new();
-        if let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT kind, COUNT(*) FROM memories GROUP BY kind ORDER BY COUNT(*) DESC")
-        {
-            if let Ok(rows) =
-                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
-            {
-                by_kind = rows.filter_map(|r| r.ok()).collect();
-            }
-        }
+        let by_kind: Vec<(String, i64)> =
+            self.counts("SELECT kind, COUNT(*) FROM memories GROUP BY kind ORDER BY COUNT(*) DESC")?;
 
         // By project
-        let mut by_project: Vec<(String, i64)> = Vec::new();
-        if let Ok(mut stmt) = self.conn.prepare("SELECT COALESCE(project, '(global)'), COUNT(*) FROM memories GROUP BY project ORDER BY COUNT(*) DESC") {
-            if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))) {
-                by_project = rows.filter_map(|r| r.ok()).collect();
-            }
-        }
+        let by_project: Vec<(String, i64)> = self.counts("SELECT COALESCE(project, '(global)'), COUNT(*) FROM memories GROUP BY project ORDER BY COUNT(*) DESC")?;
 
         // By importance
-        let mut by_importance: Vec<(i32, i64)> = Vec::new();
-        if let Ok(mut stmt) = self.conn.prepare("SELECT importance, COUNT(*) FROM memories GROUP BY importance ORDER BY importance DESC") {
-            if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i32>(0)?, r.get::<_, i64>(1)?))) {
-                by_importance = rows.filter_map(|r| r.ok()).collect();
-            }
-        }
+        let by_importance: Vec<(i32, i64)> =
+            self.counts("SELECT importance, COUNT(*) FROM memories GROUP BY importance ORDER BY importance DESC")?;
 
         // Pinned count
         let pinned: i64 = self
@@ -541,8 +532,8 @@ impl Database {
                     ))
                 })
                 .map_err(|e| format!("Dedupe query: {}", e))?
-                .filter_map(|r| r.ok())
-                .collect();
+                .collect::<Result<_, _>>()
+                .map_err(|e| format!("Dedupe query: {}", e))?;
             result
         } else {
             let mut stmt = self.conn.prepare("SELECT id, content, kind, importance FROM memories WHERE kind != 'credential' ORDER BY created_at DESC LIMIT 500")
@@ -557,8 +548,8 @@ impl Database {
                     ))
                 })
                 .map_err(|e| format!("Dedupe query: {}", e))?
-                .filter_map(|r| r.ok())
-                .collect();
+                .collect::<Result<_, _>>()
+                .map_err(|e| format!("Dedupe query: {}", e))?;
             result
         };
 
@@ -674,29 +665,14 @@ impl Database {
             .unwrap_or(0);
 
         let mut by_kind = serde_json::Map::new();
-        if let Ok(mut stmt) = self
-            .conn
-            .prepare("SELECT kind, COUNT(*) FROM memories GROUP BY kind")
-        {
-            if let Ok(rows) =
-                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
-            {
-                for row in rows.flatten() {
-                    by_kind.insert(row.0, serde_json::json!(row.1));
-                }
-            }
+        for (kind, count) in self.counts::<String>("SELECT kind, COUNT(*) FROM memories GROUP BY kind")? {
+            by_kind.insert(kind, serde_json::json!(count));
         }
         let mut by_project = serde_json::Map::new();
-        if let Ok(mut stmt) = self.conn.prepare(
-            "SELECT COALESCE(project,'__global__'), COUNT(*) FROM memories GROUP BY project",
-        ) {
-            if let Ok(rows) =
-                stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
-            {
-                for row in rows.flatten() {
-                    by_project.insert(row.0, serde_json::json!(row.1));
-                }
-            }
+        for (project, count) in
+            self.counts::<String>("SELECT COALESCE(project,'__global__'), COUNT(*) FROM memories GROUP BY project")?
+        {
+            by_project.insert(project, serde_json::json!(count));
         }
         let db_path = crate::layout::memory_db().unwrap_or_default();
         let size = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
@@ -773,8 +749,8 @@ impl Database {
         // (id, raw content for the hash, text handed to the encoder)
         let mut to_embed: Vec<(String, String, String)> = Vec::new();
         let mut skipped = 0usize;
-        for r in rows.flatten() {
-            let (id, content, existing_hash, embed_text) = r;
+        for r in rows {
+            let (id, content, existing_hash, embed_text) = r.map_err(|e| format!("Backfill query: {}", e))?;
             if !force {
                 let new_hash = content_hash(&content);
                 if existing_hash.as_deref() == Some(&new_hash) {
