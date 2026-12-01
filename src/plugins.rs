@@ -238,6 +238,19 @@ pub(crate) fn run_network(args: &[&str]) -> Result<String, String> {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| format!("{}: {}", label, e))?;
+    // Read while git runs: a remote that prints more than a pipe holds would
+    // otherwise block it until the timeout.
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_string(&mut text);
+            }
+            text
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
+    let stderr = drain(child.stderr.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
     let deadline = std::time::Instant::now() + NETWORK_TIMEOUT;
     let status = loop {
         match child.try_wait().map_err(|e| format!("{}: {}", label, e))? {
@@ -250,16 +263,8 @@ pub(crate) fn run_network(args: &[&str]) -> Result<String, String> {
             None => std::thread::sleep(std::time::Duration::from_millis(100)),
         }
     };
-    // These commands print a few lines at most: read once they have exited.
-    let read = |pipe: Option<&mut dyn Read>| {
-        let mut text = String::new();
-        if let Some(pipe) = pipe {
-            let _ = pipe.read_to_string(&mut text);
-        }
-        text
-    };
-    let stdout = read(child.stdout.as_mut().map(|pipe| pipe as &mut dyn Read));
-    let stderr = read(child.stderr.as_mut().map(|pipe| pipe as &mut dyn Read));
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
     if !status.success() {
         return Err(format!("{}: {}", label, stderr.trim()));
     }
