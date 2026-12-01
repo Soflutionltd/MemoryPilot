@@ -71,6 +71,19 @@ fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
     dirs
 }
 
+/// Scheme, host and port of a server URL, nothing else: its user, password,
+/// path, query and fragment can hold a token. `None` for what is not an
+/// absolute URL with a host.
+fn server_origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    if scheme.is_empty() || !scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')) {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    (!host.is_empty()).then(|| format!("{}://{}", scheme.to_ascii_lowercase(), host))
+}
+
 /// `name@1.2.3` or `@scope/name@1.2.3`, as npx and uvx take them.
 fn is_versioned_package(arg: &str) -> bool {
     if arg.starts_with('-') {
@@ -259,7 +272,7 @@ impl Ctx<'_> {
             .map(|(name, server)| {
                 let command = server["command"].as_str().unwrap_or("");
                 let args: Vec<&str> = server["args"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
-                let url = server["url"].as_str().map(|u| u.split('?').next().unwrap_or(u).to_string());
+                let url = server["url"].as_str().and_then(server_origin);
                 // A published package written `name@version` among the arguments.
                 let package = args.iter().find(|a| is_versioned_package(a));
                 let perso = command.starts_with(&own) || args.iter().any(|a| a.starts_with(&own)) || command.contains("/.local/bin/");
@@ -323,5 +336,16 @@ mod tests {
         assert!(!is_versioned_package("@scope/name"));
         assert!(!is_versioned_package("https://mcp.example.com/sse"));
         assert!(!is_versioned_package("user@host"));
+    }
+
+    #[test]
+    fn server_urls_keep_only_their_origin() {
+        assert_eq!(server_origin("https://mcp.example.com/sse?key=secret").as_deref(), Some("https://mcp.example.com"));
+        assert_eq!(server_origin("https://user:token@mcp.example.com:8443/t/abc#x").as_deref(), Some("https://mcp.example.com:8443"));
+        assert_eq!(server_origin("http://127.0.0.1:3000").as_deref(), Some("http://127.0.0.1:3000"));
+        assert_eq!(server_origin("https://a@b@host.example/p").as_deref(), Some("https://host.example"));
+        assert_eq!(server_origin("HTTPS://[::1]:9000/mcp").as_deref(), Some("https://[::1]:9000"));
+        assert_eq!(server_origin("https://token@/path"), None);
+        assert_eq!(server_origin("mcp.example.com/sse"), None);
     }
 }
