@@ -116,15 +116,15 @@ Limits of this measure: a single run; the settings (50 turns, cut at 150 charact
 
 Quality is one axis. The others decide what a memory costs on every conversation and every write.
 
-| Measure | MemoryPilot v4.14 | How to reproduce |
+| Measure | MemoryPilot v4.19 | How to reproduce |
 |---------|------------------:|------------------|
 | LLM calls per write | **0** | Dedup, entities, graph links and embeddings run locally |
 | LLM calls per search | **0** | Local encoder and reranker |
-| Tools exposed, default profile | 25 | `--footprint` |
-| Tool list, default profile | 23,919 characters, about 6,000 tokens | `--footprint` (tokens estimated at 4 characters each) |
-| Tools exposed, full profile | 74 | `MEMORYPILOT_TOOLS=full` |
-| Tool list, full profile | 45,809 characters, about 11,500 tokens | `--footprint` |
-| Server instructions | 2,736 characters, about 680 tokens | `--footprint` |
+| Tools exposed, default profile | 26 | `--footprint` |
+| Tool list, default profile | 25,427 characters, about 6,350 tokens | `--footprint` (tokens estimated at 4 characters each) |
+| Tools exposed, full profile | 75 | `MEMORYPILOT_TOOLS=full` |
+| Tool list, full profile | 47,397 characters, about 11,850 tokens | `--footprint` |
+| Server instructions | 2,755 characters, about 690 tokens | `--footprint` |
 | Runtime dependencies | none | One binary; no database server, no API key |
 
 For scale, as published by each project and read on 2026-11-16: Mem0, Zep, Graphiti, Letta, Supermemory and Hindsight call an LLM on every write; MemPalace does not. Tool counts: Cognee 6 by default, Mem0 11, Zep 12, ICM 32, MemPalace 47. Clients that defer tool schemas (Claude Code does by default) mostly pay for tool names and server instructions, so the count matters less there than on clients that load every schema.
@@ -243,7 +243,7 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 | Deduplication | Content hash (exact) + Jaccard 85% (fuzzy) | Basic hash | Confidence scoring | Embedding similarity | LLM-based merge |
 | HTTP API | Multi-threaded REST server (optional) | No | REST + MCP + leases + signals | Cloud hosted | REST + GraphQL |
 | Memory types | 15 types, importance 1-5 | Wings/Rooms hierarchy | Tier-based (working / short / long / archival) | 1 type | Episodic / semantic |
-| MCP tools | 74 tools, 25 exposed by default (the rest behind `memory_admin`) | 47 tools | **65 tools** | N/A | Limited MCP server |
+| MCP tools | 75 tools, 26 exposed by default (the rest behind `memory_admin`) | 47 tools | **65 tools** | N/A | Limited MCP server |
 | Hooks / event capture | SessionStart auto-recall for **Cursor, Claude Code and Codex**, per-prompt recall (Claude Code), conversation index at session end, opt-in Stop auto-ingest (incremental, distilled, agent narration filtered, secrets redacted) + file watcher | No | **12 named hooks** (Claude Code, Cursor, Codex, Copilot CLI…) | No | No |
 | Privacy | 100% local, zero API calls | 100% local | 100% local (SQLite) | Cloud dependent | Cloud or self-host (LLM required) |
 | Language | Rust (single binary, zero deps) | Python (pip install) | TypeScript / Node (npm install) | SaaS | Python + Neo4j |
@@ -625,7 +625,7 @@ MemoryPilot --backfill
 MemoryPilot --backfill-force
 ```
 
-## MCP Tools (25 by default, 74 in the full profile)
+## MCP Tools (26 by default, 75 in the full profile)
 
 ### Core
 

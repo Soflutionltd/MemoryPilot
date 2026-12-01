@@ -7,7 +7,7 @@ const VALID_KINDS: &[&str] = crate::db::MEMORY_KINDS;
 
 // ─── Tool profile ────────────────────────────────────────────────────────
 // Every conversation loads the full tool list into the model's context
-// (74 tools ≈ 46 KB ≈ 11 500 tokens). The "core" profile exposes the tools
+// (75 tools ≈ 47 KB ≈ 11 850 tokens). The "core" profile exposes the tools
 // used day to day and routes everything else through `memory_admin`, so
 // nothing is lost. `MEMORYPILOT_TOOLS=full` or set_config tools_profile=full
 // restores the full list.
