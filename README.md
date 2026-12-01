@@ -1,33 +1,32 @@
 <p align="center">
   <a href="https://github.com/Soflutionltd/MemoryPilot">
-    <img src="https://raw.githubusercontent.com/Soflutionltd/MemoryPilot/main/static/banner.png" alt="MemoryPilot — The fastest local memory layer for AI agents" width="100%"/>
+    <img src="https://raw.githubusercontent.com/Soflutionltd/MemoryPilot/main/static/banner.png" alt="MemoryPilot, a local memory for AI agents" width="100%"/>
   </a>
 </p>
 
 <p align="center">
-  <strong>The most advanced MCP memory server. Period.</strong><br><br>
-  <sub>Hybrid search (BM25 + jina-embeddings-v5 RRF + cross-encoder rerank) · 100+ languages · Temporal Knowledge Graph · Query-aware ranking · Corpus origin detection · Agent/persona disambiguation · Topic tunnels · AAAK compression (5-10x token savings) · GraphRAG · Chunked RAG · Auto-Compaction · Auto-Classification · Memory Capsules · HTTP API · Signed automatic updates · Single binary · Zero API calls</sub>
+  <strong>A local, long-term memory for AI coding agents: one binary, one SQLite file, no API calls.</strong><br><br>
+  <sub>Hybrid search (BM25 + jina-embeddings-v5 RRF + cross-encoder rerank) · 100+ languages · Temporal Knowledge Graph · Query-aware ranking · Corpus origin detection · Agent/persona disambiguation · Topic tunnels · Compact recall · GraphRAG · Chunked RAG · Auto-Compaction · Auto-Classification · Memory Capsules · HTTP API · Signed automatic updates · Single binary · Zero API calls</sub>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/v4.12-latest-green" alt="v4.12"/>
+  <a href="https://github.com/Soflutionltd/MemoryPilot/releases/latest"><img src="https://img.shields.io/github/v/release/Soflutionltd/MemoryPilot?label=release&color=green" alt="Latest release"/></a>
   <img src="https://img.shields.io/badge/language-Rust-orange" alt="Rust"/>
   <img src="https://img.shields.io/badge/search-Hybrid_RRF_+_cross--encoder-blueviolet" alt="Hybrid RRF + cross-encoder"/>
   <img src="https://img.shields.io/badge/embeddings-jina--embeddings--v5--nano_(768--dim,_int8)-blue" alt="jina-embeddings-v5-text-nano-retrieval"/>
   <img src="https://img.shields.io/badge/rerank-multilingual--reranker--small-9cf" alt="multilingual-reranker-small"/>
-  <img src="https://img.shields.io/badge/tokens-5--10x_compression-brightgreen" alt="5-10x token savings"/>
   <img src="https://img.shields.io/badge/license-Source_Available-orange" alt="Source Available"/>
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Soflutionltd/MemoryPilot/main/static/demo.svg" alt="MemoryPilot demo — instant recall in 28 ms" width="880"/>
+  <img src="https://raw.githubusercontent.com/Soflutionltd/MemoryPilot/main/static/demo.svg" alt="MemoryPilot demo: a recall in a terminal" width="880"/>
 </p>
 
 ---
 
 ## Why
 
-AI coding assistants forget everything between sessions. MemoryPilot gives them persistent, searchable memory with project awareness, semantic understanding, and automatic knowledge organization. Built-in AAAK compression and memory capsules reduce token consumption by 5-10x when loading context. Every memory is auto-classified with the right importance, kind, and TTL on insert. The database compacts itself automatically — zero maintenance.
+AI coding assistants forget everything between sessions. MemoryPilot gives them persistent, searchable memory with project awareness, semantic understanding, and automatic knowledge organization. A compact recall format (about 3x shorter) and memory capsules (old, low-importance memories folded into summaries 5 to 10 times shorter) keep the context small. Every memory is auto-classified with the right importance, kind, and TTL on insert. The database compacts itself automatically — zero maintenance.
 
 <table align="center" width="100%">
   <tr>
@@ -47,6 +46,205 @@ AI coding assistants forget everything between sessions. MemoryPilot gives them 
     </td>
   </tr>
 </table>
+
+## Is it for you?
+
+- **Yes, if you work with an AI coding agent** (Claude Code, Cursor, Codex, the Claude desktop app…) and want it to remember decisions, preferences and fixes from one conversation and one project to the next, and to find a past conversation from a vague description. One memory is shared by all your agents.
+- **Probably not, if you only want Claude to remember things about you** in the Claude app: its built-in memory does that with nothing to install. Claude Code's own memory (`CLAUDE.md` and its auto memory) is enough for instructions and a few notes per repository; MemoryPilot adds search, memory across projects and across tools.
+- **It runs on your computer.** Apple Silicon Macs and Linux have release binaries. Intel Macs build from source. There is no Windows version. claude.ai in a web browser and the mobile apps cannot reach a program on your computer; the server that would serve them is in progress and is not released.
+
+## Before you install
+
+- **License.** MemoryPilot is source-available, not open source: free to use, including at work, but not to fork, modify or redistribute ([LICENSE](LICENSE)).
+- **The embedding model is for non-commercial use.** [jina-embeddings-v5-text-nano-retrieval](https://huggingface.co/jinaai/jina-embeddings-v5-text-nano-retrieval) is licensed CC-BY-NC-4.0 by Jina AI. Personal use is fine; using MemoryPilot in a company or a paid product needs a commercial license from Jina ([Models](#models-the-embedder-is-for-non-commercial-use-only)).
+- **Size.** A 44 MB binary (macOS, Apple Silicon), and about 530 MB of models downloaded on first use.
+- **It updates itself** from signed releases, unless you start it with `MEMORYPILOT_AUTO_UPDATE=0` ([Automatic updates](#automatic-updates)).
+- **One maintainer, and no published audit by an outside firm.** What it claims can be read in the source, and the limits of its own benchmarks are written next to each number ([Security](SECURITY.md)).
+
+## Install
+
+### The Claude desktop app, without a terminal
+
+1. Download [`memorypilot.mcpb`](https://github.com/Soflutionltd/MemoryPilot/releases/latest/download/memorypilot.mcpb) (Apple Silicon Macs and Linux).
+2. Double-click it, or drag it onto the Claude window, or open **Settings > Extensions > Advanced settings > Install Extension…** and choose the file. Claude shows what the extension is; click **Install**.
+3. In a new conversation, Claude can now save and recall memories. The first search downloads the models (about 530 MB), once.
+
+The extension adds the memory tools to Claude and nothing else: no hooks, no background service, and it changes no other app.
+
+### Homebrew (macOS / Linux)
+
+```bash
+brew install Soflutionltd/memorypilot/memorypilot
+```
+
+That's it. On Apple Silicon, Homebrew installs the signed and notarized release binary (from the first signed release on); Intel Macs and Linux build from source via `cargo` (Homebrew pulls Rust automatically). After install, run `./install.sh` from the cloned repo or follow the manual MCP config below.
+
+> **Why signed matters on macOS.** Credentials stored in MemoryPilot are encrypted with a key kept in your Keychain. macOS lets a binary read it without asking only when that binary is signed by the team that created the key. The signed release keeps that identity across updates, so you are never prompted; a binary built from source (`cargo install`, Homebrew on Intel) has a new identity at each build, and macOS asks for your Keychain password after each update. Without stored credentials, the Keychain is never read.
+
+### One command: installs, and connects every agent on your machine
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Soflutionltd/MemoryPilot/main/install.sh | bash
+```
+
+What this does:
+1. Detects your platform (macOS arm64 / x64, Linux x64 / arm64).
+2. Fetches the pre-built binary from the [latest GitHub Release](https://github.com/Soflutionltd/MemoryPilot/releases/latest) and checks its `.sha256`.
+3. On macOS, checks the signature: refuses a binary signed by another team, warns when it is unsigned.
+4. Installs to `~/.local/bin/MemoryPilot` and clears Gatekeeper attributes on macOS.
+5. Auto-configures every supported IDE / agent it finds — Cursor, Claude Desktop, Claude Code, Codex CLI, Gemini CLI, Windsurf, VS Code, OpenCode, Cline, Roo Code — in a single pass.
+
+6. Installs session hooks for the agents that have them (`~/.claude/settings.json`, `~/.cursor/hooks.json`, `~/.codex/hooks.json`), so memories are recalled when a conversation starts and the conversation is indexed when it ends, and on macOS a local service that loads the models once for every agent.
+7. Offers to wire your own rules and skills (`~/.MemoryPilot/agents`, empty to start) into your tools; this is the step that adds a line to `~/.claude/CLAUDE.md`.
+
+Read [`install.sh`](install.sh) before you run it if you want to see each change; it is idempotent, and [Uninstall](#uninstall) undoes it.
+
+If no pre-built binary is available for your platform, it falls back to `cargo build --release --features http` automatically (requires Rust).
+
+### Automatic updates
+
+A running server (stdio or `--http`) looks for a new release 2 minutes after it starts, then every 6 hours. Apart from the first model download, this is the only network call MemoryPilot makes on its own: two small HTTPS requests to `github.com` for the release manifest and its signature, carrying no identifier, then the archive when there is a new version. When there is one:
+
+1. The manifest must carry a valid minisign signature from the key compiled into the binary, and the archive must match the SHA-256 the manifest lists. On macOS the new binary must also be signed by Developer ID team `TB8CC687M3`, and on every platform it must answer `--version` with the expected version.
+2. The database is copied (`VACUUM INTO`) to `~/.MemoryPilot/backups/memory/memory-before-v<version>.db` (mode 600, the three latest copies kept; a copy is written under a temporary name first and never replaces an earlier one), and the new binary opens a second copy with its schema upgrades (`--self-test`). Any failure stops the update and nothing is replaced.
+3. The binary is replaced atomically; the previous one stays next to it as `MemoryPilot.old`. Each running server switches to the new version in place as soon as it is idle (a second without a request over stdio, a few seconds over HTTP): the IDE keeps its connection, there is nothing to restart.
+4. If the new version crashes at startup three times, the previous binary is put back and that version is skipped. A server stopped by a signal (session closed, service restarted, shutdown) is not a crash. If the new version had upgraded the database schema, the upgraded database is moved aside untouched (`backups/memory/memory-upgraded-by-v<version>.db`) and the copy from step 2, refreshed just before the upgrade, takes its place: a binary never opens a database written by a newer schema, it refuses it with a message instead.
+
+Releases roll out progressively: first to a share of installations (chosen from a random id kept in `~/.MemoryPilot/state/update/install-id`, never sent), then to everyone after a delay, and a rollout can be paused. A signed manifest older than the latest one an installation has seen is ignored, so a paused rollout cannot be brought back by replaying an earlier manifest. `MemoryPilot update` installs the latest release now, rollout and skipped versions aside; `MemoryPilot update --check` only reports it.
+
+Not updated automatically: Homebrew installs (`brew upgrade memorypilot`), binaries inside a cargo `target/` directory, debug builds, platforms without a release binary (Intel Macs, Windows), any server started with `MEMORYPILOT_AUTO_UPDATE=0`, and any server on another database than the installation's (`MEMORYPILOT_DB`): the copy and the self-test are made on `data/memory.db`. A server started with `MEMORYPILOT_AUTO_UPDATE=0` also keeps running the binary it was started from when another server installs an update under it, until it is restarted. A binary installed with `cargo install` moves to the signed release binary at its first update. Installations of v4.11.0 or older do not have the updater yet: update them once by hand (`install.sh` again, or `brew upgrade`).
+
+### Alternative paths
+
+```bash
+# Via Cargo, pinned to a release tag — works anywhere Rust runs
+# (unsigned on macOS: Keychain prompt after each update if you store credentials):
+cargo install --git https://github.com/Soflutionltd/MemoryPilot --tag v4.19.0 --bin MemoryPilot
+
+# Local clone + auto-config (same installer, run from inside the repo):
+git clone https://github.com/Soflutionltd/MemoryPilot.git && cd MemoryPilot && ./install.sh
+```
+
+The installer is idempotent: re-run it any time to refresh configs without breaking the others.
+
+### Pre-built binaries
+
+Every release ships pre-built binaries for the three mainstream targets. Linux builds come from the [release CI workflow](https://github.com/Soflutionltd/MemoryPilot/actions/workflows/release.yml) on every `v*.*.*` tag; the macOS build is signed with Soflution's Developer ID and notarized by Apple (`scripts/release-macos.sh`):
+
+| Platform | Target triple | Archive |
+|----------|---------------|---------|
+| macOS Apple Silicon | `aarch64-apple-darwin` | `MemoryPilot-aarch64-apple-darwin.tar.gz` |
+| Linux x86_64 | `x86_64-unknown-linux-gnu` | `MemoryPilot-x86_64-unknown-linux-gnu.tar.gz` |
+| Linux arm64 | `aarch64-unknown-linux-gnu` | `MemoryPilot-aarch64-unknown-linux-gnu.tar.gz` |
+
+Each archive is paired with a `.sha256` for verification. Grab them from the [releases page](https://github.com/Soflutionltd/MemoryPilot/releases/latest).
+
+> **Intel Mac (`x86_64-apple-darwin`)**: no pre-built binary — the `ort` / ONNX Runtime crate used by `fastembed` does not publish prebuilts for this target. Use `brew install Soflutionltd/memorypilot/memorypilot` (builds from source) or `cargo install --git ...`. Apple Silicon Macs (M1+) are fully covered with a pre-built binary.
+
+**Supported IDEs / agents (auto-configured by `./install.sh`):**
+
+| Agent | Config file / command | Auto-configured |
+|-------|----------------------|-----------------|
+| **Cursor** | `~/.cursor/mcp.json` | ✓ (stdio) |
+| **VS Code** | `~/.vscode/mcp.json` | ✓ (stdio) |
+| **Claude Desktop** | `~/Library/Application Support/Claude/claude_desktop_config.json` | ✓ (stdio) |
+| **Claude Code** | `claude mcp add` | ✓ (CLI) |
+| **Codex CLI** | `codex mcp add` | ✓ (CLI) |
+| **Gemini CLI** | `~/.gemini/settings.json` | ✓ (stdio) |
+| **Windsurf** | `~/.codeium/windsurf/mcp_config.json` | ✓ (stdio) |
+| **OpenCode** | `~/.config/opencode/opencode.json` | ✓ (stdio) |
+| **Cline** (VS Code) | `~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` | ✓ (stdio) |
+| **Roo Code** (VS Code) | `~/Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json` | ✓ (stdio) |
+| **ChatGPT Desktop** | Settings → Apps → Create | via HTTP (see below) |
+
+**Additional MCP-compatible clients** (use the same stdio binary, manual config):
+
+| Agent | Notes |
+|-------|-------|
+| Goose | YAML config under `~/.config/goose/config.yaml` — add `MemoryPilot` under `extensions:` with `type: stdio`, `cmd: ~/.local/bin/MemoryPilot` |
+| Kilo Code | Same `cline_mcp_settings.json` format under the Kilo VS Code extension storage path |
+| Continue.dev | `~/.continue/config.json` — add to `mcpServers` |
+| Zed | Settings → Assistant → Context Servers → add stdio command |
+| Aider | No native MCP; use the REST API (see HTTP API section) |
+
+The script is idempotent — run it again to update without breaking existing MCP configs.
+
+### ChatGPT Desktop
+
+ChatGPT needs an HTTP endpoint. Start the HTTP server, then add it as a custom connector (the token of `~/.MemoryPilot/config/http.token` is required, as `Authorization: Bearer` or in the URL, `/mcp/<token>`):
+
+```bash
+MemoryPilot --http 7437
+```
+
+In ChatGPT: Settings → Apps → Create → URL: `http://localhost:7437/mcp`
+
+### Manual install
+
+```bash
+git clone https://github.com/Soflutionltd/MemoryPilot.git
+cd MemoryPilot
+cargo build --release --features http
+cp target/release/MemoryPilot ~/.local/bin/
+chmod +x ~/.local/bin/MemoryPilot
+xattr -cr ~/.local/bin/MemoryPilot  # macOS only
+```
+
+Then add MemoryPilot to your IDE's MCP config manually (see table above for file paths).
+
+### How it works
+
+MemoryPilot gives the agent standing instructions when it connects: recall what is known at the start of a conversation, and save decisions, preferences and fixes as they come up, **without asking you each time**. Those instructions also tell it never to store a secret, password or API key; a secret that slips into a memory is masked and moved to an encrypted store. All configured IDEs share the same memory database. The instructions are in `src/tools.rs` (`server_instructions`).
+
+For ChatGPT or any MCP client that needs HTTP: run `MemoryPilot --http` to expose the Streamable HTTP endpoint at `/mcp`.
+
+Or use it through [McpHub](https://github.com/Soflutionltd/McpHub) with all your other MCP servers.
+
+### First run
+
+```bash
+# If upgrading from v1 (JSON files):
+MemoryPilot --migrate
+
+# Compute embeddings for existing memories:
+MemoryPilot --backfill
+
+# Force re-embed all (skips unchanged via content hash):
+MemoryPilot --backfill-force
+```
+
+## Your data
+
+- **Everything is stored on your computer**, in `~/.MemoryPilot` ([Storage](#storage)): memories in `data/memory.db`, the index of your past conversations in `data/conversations.db`. Nothing is sent to a language model or to Soflution, and there is no telemetry (`MEMORYPILOT_TELEMETRY` only writes a local log, and is off by default).
+- **What it reads.** With the hooks installed, the conversations of Cursor, Claude Code and the Claude desktop app's agent sessions on this computer are indexed locally so that `find_conversation` can find them.
+- **What goes into the agent's context.** With the hooks, up to 4,000 characters of memories are added when a conversation starts and on a prompt, so the agent starts informed. You do not see that text in the chat; `recall` shows what it would be.
+- **The network calls MemoryPilot makes on its own:** the model download on first use (Hugging Face and a GitHub release), and the update check every six hours (two small requests to `github.com`, with no identifier). Connectors (GitHub, Supabase, a tunnel for remote access) call their service only when you set them up.
+- **Secrets.** A password or key found in a memory is masked and kept encrypted, with the key in the macOS Keychain. Do not use MemoryPilot as a password manager.
+
+## Uninstall
+
+```bash
+MemoryPilot --service remove        # macOS: the local service, when installed
+MemoryPilot --uninstall-agents      # the rules and skills it wired into your tools
+rm ~/.local/bin/MemoryPilot         # or: brew uninstall memorypilot
+rm -rf ~/.MemoryPilot               # your memories, the conversation index, backups, logs
+rm -rf ~/.cache/fastembed           # the models
+```
+
+Then remove what the installer added to your tools, which no command undoes yet:
+
+- the `MemoryPilot` entry of each MCP settings file ([the list is below](#pre-built-binaries));
+- the hooks that run `MemoryPilot --hook …` in `~/.claude/settings.json`, `~/.cursor/hooks.json` and `~/.codex/hooks.json`.
+
+Installed as an extension of the Claude desktop app: remove it in **Settings > Extensions**, then delete `~/.MemoryPilot` and `~/.cache/fastembed`.
+
+## Known limits
+
+- No Windows version, no pre-built binary for Intel Macs.
+- Not reachable from claude.ai in a browser or from a phone with the released binaries.
+- The numbers below were measured by the author on one machine, and none was reproduced by a third party. Each table says what was measured and how.
+- A search with reranking takes about a second on a store of a few thousand memories; the 28 ms figure is a search without reranking.
+- The embedder's license excludes commercial use (see above).
 
 ## Benchmarks
 
@@ -84,6 +282,8 @@ Evaluated on the 470 answerable questions of [LongMemEval-S](https://arxiv.org/a
 | Zep (cloud, 2026) | 90.2% (451/500) | 4,408 tokens (median) | gpt-5.4 as reader and as judge | [getzep.com research](https://www.getzep.com/research/memory-benchmarks/), read 2026-11-16 |
 | Zep / Graphiti (2025 paper) | 63.8% / 71.2% | not published | gpt-4o-mini / gpt-4o as reader, GPT-4o judge | [arXiv 2501.13956](https://arxiv.org/abs/2501.13956), Table 2 |
 | Supermemory | 85.2% / 84.6% | not published | gemini-3-pro / gpt-5 as reader, LongMemEval-S, 500 questions | [supermemory.ai research](https://supermemory.ai/research/longmembench/), read 2026-11-16 |
+
+The 97.2% is the score given by the benchmark's official judge (gpt-4o-2024-08-06). The same 500 answers were first judged by claude-haiku-5-5, which gave 94.0% (470/500); the two judges agree on 484 answers. Both files are in [`benchmarks/results/longmemeval-s`](benchmarks/results/longmemeval-s).
 
 **MemoryPilot's end-to-end run (2026-11-18, compact search as released in v4.14.0).** All 500 questions, abstention included. MemoryPilot indexes each haystack turn by turn with no LLM call, answers one `search_memory` per question, and the 50 turns it returns go to the reader in the official LongMemEval prompt (`run_generation.py`, chain of thought on). The official judge prompts (`evaluate_qa.py`) grade the answers with `gpt-4o-2024-08-06` at temperature 0. The search is a compact one: assistant turns ranked after the third are cut to 150 characters, which keeps the prompt at 6,047 tokens per question (measured: 3,023,706 prompt tokens over 500 questions).
 
@@ -201,9 +401,9 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 | **NDCG@10** | **95.6%** | 88.9% | 90.8% |
 | **Cluster Coherence** | **96.7%** | N/A | N/A |
 | **Multilingual** | **100+ languages** (validated FR R@5 99.1%) | English only | English only |
-| **AAAK Compression** | **5-10x** (no recall loss) | 30x (recall drops to 84.2%) | N/A |
+| **Compression** | about 3x on a compact recall, 5-10x on aged memories folded into capsules | 30x (recall drops to 84.2%) | N/A |
 | **Avg Search Latency** | **~28 ms** rerank off / ~410 ms adaptive (default) | N/A | ~80 ms |
-| **Install size** | 35 MB binary + ~530 MB of models downloaded on first run | ~500 MB (Python+ChromaDB) | 1.5 GB |
+| **Install size** | 44 MB binary + ~530 MB of models downloaded on first run | ~500 MB (Python+ChromaDB) | 1.5 GB |
 | **Dependencies** | none at runtime (single binary, ONNX bundled; models fetched from Hugging Face once) | Python + ChromaDB + SQLite | Python + ONNX |
 
 ---
@@ -226,7 +426,7 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 | Topic tunnels | Cross-project topic links via KG | v3.3.4 prep | No | No | No |
 | Code-aware chunking | Tree-sitter Rust/Python/TS/TSX/JS + Svelte script extraction | Tree-sitter code chunking | No | No | No |
 | Chunked RAG | Transcript auto-chunking + auto-distillation (8 types) | Conversation chunking by exchange | Session replay + JSONL import | No | LLM-based summarisation |
-| Compression | AAAK + Memory Capsules (5-10x token savings) | AAAK dialect (experimental, regresses recall to 84.2%) | 4-tier consolidation + decay | No | No |
+| Compression | AAAK (about 3x) + Memory Capsules (5-10x on aged memories) | AAAK dialect (experimental, regresses recall to 84.2%) | 4-tier consolidation + decay | No | No |
 | Auto-Classification | Zero-shot kind/importance/TTL on insert | No | Pattern-based via hooks | No | LLM-classified entities |
 | Auto-Compaction | GC triggers automatically at 500+ memories | No | Lifecycle decay + auto-forget | No | Manual |
 | Memory Capsules | Compress old memories into dense summaries | No | Tier-based consolidation | No | No |
@@ -242,13 +442,13 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 | File watcher | Context boost from recent edits | No | Filesystem connector (`@agentmemory/fs-watcher`) | No | No |
 | Deduplication | Content hash (exact) + Jaccard 85% (fuzzy) | Basic hash | Confidence scoring | Embedding similarity | LLM-based merge |
 | HTTP API | Multi-threaded REST server (optional) | No | REST + MCP + leases + signals | Cloud hosted | REST + GraphQL |
-| Memory types | 15 types, importance 1-5 | Wings/Rooms hierarchy | Tier-based (working / short / long / archival) | 1 type | Episodic / semantic |
+| Memory types | 13 types, importance 1-5 | Wings/Rooms hierarchy | Tier-based (working / short / long / archival) | 1 type | Episodic / semantic |
 | MCP tools | 75 tools, 26 exposed by default (the rest behind `memory_admin`) | 47 tools | **65 tools** | N/A | Limited MCP server |
 | Hooks / event capture | SessionStart auto-recall for **Cursor, Claude Code and Codex**, per-prompt recall (Claude Code), conversation index at session end, opt-in Stop auto-ingest (incremental, distilled, agent narration filtered, secrets redacted) + file watcher | No | **12 named hooks** (Claude Code, Cursor, Codex, Copilot CLI…) | No | No |
 | Privacy | 100% local, zero API calls | 100% local | 100% local (SQLite) | Cloud dependent | Cloud or self-host (LLM required) |
 | Language | Rust (single binary, zero deps) | Python (pip install) | TypeScript / Node (npm install) | SaaS | Python + Neo4j |
 | Startup | 1-2 ms (`open_at`) / synchronous warm via `open_at_warm` | ~5 ms | Node boot + iii-engine init | N/A (cloud) | Heavy (Neo4j boot) |
-| Binary | 35 MB single binary | Python + ChromaDB (~500 MB installed) | Node runtime + iii-engine deps | SaaS | Python + Neo4j (~1.5 GB) |
+| Binary | 44 MB single binary | Python + ChromaDB (~500 MB installed) | Node runtime + iii-engine deps | SaaS | Python + Neo4j (~1.5 GB) |
 | Storage | SQLite WAL + FTS5 + 16-conn read pool | ChromaDB | SQLite + iii-engine | Cloud DB | Neo4j + Postgres |
 | Concurrency | EmbedPool (4) + RerankPool (1, tunable) + 16 read conns + debounced cleanup | Single-threaded | Node event loop | Single-threaded | Neo4j-bound |
 | External LLM dependency | **None** | None | None (local embeddings) | OpenAI required | LLM required for ingestion |
@@ -341,145 +541,6 @@ One tool call returns a dense JSON snapshot of a project under 1500 tokens: tech
 ## What's new
 
 Every release is described in the [changelog](CHANGELOG.md), newest first.
-
-## Install
-
-### Homebrew (macOS / Linux)
-
-```bash
-brew install Soflutionltd/memorypilot/memorypilot
-```
-
-That's it. On Apple Silicon, Homebrew installs the signed and notarized release binary (from the first signed release on); Intel Macs and Linux build from source via `cargo` (Homebrew pulls Rust automatically). After install, run `./install.sh` from the cloned repo or follow the manual MCP config below.
-
-> **Why signed matters on macOS.** Credentials stored in MemoryPilot are encrypted with a key kept in your Keychain. macOS lets a binary read it without asking only when that binary is signed by the team that created the key. The signed release keeps that identity across updates, so you are never prompted; a binary built from source (`cargo install`, Homebrew on Intel) has a new identity at each build, and macOS asks for your Keychain password after each update. Without stored credentials, the Keychain is never read.
-
-### One-liner — auto-configures every IDE on your machine
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Soflutionltd/MemoryPilot/main/install.sh | bash
-```
-
-What this does:
-1. Detects your platform (macOS arm64 / x64, Linux x64 / arm64).
-2. Fetches the pre-built binary from the [latest GitHub Release](https://github.com/Soflutionltd/MemoryPilot/releases/latest) and checks its `.sha256`.
-3. On macOS, checks the signature: refuses a binary signed by another team, warns when it is unsigned.
-4. Installs to `~/.local/bin/MemoryPilot` and clears Gatekeeper attributes on macOS.
-5. Auto-configures every supported IDE / agent it finds — Cursor, Claude Desktop, Claude Code, Codex CLI, Gemini CLI, Windsurf, VS Code, OpenCode, Cline, Roo Code — in a single pass.
-
-If no pre-built binary is available for your platform, it falls back to `cargo build --release --features http` automatically (requires Rust).
-
-### Automatic updates
-
-A running server (stdio or `--http`) looks for a new release 2 minutes after it starts, then every 6 hours. Apart from the first model download, this is the only network call MemoryPilot makes on its own: two small HTTPS requests to `github.com` for the release manifest and its signature, carrying no identifier, then the archive when there is a new version. When there is one:
-
-1. The manifest must carry a valid minisign signature from the key compiled into the binary, and the archive must match the SHA-256 the manifest lists. On macOS the new binary must also be signed by Developer ID team `TB8CC687M3`, and on every platform it must answer `--version` with the expected version.
-2. The database is copied (`VACUUM INTO`) to `~/.MemoryPilot/backups/memory/memory-before-v<version>.db` (mode 600, the three latest copies kept; a copy is written under a temporary name first and never replaces an earlier one), and the new binary opens a second copy with its schema upgrades (`--self-test`). Any failure stops the update and nothing is replaced.
-3. The binary is replaced atomically; the previous one stays next to it as `MemoryPilot.old`. Each running server switches to the new version in place as soon as it is idle (a second without a request over stdio, a few seconds over HTTP): the IDE keeps its connection, there is nothing to restart.
-4. If the new version crashes at startup three times, the previous binary is put back and that version is skipped. A server stopped by a signal (session closed, service restarted, shutdown) is not a crash. If the new version had upgraded the database schema, the upgraded database is moved aside untouched (`backups/memory/memory-upgraded-by-v<version>.db`) and the copy from step 2, refreshed just before the upgrade, takes its place: a binary never opens a database written by a newer schema, it refuses it with a message instead.
-
-Releases roll out progressively: first to a share of installations (chosen from a random id kept in `~/.MemoryPilot/state/update/install-id`, never sent), then to everyone after a delay, and a rollout can be paused. A signed manifest older than the latest one an installation has seen is ignored, so a paused rollout cannot be brought back by replaying an earlier manifest. `MemoryPilot update` installs the latest release now, rollout and skipped versions aside; `MemoryPilot update --check` only reports it.
-
-Not updated automatically: Homebrew installs (`brew upgrade memorypilot`), binaries inside a cargo `target/` directory, debug builds, platforms without a release binary (Intel Macs, Windows), any server started with `MEMORYPILOT_AUTO_UPDATE=0`, and any server on another database than the installation's (`MEMORYPILOT_DB`): the copy and the self-test are made on `data/memory.db`. A server started with `MEMORYPILOT_AUTO_UPDATE=0` also keeps running the binary it was started from when another server installs an update under it, until it is restarted. A binary installed with `cargo install` moves to the signed release binary at its first update. Installations of v4.11.0 or older do not have the updater yet: update them once by hand (`install.sh` again, or `brew upgrade`).
-
-### Alternative paths
-
-```bash
-# Via Cargo, pinned to a release tag — works anywhere Rust runs
-# (unsigned on macOS: Keychain prompt after each update if you store credentials):
-cargo install --git https://github.com/Soflutionltd/MemoryPilot --tag v4.16.2 --bin MemoryPilot
-
-# Local clone + auto-config (same installer, run from inside the repo):
-git clone https://github.com/Soflutionltd/MemoryPilot.git && cd MemoryPilot && ./install.sh
-```
-
-The installer is idempotent: re-run it any time to refresh configs without breaking the others.
-
-### Pre-built binaries
-
-Every release ships pre-built binaries for the three mainstream targets. Linux builds come from the [release CI workflow](https://github.com/Soflutionltd/MemoryPilot/actions/workflows/release.yml) on every `v*.*.*` tag; the macOS build is signed with Soflution's Developer ID and notarized by Apple (`scripts/release-macos.sh`):
-
-| Platform | Target triple | Archive |
-|----------|---------------|---------|
-| macOS Apple Silicon | `aarch64-apple-darwin` | `MemoryPilot-aarch64-apple-darwin.tar.gz` |
-| Linux x86_64 | `x86_64-unknown-linux-gnu` | `MemoryPilot-x86_64-unknown-linux-gnu.tar.gz` |
-| Linux arm64 | `aarch64-unknown-linux-gnu` | `MemoryPilot-aarch64-unknown-linux-gnu.tar.gz` |
-
-Each archive is paired with a `.sha256` for verification. Grab them from the [releases page](https://github.com/Soflutionltd/MemoryPilot/releases/latest).
-
-> **Intel Mac (`x86_64-apple-darwin`)**: no pre-built binary — the `ort` / ONNX Runtime crate used by `fastembed` does not publish prebuilts for this target. Use `brew install Soflutionltd/memorypilot/memorypilot` (builds from source) or `cargo install --git ...`. Apple Silicon Macs (M1+) are fully covered with a pre-built binary.
-
-**Supported IDEs / agents (auto-configured by `./install.sh`):**
-
-| Agent | Config file / command | Auto-configured |
-|-------|----------------------|-----------------|
-| **Cursor** | `~/.cursor/mcp.json` | ✓ (stdio) |
-| **VS Code** | `~/.vscode/mcp.json` | ✓ (stdio) |
-| **Claude Desktop** | `~/Library/Application Support/Claude/claude_desktop_config.json` | ✓ (stdio) |
-| **Claude Code** | `claude mcp add` | ✓ (CLI) |
-| **Codex CLI** | `codex mcp add` | ✓ (CLI) |
-| **Gemini CLI** | `~/.gemini/settings.json` | ✓ (stdio) |
-| **Windsurf** | `~/.codeium/windsurf/mcp_config.json` | ✓ (stdio) |
-| **OpenCode** | `~/.config/opencode/opencode.json` | ✓ (stdio) |
-| **Cline** (VS Code) | `~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` | ✓ (stdio) |
-| **Roo Code** (VS Code) | `~/Library/Application Support/Code/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json` | ✓ (stdio) |
-| **ChatGPT Desktop** | Settings → Apps → Create | via HTTP (see below) |
-
-**Additional MCP-compatible clients** (use the same stdio binary, manual config):
-
-| Agent | Notes |
-|-------|-------|
-| Goose | YAML config under `~/.config/goose/config.yaml` — add `MemoryPilot` under `extensions:` with `type: stdio`, `cmd: ~/.local/bin/MemoryPilot` |
-| Kilo Code | Same `cline_mcp_settings.json` format under the Kilo VS Code extension storage path |
-| Continue.dev | `~/.continue/config.json` — add to `mcpServers` |
-| Zed | Settings → Assistant → Context Servers → add stdio command |
-| Aider | No native MCP; use the REST API (see HTTP API section) |
-
-The script is idempotent — run it again to update without breaking existing MCP configs.
-
-### ChatGPT Desktop
-
-ChatGPT requires a remote MCP endpoint. Start the HTTP server, then add it as a custom connector:
-
-```bash
-MemoryPilot --http 7437
-```
-
-In ChatGPT: Settings → Apps → Create → URL: `http://localhost:7437/mcp`
-
-### Manual install
-
-```bash
-git clone https://github.com/Soflutionltd/MemoryPilot.git
-cd MemoryPilot
-cargo build --release --features http
-cp target/release/MemoryPilot ~/.local/bin/
-chmod +x ~/.local/bin/MemoryPilot
-xattr -cr ~/.local/bin/MemoryPilot  # macOS only
-```
-
-Then add MemoryPilot to your IDE's MCP config manually (see table above for file paths).
-
-### How it works
-
-**That's it.** MemoryPilot automatically injects a dynamic System Prompt into your IDE on startup. The AI will proactively call `add_memory` in the background to store your architecture decisions, API keys, and bug fixes without manual intervention. All configured IDEs share the same memory database.
-
-For ChatGPT or any MCP client that needs HTTP: run `MemoryPilot --http` to expose the Streamable HTTP endpoint at `/mcp`.
-
-Or use via [McpHub](https://github.com/Soflutionltd/McpHub) for SSE transport with all your other MCP servers.
-
-### First run
-
-```bash
-# If upgrading from v1 (JSON files):
-MemoryPilot --migrate
-
-# Compute embeddings for existing memories:
-MemoryPilot --backfill
-
-# Force re-embed all (skips unchanged via content hash):
-MemoryPilot --backfill-force
-```
 
 ## MCP Tools (26 by default, 75 in the full profile)
 
@@ -731,7 +792,7 @@ src/db/benchmark.rs — Internal recall/search quality benchmark helpers
 src/db/benchmark_fr.rs — French/multilingual deterministic benchmark (109 queries, ±1pp variance)
 src/db/benchmark_longmemeval.rs — LongMemEval-S benchmark runner + regression guard support
 src/db/transcript.rs — Transcript/session ingestion and local-only distillation
-src/tools.rs       — 41 MCP tool definitions + handlers
+src/tools.rs       — MCP tool definitions (26 by default, 75 in the full profile) + handlers
 src/protocol.rs    — JSON-RPC types
 src/embedding.rs   — jina-embeddings-v5 via ONNX Runtime (fastembed for legacy models), EmbedPool, two-tier query cache
 src/tokenizer.rs   — lean byte-level BPE (tiktoken ranks) and merge BPE tokenizers, a fraction of the memory of the `tokenizers` crate
@@ -766,7 +827,7 @@ config             — key/value store
 
 | Metric | Value |
 |--------|-------|
-| Binary size | 35 MB |
+| Binary size | 44 MB (macOS, Apple Silicon, v4.19.0) |
 | Startup (`open_at`) | 1-2 ms (ANN warm-up runs in background) |
 | Startup (`open_at_warm`) | 50-200 ms on 10 k memories (ANN hydrated synchronously, deterministic search from query #1) |
 | Search with rerank off (BM25 + RRF) | ~28 ms avg on LongMemEval-S (v4.2, search call only) |
@@ -786,7 +847,7 @@ config             — key/value store
 - **Lazy embedding**: `add_memory` inserts with `NULL` embedding, background thread computes and updates asynchronously
 - **Content hashing** (FNV-1a): `--backfill-force` skips memories whose content hasn't changed
 - **Two-tier embedding cache**: 256-entry in-process LRU on top of a write-through SQLite query cache (`*.query_cache.sqlite`, soft-capped at 8 192 entries with LRU eviction) so repeated queries are instant within a session and across restarts
-- **Read connection pool** (4 connections): concurrent vector searches don't block writes
+- **Read connection pool** (16 connections): concurrent vector searches don't block writes
 - **WAL mode**: SQLite Write-Ahead Logging for concurrent read/write
 - **Batched scoring**: knowledge triple counts and link boosts fetched in single queries, not N+1
 - **Debounced cleanup**: expired memory cleanup runs max once per 60 seconds
@@ -886,4 +947,4 @@ MemoryPilot runs two models:
 
 The opt-in answer reader (`answer: true`) uses [deepset/roberta-base-squad2](https://huggingface.co/deepset/roberta-base-squad2), CC-BY-4.0.
 
-Built by [SOFLUTION LTD](https://soflution.com)
+Built by [Soflution](https://soflution.com)
