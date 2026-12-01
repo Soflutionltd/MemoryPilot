@@ -111,7 +111,7 @@ pub mod store_contract;
 pub use store::{GraphStore, MemoryStore, RecallStore};
 pub use knowledge::NewTriple;
 pub use recall::RecallRequest;
-pub use memories::{add_memory_to, normalize_expiry, MemoryEdit, NewMemory, update_memory_in, WriteOutcome};
+pub use memories::{add_memory_to, normalize_expiry, AddMode, MemoryEdit, NewMemory, update_memory_in, WriteOutcome};
 pub use knowledge::rebuild_memory_links;
 pub use migrations::SCHEMA_VERSION;
 pub use project_admin::ProjectMoveReport;

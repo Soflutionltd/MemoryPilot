@@ -437,6 +437,7 @@ fn add(store: &PgStore, id: &str, content: &str) -> WriteOutcome {
         None,
         None,
         &MemoryScope::default(),
+        memorypilot_core::db::AddMode::Automatic,
     )
     .expect("add")
 }
@@ -563,6 +564,7 @@ fn a_secret_is_masked_and_a_credential_refused_by_the_write_path() {
             None,
             None,
             &MemoryScope::default(),
+            memorypilot_core::db::AddMode::Automatic,
         )
     };
     // A secret in a note is masked where it stands and never stored; the
@@ -606,6 +608,7 @@ fn credentials_are_sealed_per_tenant_and_never_read_in_clear() {
         None,
         None,
         &MemoryScope::default(),
+        memorypilot_core::db::AddMode::Automatic,
     )
     .expect("add");
     assert_eq!(stored.memory.kind, "credential");
@@ -843,6 +846,7 @@ fn the_french_benchmark_runs_on_postgres() {
             None,
             None,
             &MemoryScope::default(),
+            memorypilot_core::db::AddMode::Automatic,
         )
         .expect("add");
         id_map.insert(scenario.id.to_string(), outcome.memory.id);

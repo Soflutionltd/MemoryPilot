@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 
 use memorypilot_core::db::{
-    add_memory_to, hybrid_search, update_memory_in, Memory, MemoryScope, MemoryStore, MEMORY_KINDS,
+    add_memory_to, hybrid_search, update_memory_in, AddMode, Memory, MemoryScope, MemoryStore, MEMORY_KINDS,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -647,6 +647,7 @@ pub(crate) fn add(store: &PgStore, body: &[u8], max_memories: u64) -> Result<Res
         expires_at.as_deref(),
         input.metadata.as_ref(),
         &MemoryScope::default(),
+        AddMode::Explicit,
     )
     .map_err(Failure::from_store)?;
     let memory = stored_memory(store, &outcome.memory.id)?;

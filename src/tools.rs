@@ -1558,7 +1558,7 @@ fn handle_add(db: &Database, args: &Value) -> Value {
     let metadata = origin_metadata.as_ref().or(metadata);
     let scope = scope_from_args(args);
 
-    match db.add_memory(&crate::db::NewMemory { content, kind, project, tags: &tags, source, importance, expires_at, metadata, scope: &scope }) {
+    match db.add_explicit_memory(&crate::db::NewMemory { content, kind, project, tags: &tags, source, importance, expires_at, metadata, scope: &scope }) {
         Ok((mem, was_merged)) => {
             let mut result = serde_json::to_value(&mem).unwrap_or(json!({}));
             if was_merged {
@@ -1626,7 +1626,7 @@ fn handle_add_bulk(db: &Database, args: &Value) -> Value {
             return tool_error(&format!("Invalid kind '{}'. Valid: {:?}", item.kind, VALID_KINDS));
         }
     }
-    match db.add_memories_bulk(&items) {
+    match db.add_explicit_memories_bulk(&items) {
         Ok((added, merged, skipped)) => {
             use memorypilot_core::secrets::mask_count;
             let masked = added.iter().filter(|memory| memory.kind != "credential" && mask_count(&memory.content) > 0).count();

@@ -136,7 +136,7 @@ pub fn assert_recall_store_contract<S: MemoryStore + RecallStore>(store: &S) {
 pub fn assert_graph_store_contract<S: MemoryStore + GraphStore + RecallStore>(store: &S) {
     let add = |id: &str, content: &str, project: &str, tags: &[&str], importance: i32| {
         let tags: Vec<String> = tags.iter().map(|tag| tag.to_string()).collect();
-        add_memory_to(store, Some(id), content, "fact", Some(project), &tags, "test", importance, None, None, &MemoryScope::default())
+        add_memory_to(store, Some(id), content, "fact", Some(project), &tags, "test", importance, None, None, &MemoryScope::default(), super::AddMode::Automatic)
             .expect("add")
     };
     let neighbours = |id: &str| -> Vec<String> {

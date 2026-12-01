@@ -749,28 +749,78 @@ fn episodes_are_searched_by_words_without_the_model() {
 }
 
 /// A near-duplicate added again kept the merged memory's kind and expiry:
-/// a note re-added as a decision stayed a note and still expired.
+/// a note re-added as a decision by the agent stayed a note and still expired.
 #[test]
-fn a_merging_add_takes_the_kind_and_expiry_it_asks_for() {
+fn an_explicit_merging_add_takes_the_kind_and_expiry_it_asks_for() {
     let path = temp_db_path("merge-kind-expiry");
     {
         let db = Database::open_at(&path).expect("db");
         let text = "Billing exports run every night on the dunnart worker host";
-        let (first, _) = db
-            .add_memory(&crate::db::NewMemory { content: text, kind: "note", project: Some("proj"), tags: &[], source: "test", importance: 3, expires_at: Some("2030-01-01T00:00:00Z"), metadata: None, scope: &MemoryScope::default() })
-            .expect("add");
-        let (merged, was_merged) = db
-            .add_memory(&crate::db::NewMemory { content: text, kind: "decision", project: Some("proj"), tags: &[], source: "test", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })
-            .expect("add again");
+        let scope = MemoryScope::default();
+        let memory = |kind, expires_at| crate::db::NewMemory { content: text, kind, project: Some("proj"), tags: &[], source: "test", importance: 3, expires_at, metadata: None, scope: &scope };
+        let (first, _) = db.add_memory(&memory("note", Some("2030-01-01T00:00:00Z"))).expect("add");
+        let (merged, was_merged) = db.add_explicit_memory(&memory("decision", None)).expect("add again");
         assert!(was_merged);
         assert_eq!(merged.id, first.id);
         assert_eq!(merged.kind, "decision");
         assert_eq!(merged.expires_at, None, "no expiry asked: none kept");
 
-        let (dated, _) = db
-            .add_memory(&crate::db::NewMemory { content: text, kind: "decision", project: Some("proj"), tags: &[], source: "test", importance: 3, expires_at: Some("2031-06-01T00:00:00Z"), metadata: None, scope: &MemoryScope::default() })
-            .expect("add with expiry");
+        let (dated, _) = db.add_explicit_memory(&memory("decision", Some("2031-06-01T00:00:00Z"))).expect("add with expiry");
         assert_eq!(dated.expires_at.as_deref(), Some("2031-06-01T00:00:00Z"));
+
+        // The agent's bulk add is explicit too.
+        let item = |kind: &str| super::BulkItem {
+            content: text.to_string(),
+            kind: kind.to_string(),
+            project: Some("proj".to_string()),
+            tags: None,
+            source: "test".to_string(),
+            importance: None,
+            expires_at: None,
+            metadata: None,
+            session_id: None,
+            thread_id: None,
+            window_id: None,
+        };
+        let (_, merged_count, _) = db.add_explicit_memories_bulk(&[item("todo")]).expect("bulk");
+        assert_eq!(merged_count, 1);
+        let bulk = db.get_memory(&first.id).expect("get").expect("memory");
+        assert_eq!((bulk.kind.as_str(), bulk.expires_at), ("todo", None));
+    }
+    cleanup(&path);
+}
+
+/// What MemoryPilot writes by itself (the distillation of a session goes
+/// through `add_memories_bulk`) is not the agent's word: a merge keeps the
+/// kind and the expiry of the memory it merges into.
+#[test]
+fn a_distilled_merge_keeps_the_kind_and_expiry_of_the_memory() {
+    let path = temp_db_path("merge-distilled");
+    {
+        let db = Database::open_at(&path).expect("db");
+        let text = "Billing exports run every night on the dunnart worker host";
+        let (first, _) = db
+            .add_explicit_memory(&crate::db::NewMemory { content: text, kind: "decision", project: Some("proj"), tags: &[], source: "test", importance: 3, expires_at: Some("2030-01-01T00:00:00Z"), metadata: None, scope: &MemoryScope::default() })
+            .expect("add");
+        let distilled = super::BulkItem {
+            content: text.to_string(),
+            kind: "fact".to_string(),
+            project: Some("proj".to_string()),
+            tags: Some(vec!["distilled".to_string()]),
+            source: "session-ingest".to_string(),
+            importance: None,
+            expires_at: None,
+            metadata: None,
+            session_id: None,
+            thread_id: None,
+            window_id: None,
+        };
+        let (_, merged_count, _) = db.add_memories_bulk(&[distilled]).expect("distill");
+        assert_eq!(merged_count, 1);
+        let kept = db.get_memory(&first.id).expect("get").expect("memory");
+        assert_eq!(kept.kind, "decision", "the distillation does not change the kind");
+        assert_eq!(kept.expires_at.as_deref(), Some("2030-01-01T00:00:00Z"), "nor removes the expiry");
+        assert!(kept.tags.contains(&"distilled".to_string()), "the merge itself still happens");
     }
     cleanup(&path);
 }

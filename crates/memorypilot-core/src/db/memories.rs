@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// Who adds a memory, which decides what a merge into a near-duplicate
+/// keeps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddMode {
+    /// Asked by the agent or the user: the kind and the expiry given win
+    /// (no expiry given removes the merged memory's one).
+    Explicit,
+    /// Written by MemoryPilot itself (distillation, compaction, imports):
+    /// the merged memory keeps its kind, and its expiry unless one is given.
+    Automatic,
+}
+
 /// A memory to add.
 #[derive(Clone, Copy)]
 pub struct NewMemory<'a> {
@@ -66,9 +78,17 @@ impl Database {
 
     // ─── CRUD ────────────────────────────────────────
 
-    /// Add memory with dedup check. Returns (memory, was_merged).
+    /// Add memory with dedup check. Returns (memory, was_merged). A merge
+    /// keeps the kind and expiry of the memory merged into (automatic
+    /// writes: distillation, compaction); see [`Self::add_explicit_memory`].
     pub fn add_memory(&self, memory: &NewMemory) -> Result<(Memory, bool), String> {
         self.add_memory_with_id(None, memory)
+    }
+
+    /// An add the agent asked for (`add_memory`): a merge takes the kind
+    /// and the expiry it gives.
+    pub fn add_explicit_memory(&self, memory: &NewMemory) -> Result<(Memory, bool), String> {
+        self.add_memory_in(None, memory, AddMode::Explicit)
     }
 
     /// Same as [`Self::add_memory`] but lets the caller pin the row's
@@ -78,9 +98,13 @@ impl Database {
     /// apply in `search`, which produced visible run-to-run variance
     /// on `--benchmark-fr`.
     pub fn add_memory_with_id(&self, explicit_id: Option<&str>, memory: &NewMemory) -> Result<(Memory, bool), String> {
+        self.add_memory_in(explicit_id, memory, AddMode::Automatic)
+    }
+
+    fn add_memory_in(&self, explicit_id: Option<&str>, memory: &NewMemory, mode: AddMode) -> Result<(Memory, bool), String> {
         let NewMemory { content, kind, project, tags, source, importance, expires_at, metadata, scope } = *memory;
         let outcome = add_memory_to(
-            self, explicit_id, content, kind, project, tags, source, importance, expires_at, metadata, scope,
+            self, explicit_id, content, kind, project, tags, source, importance, expires_at, metadata, scope, mode,
         )?;
         let memory = self.after_write(&outcome)?;
         if !outcome.merged {
@@ -271,6 +295,23 @@ impl Database {
         &self,
         items: &[BulkItem],
     ) -> Result<(Vec<Memory>, usize, usize), String> {
+        self.add_memories_bulk_in(items, AddMode::Automatic)
+    }
+
+    /// [`Self::add_memories_bulk`] for items the agent asked for: a merge
+    /// takes their kind and expiry, as [`Self::add_explicit_memory`].
+    pub fn add_explicit_memories_bulk(
+        &self,
+        items: &[BulkItem],
+    ) -> Result<(Vec<Memory>, usize, usize), String> {
+        self.add_memories_bulk_in(items, AddMode::Explicit)
+    }
+
+    fn add_memories_bulk_in(
+        &self,
+        items: &[BulkItem],
+        mode: AddMode,
+    ) -> Result<(Vec<Memory>, usize, usize), String> {
         let mut added: Vec<Memory> = Vec::new();
         let mut merged = 0usize;
         let mut skipped = 0usize;
@@ -282,7 +323,7 @@ impl Database {
             let tags: Vec<String> = item.tags.clone().unwrap_or_default();
             let imp = item.importance.unwrap_or(3);
             let exp = item.expires_at.as_deref();
-            match self.add_memory(&crate::db::NewMemory { content: &item.content, kind: &item.kind, project: item.project.as_deref(), tags: &tags, source: &item.source, importance: imp, expires_at: exp, metadata: item.metadata.as_ref(), scope: &item.scope() }) {
+            match self.add_memory_in(None, &crate::db::NewMemory { content: &item.content, kind: &item.kind, project: item.project.as_deref(), tags: &tags, source: &item.source, importance: imp, expires_at: exp, metadata: item.metadata.as_ref(), scope: &item.scope() }, mode) {
                 Ok((mem, was_merged)) => {
                     if was_merged {
                         merged += 1;
@@ -549,6 +590,7 @@ pub fn add_memory_to<S: MemoryStore + GraphStore + ?Sized>(
     expires_at: Option<&str>,
     metadata: Option<&serde_json::Value>,
     scope: &MemoryScope,
+    mode: AddMode,
 ) -> Result<WriteOutcome, String> {
     // A note that holds a secret value keeps its kind and stays findable:
     // the value alone is masked and not kept. Only a value that cannot be
@@ -602,10 +644,15 @@ pub fn add_memory_to<S: MemoryStore + GraphStore + ?Sized>(
         if replaces {
             merged_metadata = Some(with_previous_version(merged_metadata, &existing));
         }
-        // The add says what the memory is and how long it lives: its kind
-        // and expiry (none included) win over the merged one's. A credential
-        // stays one, its value is never turned back into text.
-        let merged_kind = if existing.kind == "credential" { None } else { Some(kind) };
+        // An explicit add says what the memory is and how long it lives:
+        // its kind and expiry (none included) win over the merged one's. An
+        // automatic one keeps them (an expiry it gives still applies). A
+        // credential stays one, its value is never turned back into text.
+        let (merged_kind, merged_expiry) = match mode {
+            AddMode::Explicit if existing.kind != "credential" => (Some(kind), Some(expires_at)),
+            AddMode::Explicit => (None, Some(expires_at)),
+            AddMode::Automatic => (forced_credential.then_some("credential"), expires_at.map(Some)),
+        };
         let updated = update_memory_in(
             store,
             &existing.id,
@@ -613,7 +660,7 @@ pub fn add_memory_to<S: MemoryStore + GraphStore + ?Sized>(
             merged_kind,
             Some(&merged_tags),
             Some(new_importance),
-            Some(expires_at),
+            merged_expiry,
             merged_metadata.as_ref(),
         )?;
         return Ok(match updated {
