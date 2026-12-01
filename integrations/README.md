@@ -1,42 +1,44 @@
-# Phase 7 : brancher MemoryPilot
+# Connecting MemoryPilot to a product
 
-## Règle d'isolation
+These notes are about the server crate (`crates/memorypilot-server`), which is in progress and is not part of the released binaries. The desktop MemoryPilot (one binary, one SQLite file) is described in the main README.
 
-Un produit ou un client = un tenant vierge, ou sa propre instance (image Docker chez lui, sa base Postgres). Jamais la base locale d'Antoine, jamais deux clients sur le même tenant : aucune donnée ne passe d'un client à l'autre. Seuls les credentials sont chiffrés par tenant ; un client qui ne veut pas que l'hébergeur puisse lire ses mémoires héberge l'image lui-même.
+## Isolation rule
 
-## claude.ai et ChatGPT (serveur)
+One product or one customer is one empty tenant, or its own instance (the Docker image on its side, with its own Postgres database). Never a personal desktop database, and never two customers in the same tenant: no data passes from one customer to another. Only credentials are encrypted per tenant; a customer who does not want the host to be able to read its memories hosts the image itself.
 
-1. Déployer `memorypilot-server` avec `MEMORYPILOT_PUBLIC_URL=https://…` et `MEMORYPILOT_ALLOWED_ORIGINS=https://claude.ai,https://chatgpt.com`.
-2. Créer un tenant, un space, une clé `read,write,subjects`.
-3. Dans Claude / ChatGPT : connecteur MCP personnalisé, URL `https://…/mcp`.
-4. Le client découvre OAuth (`/.well-known/oauth-authorization-server`), s'enregistre, ouvre `/oauth/authorize`.
-5. Coller la clé. Optionnel : un id d'utilisateur final. Chaque personne obtient son jeton `mpt_`.
+## claude.ai and ChatGPT (server)
 
-## iPhone
+1. Deploy `memorypilot-server` with `MEMORYPILOT_PUBLIC_URL=https://…` and `MEMORYPILOT_ALLOWED_ORIGINS=https://claude.ai,https://chatgpt.com`.
+2. Create a tenant, a space, and a key with `read,write,subjects`.
+3. In Claude or ChatGPT: a custom MCP connector, URL `https://…/mcp`.
+4. The client discovers OAuth (`/.well-known/oauth-authorization-server`), registers, and opens `/oauth/authorize`.
+5. Paste the key. Optional: an end-user id. Each person gets their own `mpt_` token.
 
-L'app parle HTTP comme les SDK. En Dart :
+## A mobile app
+
+The app speaks HTTP like the SDKs. In Dart:
 
 ```dart
 final client = MemoryPilot(baseUrl: 'https://…', apiKey: key).forSubject(userId);
 await client.addMemory({'content': note});
 ```
 
-Raccourci iOS : `POST https://…/v1/memories` avec `Authorization: Bearer` et `X-MemoryPilot-Subject`.
+From an iOS Shortcut: `POST https://…/v1/memories` with `Authorization: Bearer` and `X-MemoryPilot-Subject`.
 
-## Usage d'Antoine (local)
+## The desktop MemoryPilot
 
-Le MemoryPilot de bureau (binaire, base SQLite, servi par McpHub) est la mémoire de l'agent dans Cursor. Il n'est branché sur aucun produit et ne parle jamais au serveur SaaS. Un client MCP de bureau qui veut la même mémoire locale le lance en stdio :
+The desktop binary, with its SQLite file, is the memory of an agent in an editor. It is connected to no product and never talks to a server. A desktop MCP client that wants the same memory adds:
 
 ```json
 { "mcpServers": { "memorypilot": { "command": "MemoryPilot" } } }
 ```
 
-## LightFrame (SDK TypeScript)
+## A web product (TypeScript SDK)
 
 ```ts
-import { MemoryPilot } from "../../MemoryPilot/sdks/typescript/src/index.js";
+import { MemoryPilot } from "./sdks/typescript/src/index.js";
 
-// One tenant (and API key) per LightFrame customer; end users inside it.
+// One tenant (and API key) per customer of the product; end users inside it.
 const memory = new MemoryPilot({
   baseUrl: process.env.MEMORYPILOT_URL!,
   apiKey: customerApiKey,
@@ -44,19 +46,19 @@ const memory = new MemoryPilot({
 
 await memory.addMemory({
   content: `${userId} publishes in ${locale}`,
-  project: "lightframe",
+  project: "monapp",
 });
 ```
 
-Deux sites de deux clients différents ne partagent jamais un tenant : `forSubject` sépare les utilisateurs d'un même client, pas des entreprises.
+Two sites of two different customers never share a tenant: `forSubject` separates the users of one customer, not companies.
 
-## Docix / Konta (SDK Dart)
+## A Flutter app (Dart SDK)
 
-Dans l'app mobile, dépendance path :
+A path dependency on the SDK of this repository:
 
 ```yaml
 memorypilot:
-  path: ../../MemoryPilot/sdks/dart
+  path: sdks/dart
 ```
 
-Puis `MemoryPilot(baseUrl: …, apiKey: …).forSubject(userId)` pour les notes de collecte.
+Then `MemoryPilot(baseUrl: …, apiKey: …).forSubject(userId)`.
