@@ -561,6 +561,9 @@ mod tests {
 
         let again = db.consolidate_memories(0.95, true, None).unwrap();
         assert_eq!(again["memories_removed"], 0, "idempotent");
+        // Closing writes the ANN index next to the database: close first,
+        // or the folder is created again after it is removed.
+        drop(db);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -626,6 +629,9 @@ mod tests {
         let boosts = db.build_link_boosts_for(&[&old_car, &new_car]);
         assert!(boosts.get(&old_car).copied().unwrap_or(0.0) < 0.0);
         assert!(!boosts.contains_key(&new_car));
+        // Closing writes the ANN index next to the database: close first,
+        // or the folder is created again after it is removed.
+        drop(db);
         let _ = std::fs::remove_dir_all(dir);
     }
 }
