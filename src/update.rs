@@ -48,7 +48,6 @@ const SELF_TEST_TIMEOUT: Duration = Duration::from_secs(120);
 const BACKUPS_KEPT: usize = 3;
 /// Start of the name of a database copy still being written.
 const PARTIAL_BACKUP_PREFIX: &str = ".partial-memory-before-v";
-const LOCK_STALE_AFTER: Duration = Duration::from_secs(2 * 3600);
 
 static EXECUTABLE: OnceLock<Option<Executable>> = OnceLock::new();
 static RESTART_FAILED: AtomicBool = AtomicBool::new(false);
@@ -1336,43 +1335,33 @@ impl Drop for Installing {
 }
 
 /// One update at a time across every MemoryPilot process of the machine.
+/// An advisory lock (flock) on `update.lock`, held while the file stays
+/// open: the system releases it when its owner ends, however it ends, so a
+/// stale lock is never taken over by hand (no remove-then-create race).
 struct UpdateLock {
-    path: PathBuf,
+    _file: fs::File,
 }
 
 impl UpdateLock {
-    /// The lock holds the pid of its owner: it is taken over once that
-    /// process is gone, however long the update took. The age limit only
-    /// covers a lock whose pid is unreadable or was reused.
     fn acquire(dir: &Path) -> Result<Self, String> {
         let path = dir.join("update.lock");
-        let too_old = fs::metadata(&path)
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|modified| modified.elapsed().ok())
-            .is_some_and(|age| age > LOCK_STALE_AFTER);
-        let owner_gone = fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| text.trim().parse::<u32>().ok())
-            .is_some_and(|pid| !process_alive(pid));
-        if too_old || owner_gone {
-            let _ = fs::remove_file(&path);
-        }
         let mut file = fs::OpenOptions::new()
+            .read(true)
             .write(true)
-            .create_new(true)
+            .create(true)
+            .truncate(false)
             .open(&path)
-            .map_err(|_| "another update is already running".to_string())?;
-        let lock = Self { path };
-        std::io::Write::write_all(&mut file, std::process::id().to_string().as_bytes())
-            .map_err(|error| format!("cannot write {}: {}", lock.path.display(), error))?;
-        Ok(lock)
-    }
-}
-
-impl Drop for UpdateLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+            .map_err(|error| format!("cannot open {}: {}", path.display(), error))?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => return Err("another update is already running".to_string()),
+            Err(fs::TryLockError::Error(error)) => return Err(format!("cannot lock {}: {}", path.display(), error)),
+        }
+        // The owner's pid, for a person who looks: the lock itself is the flock.
+        file.set_len(0)
+            .and_then(|()| std::io::Write::write_all(&mut file, std::process::id().to_string().as_bytes()))
+            .map_err(|error| format!("cannot write {}: {}", path.display(), error))?;
+        Ok(Self { _file: file })
     }
 }
 
@@ -1710,19 +1699,23 @@ mod tests {
     }
 
     #[test]
-    fn update_lock_is_taken_over_only_from_a_dead_owner() {
+    fn update_lock_is_held_until_its_owner_drops_it() {
         let dir = PrivateDir::create().unwrap();
         let lock_path = dir.path.join("update.lock");
         let held = UpdateLock::acquire(&dir.path).unwrap();
         assert_eq!(fs::read_to_string(&lock_path).unwrap(), std::process::id().to_string());
         assert!(UpdateLock::acquire(&dir.path).is_err());
         drop(held);
-        assert!(!lock_path.exists());
-
-        fs::write(&lock_path, "2147483632").unwrap();
         assert!(UpdateLock::acquire(&dir.path).is_ok());
+
+        // A file left by a dead owner (no flock on it) is taken at once, and
+        // whatever it holds, a held lock is never taken over.
+        fs::write(&lock_path, "2147483632").unwrap();
+        let again = UpdateLock::acquire(&dir.path).unwrap();
+        assert!(UpdateLock::acquire(&dir.path).is_err());
         fs::write(&lock_path, "").unwrap();
         assert!(UpdateLock::acquire(&dir.path).is_err());
+        drop(again);
     }
 
     #[test]
