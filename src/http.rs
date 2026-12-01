@@ -1,7 +1,7 @@
-/// MemoryPilot v4.0 — Optional HTTP Server.
-/// Multi-threaded worker pool — each worker owns its own DB connection.
-/// Supports both REST API and MCP Streamable HTTP transport (POST/GET /mcp).
-/// Feature-gated behind `http` feature flag.
+//! MemoryPilot v4.0 — Optional HTTP Server.
+//! Multi-threaded worker pool — each worker owns its own DB connection.
+//! Supports both REST API and MCP Streamable HTTP transport (POST/GET /mcp).
+//! Feature-gated behind `http` feature flag.
 
 #[cfg(feature = "http")]
 use std::sync::Arc;
@@ -453,10 +453,12 @@ fn handle_mcp_request(
         "initialize" => crate::protocol::JsonRpcResponse::success(
             req.id.clone(),
             json!({
-                "protocolVersion": match req.params.get("protocolVersion").and_then(|v| v.as_str()) {
-                    Some(v @ ("2024-11-05" | "2025-03-26" | "2025-06-18")) => v,
-                    _ => "2025-03-26",
-                },
+                "protocolVersion": req
+                    .params
+                    .get("protocolVersion")
+                    .and_then(|v| v.as_str())
+                    .filter(|v| matches!(*v, "2024-11-05" | "2025-03-26" | "2025-06-18"))
+                    .unwrap_or("2025-03-26"),
                 "capabilities": { "tools": { "listChanged": false } },
                 "serverInfo": { "name": "MemoryPilot", "version": env!("CARGO_PKG_VERSION") },
                 "instructions": crate::tools::server_instructions()

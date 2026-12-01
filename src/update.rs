@@ -1009,7 +1009,7 @@ fn prune_backups(dir: &Path, keep: usize) {
             }
         }
     }
-    backups.sort_by(|left, right| right.0.cmp(&left.0));
+    backups.sort_by_key(|backup| std::cmp::Reverse(backup.0));
     for (_, path) in backups.into_iter().skip(keep) {
         let _ = fs::remove_file(path);
     }

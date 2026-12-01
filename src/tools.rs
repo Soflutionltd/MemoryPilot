@@ -2127,7 +2127,7 @@ fn handle_get_project_brain(db: &Database, args: &Value) -> Value {
     let project = match args
         .get("project")
         .and_then(|v| v.as_str())
-        .or_else(|| proj_detect.as_deref())
+        .or(proj_detect.as_deref())
     {
         Some(p) => p,
         None => return tool_error("project or working_dir is required, and project must be found"),
