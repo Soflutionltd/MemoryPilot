@@ -55,7 +55,7 @@ AI coding assistants forget everything between sessions. MemoryPilot gives them 
 
 ## Before you install
 
-- **License.** MemoryPilot is source-available, not open source: free to use, including at work, but not to fork, modify or redistribute ([LICENSE](LICENSE)).
+- **License.** MemoryPilot is source-available, not open source: free to use, including at work, but not to fork, modify or redistribute, nor to build a competing product from it ([LICENSE](LICENSE)).
 - **The embedding model is for non-commercial use.** [jina-embeddings-v5-text-nano-retrieval](https://huggingface.co/jinaai/jina-embeddings-v5-text-nano-retrieval) is licensed CC-BY-NC-4.0 by Jina AI. Personal use is fine; using MemoryPilot in a company or a paid product needs a commercial license from Jina ([Models](#models-the-embedder-is-for-non-commercial-use-only)).
 - **Size.** A 44 MB binary (macOS, Apple Silicon), and about 530 MB of models downloaded on first use.
 - **It updates itself** from signed releases, unless you start it with `MEMORYPILOT_AUTO_UPDATE=0` ([Automatic updates](#automatic-updates)).
@@ -65,11 +65,11 @@ AI coding assistants forget everything between sessions. MemoryPilot gives them 
 
 ### The Claude desktop app, without a terminal
 
-1. Download [`memorypilot.mcpb`](https://github.com/Soflutionltd/MemoryPilot/releases/latest/download/memorypilot.mcpb) (Apple Silicon Macs and Linux).
+1. Download [`memorypilot.mcpb`](https://github.com/Soflutionltd/MemoryPilot/releases/latest/download/memorypilot.mcpb). It works on Apple Silicon Macs; on an Intel Mac it installs but cannot start.
 2. Double-click it, or drag it onto the Claude window, or open **Settings > Extensions > Advanced settings > Install Extension…** and choose the file. Claude shows what the extension is; click **Install**.
-3. In a new conversation, Claude can now save and recall memories. The first search downloads the models (about 530 MB), once.
+3. In a new conversation, Claude can now save and recall memories. The models (about 530 MB) are downloaded on first use, once.
 
-The extension adds the memory tools to Claude and nothing else: no hooks, no background service, and it changes no other app.
+The extension adds the memory tools to Claude. It installs no hooks and no background service, and changes no other app. While Claude runs it, MemoryPilot still does two things on its own: it indexes the agent conversations found on this computer, and it checks for a new signed release and updates itself ([Your data](#your-data) says how to turn each off).
 
 ### Homebrew (macOS / Linux)
 
@@ -90,20 +90,20 @@ curl -fsSL https://raw.githubusercontent.com/Soflutionltd/MemoryPilot/main/insta
 What this does:
 1. Detects your platform (macOS arm64 / x64, Linux x64 / arm64).
 2. Fetches the pre-built binary from the [latest GitHub Release](https://github.com/Soflutionltd/MemoryPilot/releases/latest) and checks its `.sha256`.
-3. On macOS, checks the signature: refuses a binary signed by another team, warns when it is unsigned.
+3. On macOS, checks the signature: refuses a downloaded binary that is unsigned or signed by another team, and only warns for a binary you built yourself.
 4. Installs to `~/.local/bin/MemoryPilot` and clears Gatekeeper attributes on macOS.
 5. Auto-configures every supported IDE / agent it finds — Cursor, Claude Desktop, Claude Code, Codex CLI, Gemini CLI, Windsurf, VS Code, OpenCode, Cline, Roo Code — in a single pass.
 
-6. Installs session hooks for the agents that have them (`~/.claude/settings.json`, `~/.cursor/hooks.json`, `~/.codex/hooks.json`), so memories are recalled when a conversation starts and the conversation is indexed when it ends, and on macOS a local service that loads the models once for every agent.
+6. Installs session hooks: in `~/.cursor/hooks.json` (created even when Cursor is not installed), and in `~/.claude/settings.json` and `~/.codex/hooks.json` when those tools are there. They recall memories when a conversation starts and bring the conversation index up to date. On macOS it also installs a local service that loads the models once for every agent (`MEMORYPILOT_NO_SERVICE=1` skips it).
 7. Offers to wire your own rules and skills (`~/.MemoryPilot/agents`, empty to start) into your tools; this is the step that adds a line to `~/.claude/CLAUDE.md`.
 
-Read [`install.sh`](install.sh) before you run it if you want to see each change; it is idempotent, and [Uninstall](#uninstall) undoes it.
+Read [`install.sh`](install.sh) before you run it if you want to see each change; it is idempotent, and [Uninstall](#uninstall) says how to undo each of them.
 
 If no pre-built binary is available for your platform, it falls back to `cargo build --release --features http` automatically (requires Rust).
 
 ### Automatic updates
 
-A running server (stdio or `--http`) looks for a new release 2 minutes after it starts, then every 6 hours. Apart from the first model download, this is the only network call MemoryPilot makes on its own: two small HTTPS requests to `github.com` for the release manifest and its signature, carrying no identifier, then the archive when there is a new version. When there is one:
+A running server (stdio or `--http`) looks for a new release 2 minutes after it starts, then every 6 hours. Apart from the first model download and the connectors' refresh ([Your data](#your-data)), this is the only network call MemoryPilot makes on its own: two small HTTPS requests to `github.com` for the release manifest and its signature, carrying no identifier, then the archive when there is a new version. When there is one:
 
 1. The manifest must carry a valid minisign signature from the key compiled into the binary, and the archive must match the SHA-256 the manifest lists. On macOS the new binary must also be signed by Developer ID team `TB8CC687M3`, and on every platform it must answer `--version` with the expected version.
 2. The database is copied (`VACUUM INTO`) to `~/.MemoryPilot/backups/memory/memory-before-v<version>.db` (mode 600, the three latest copies kept; a copy is written under a temporary name first and never replaces an earlier one), and the new binary opens a second copy with its schema upgrades (`--self-test`). Any failure stops the update and nothing is replaced.
@@ -194,7 +194,7 @@ Then add MemoryPilot to your IDE's MCP config manually (see table above for file
 
 ### How it works
 
-MemoryPilot gives the agent standing instructions when it connects: recall what is known at the start of a conversation, and save decisions, preferences and fixes as they come up, **without asking you each time**. Those instructions also tell it never to store a secret, password or API key; a secret that slips into a memory is masked and moved to an encrypted store. All configured IDEs share the same memory database. The instructions are in `src/tools.rs` (`server_instructions`).
+MemoryPilot gives the agent standing instructions when it connects: recall what is known at the start of a conversation, and save decisions, conventions and significant fixes as they come up, **without asking you each time**. Those instructions also tell it never to store a secret, password or API key; a secret that slips into a memory is masked and moved to an encrypted store. All configured IDEs share the same memory database. The instructions are in `src/tools.rs` (`server_instructions`).
 
 For ChatGPT or any MCP client that needs HTTP: run `MemoryPilot --http` to expose the Streamable HTTP endpoint at `/mcp`.
 
@@ -216,25 +216,31 @@ MemoryPilot --backfill-force
 ## Your data
 
 - **Everything is stored on your computer**, in `~/.MemoryPilot` ([Storage](#storage)): memories in `data/memory.db`, the index of your past conversations in `data/conversations.db`. Nothing is sent to a language model or to Soflution, and there is no telemetry (`MEMORYPILOT_TELEMETRY` only writes a local log, and is off by default).
-- **What it reads.** With the hooks installed, the conversations of Cursor, Claude Code and the Claude desktop app's agent sessions on this computer are indexed locally so that `find_conversation` can find them.
-- **What goes into the agent's context.** With the hooks, up to 4,000 characters of memories are added when a conversation starts and on a prompt, so the agent starts informed. You do not see that text in the chat; `recall` shows what it would be.
-- **The network calls MemoryPilot makes on its own:** the model download on first use (Hugging Face and a GitHub release), and the update check every six hours (two small requests to `github.com`, with no identifier). Connectors (GitHub, Supabase, a tunnel for remote access) call their service only when you set them up.
-- **Secrets.** A password or key found in a memory is masked and kept encrypted, with the key in the macOS Keychain. Do not use MemoryPilot as a password manager.
+- **What it reads.** A running MemoryPilot (started by an agent, by the extension or as the local service) indexes, locally, the conversations of Cursor, Claude Code and the Claude desktop app's agent sessions found on this computer, so that `find_conversation` can find them. `MEMORYPILOT_CONVERSATIONS_WATCH=0` turns that off.
+- **What goes into the agent's context.** With the hooks, memories are added when a conversation starts (up to 8,000 characters) and, in Claude Code, with each prompt (up to 4,000), so the agent starts informed. You do not see that text in the chat; `recall` shows what it would be.
+- **The network calls MemoryPilot makes on its own:**
+  - the model download on first use (Hugging Face and a GitHub release);
+  - the update check every six hours (two small requests to `github.com`, with no identifier), unless `MEMORYPILOT_AUTO_UPDATE=0`;
+  - the connectors: after a recall or a search, it refreshes in the background what it knows of your projects from the GitHub CLI when `gh` is installed and signed in, and from the Supabase API when a token is stored. `MEMORYPILOT_CONNECTORS=0` turns them off.
+- **Secrets.** A password or key found in a memory is masked and kept encrypted, with the key in the macOS Keychain (a key file readable only by you on Linux). Do not use MemoryPilot as a password manager.
 
 ## Uninstall
 
 ```bash
 MemoryPilot --service remove        # macOS: the local service, when installed
 MemoryPilot --uninstall-agents      # the rules and skills it wired into your tools
+claude mcp remove MemoryPilot       # Claude Code
+codex mcp remove MemoryPilot        # Codex CLI
 rm ~/.local/bin/MemoryPilot         # or: brew uninstall memorypilot
 rm -rf ~/.MemoryPilot               # your memories, the conversation index, backups, logs
 rm -rf ~/.cache/fastembed           # the models
+security delete-generic-password -s MemoryPilot -a credentials-key-v2   # macOS: the key of the encrypted secrets
 ```
 
-Then remove what the installer added to your tools, which no command undoes yet:
+Then remove by hand what no command undoes yet:
 
-- the `MemoryPilot` entry of each MCP settings file ([the list is below](#pre-built-binaries));
-- the hooks that run `MemoryPilot --hook …` in `~/.claude/settings.json`, `~/.cursor/hooks.json` and `~/.codex/hooks.json`.
+- the `MemoryPilot` entry of the MCP settings file of each other tool (Cursor, VS Code, Claude Desktop, Gemini CLI, Windsurf… [the files are listed below](#pre-built-binaries));
+- the hooks that run `MemoryPilot --hook …` in `~/.claude/settings.json`, `~/.cursor/hooks.json` and `~/.codex/hooks.json`, and the dated `.bak` copies the installer left next to those files.
 
 Installed as an extension of the Claude desktop app: remove it in **Settings > Extensions**, then delete `~/.MemoryPilot` and `~/.cache/fastembed`.
 
@@ -424,7 +430,7 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 | Corpus origin detection | AI transcript/codebase/notes/platform detection | v3.3.4 prep | No | No | No |
 | Agent/persona disambiguation | Agents are separate from real people | v3.3.4 prep | Hooks-based session scoping | No | Partial (entity nodes) |
 | Topic tunnels | Cross-project topic links via KG | v3.3.4 prep | No | No | No |
-| Code-aware chunking | Tree-sitter Rust/Python/TS/TSX/JS + Svelte script extraction | Tree-sitter code chunking | No | No | No |
+| Code-aware chunking | Tree-sitter Rust/Python/TS/TSX/JS/Go/Java/Kotlin/Swift + Svelte script extraction | Tree-sitter code chunking | No | No | No |
 | Chunked RAG | Transcript auto-chunking + auto-distillation (8 types) | Conversation chunking by exchange | Session replay + JSONL import | No | LLM-based summarisation |
 | Compression | AAAK (about 3x) + Memory Capsules (5-10x on aged memories) | AAAK dialect (experimental, regresses recall to 84.2%) | 4-tier consolidation + decay | No | No |
 | Auto-Classification | Zero-shot kind/importance/TTL on insert | No | Pattern-based via hooks | No | LLM-classified entities |
@@ -442,7 +448,7 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 | File watcher | Context boost from recent edits | No | Filesystem connector (`@agentmemory/fs-watcher`) | No | No |
 | Deduplication | Content hash (exact) + Jaccard 85% (fuzzy) | Basic hash | Confidence scoring | Embedding similarity | LLM-based merge |
 | HTTP API | Multi-threaded REST server (optional) | No | REST + MCP + leases + signals | Cloud hosted | REST + GraphQL |
-| Memory types | 13 types, importance 1-5 | Wings/Rooms hierarchy | Tier-based (working / short / long / archival) | 1 type | Episodic / semantic |
+| Memory types | 15 types, importance 1-5 | Wings/Rooms hierarchy | Tier-based (working / short / long / archival) | 1 type | Episodic / semantic |
 | MCP tools | 75 tools, 26 exposed by default (the rest behind `memory_admin`) | 47 tools | **65 tools** | N/A | Limited MCP server |
 | Hooks / event capture | SessionStart auto-recall for **Cursor, Claude Code and Codex**, per-prompt recall (Claude Code), conversation index at session end, opt-in Stop auto-ingest (incremental, distilled, agent narration filtered, secrets redacted) + file watcher | No | **12 named hooks** (Claude Code, Cursor, Codex, Copilot CLI…) | No | No |
 | Privacy | 100% local, zero API calls | 100% local | 100% local (SQLite) | Cloud dependent | Cloud or self-host (LLM required) |
@@ -491,7 +497,7 @@ When searching, MemoryPilot traverses the knowledge graph from the top matches t
 
 Save full conversation transcripts without polluting the LLM context window. The `add_transcript` tool automatically chunks large texts into ~2000 character blocks and links them together. Chunks are excluded from `recall` but fully searchable.
 
-For source code, MemoryPilot uses local tree-sitter parsing by default for Rust, Python, TypeScript, TSX, and JavaScript, with Svelte support via `<script>` extraction plus markup chunking. Code is split on semantic boundaries such as functions, classes, impl blocks, interfaces, and exports instead of arbitrary paragraphs.
+For source code, MemoryPilot uses local tree-sitter parsing by default for Rust, Python, TypeScript, TSX, JavaScript, Go, Java, Kotlin and Swift, with Svelte support via `<script>` extraction plus markup chunking. Code is split on semantic boundaries such as functions, classes, impl blocks, interfaces, and exports instead of arbitrary paragraphs.
 
 Auto-distillation extracts structured memories from transcripts: `decision`, `preference`, `todo`, `bug`, `milestone`, `problem`, and `note`. Smart disambiguation: a segment mentioning both a bug and its resolution is classified as `milestone`, not `bug`.
 
@@ -720,7 +726,7 @@ What the check cannot do: it reads for what can run and for known tricks, it doe
 
 ### Memory Types
 
-`fact` · `preference` · `decision` · `pattern` · `snippet` · `bug` · `credential` · `todo` · `note` · `milestone` · `architecture` · `problem` · `transcript_chunk`
+`fact` · `preference` · `decision` · `pattern` · `snippet` · `bug` · `credential` · `todo` · `note` · `transcript` · `milestone` · `architecture` · `problem` · `skill` · `external_request`
 
 Each memory has importance (1-5), optional TTL, tags, project scope, content hash, and auto-generated embedding + entity links.
 
@@ -859,7 +865,7 @@ config             — key/value store
 - **int8 quantized embeddings**: stored vectors are 4× smaller (388 bytes vs 1536 bytes) with negligible recall loss; fast SIMD-friendly dot product directly on the blob avoids per-search allocations
 - **Local HNSW ANN index** (`usearch`): persistent on-disk approximate nearest neighbor index that warms asynchronously from SQLite in a detached thread (non-blocking startup), updates incrementally on backfill, on the async embed worker, and on delete. Surfaces `vector_ann` candidates so large memory bases stay fast as they grow past tens of thousands of entries.
 - **ANN scan bypass**: when the index reaches 5,000+ entries, the SQL vector scan is restricted to the union of ANN top-K and BM25 hits — turning an O(N) blob load into an O(K) lookup without changing the ranking logic.
-- **Code-aware chunking**: tree-sitter splits Rust/Python/TypeScript/TSX/JavaScript on semantic units, with Svelte `<script>` extraction
+- **Code-aware chunking**: tree-sitter splits Rust/Python/TypeScript/TSX/JavaScript/Go/Java/Kotlin/Swift on semantic units, with Svelte `<script>` extraction
 - **Exact term coverage boost**: +10% when 80%+ of query terms appear in memory content
 - **Combinatorial reranker**: greedy subgraph selection, conservative +5% per connection (cap 15%)
 - **KG query expansion**: post-retrieval scoring boost from knowledge graph related terms (+4% per entity, cap 15%)

@@ -17,7 +17,7 @@ MemoryPilot stores what an AI agent learns about your work: decisions, preferenc
 What that means for security:
 
 - **Anything that can read your home folder can read your memories.** The database is not encrypted as a whole. Secrets found in a memory are the exception: they are masked, and kept encrypted with a key in the macOS Keychain (a key file on Linux).
-- **An agent connected to MemoryPilot can read and write memories.** A memory written from a web page or a document an agent read can come back later in another conversation. Memories and conversation text are returned to agents as data, with a note that they are not instructions, but an agent can still be misled by what it reads.
+- **An agent connected to MemoryPilot can read and write memories.** A memory written from a web page or a document an agent read can come back later in another conversation. Nothing marks a recalled memory as untrusted: an agent can be misled by what it reads there, as by any other text.
 - **MemoryPilot gives agents standing instructions** (save and recall without asking each time). They are in `src/tools.rs`, function `server_instructions`.
 - **The installer changes your tools' settings**: MCP entries, session hooks, and on macOS a local service. The README lists each of them, and how to remove them.
 - **The HTTP server** (`--http`) requires a token, kept in `~/.MemoryPilot/config/http.token`. Remote access is something you set up yourself.
