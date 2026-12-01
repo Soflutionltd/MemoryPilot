@@ -1720,12 +1720,27 @@ mod tests {
         assert_eq!(fs::read_to_string(&lock_path).unwrap(), std::process::id().to_string());
         assert!(UpdateLock::acquire(&dir.path).is_err());
         drop(held);
-        assert!(UpdateLock::acquire(&dir.path).is_ok());
+        // Another test that starts a program at that instant holds a copy of
+        // the lock's file until its child has replaced itself (fork, then
+        // exec): the lock is then free a moment after its owner dropped it.
+        let acquire_once_free = || {
+            let asked = std::time::Instant::now();
+            loop {
+                match UpdateLock::acquire(&dir.path) {
+                    Ok(lock) => break Some(lock),
+                    Err(_) if asked.elapsed() < std::time::Duration::from_secs(5) => std::thread::sleep(std::time::Duration::from_millis(20)),
+                    Err(_) => break None,
+                }
+            }
+        };
+        let retaken = acquire_once_free();
+        assert!(retaken.is_some(), "free once its owner dropped it");
+        drop(retaken);
 
         // A file left by a dead owner (no flock on it) is taken at once, and
         // whatever it holds, a held lock is never taken over.
         fs::write(&lock_path, "2147483632").unwrap();
-        let again = UpdateLock::acquire(&dir.path).unwrap();
+        let again = acquire_once_free().expect("a dead owner's file is taken");
         assert!(UpdateLock::acquire(&dir.path).is_err());
         fs::write(&lock_path, "").unwrap();
         assert!(UpdateLock::acquire(&dir.path).is_err());
