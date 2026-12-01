@@ -304,7 +304,7 @@ pub(crate) fn stage(root: &Path, work: &str, folder: &str, source: &Source) -> R
     if let Some(branch) = &source.branch {
         args.extend(["--branch", branch.as_str()]);
     }
-    args.extend([source.repo.as_str(), clone_str.as_str()]);
+    args.extend(["--", source.repo.as_str(), clone_str.as_str()]);
     let copied = run_network(&args).and_then(|_| {
         let commit = run("git", &["rev-parse", "HEAD"], Some(&clone))?.trim().to_string();
         for part in [Some(&source.claude), source.cursor.as_ref()].into_iter().flatten() {
