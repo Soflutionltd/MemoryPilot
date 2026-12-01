@@ -88,6 +88,19 @@ fn server_origin(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| format!("{}://{}", scheme.to_ascii_lowercase(), host))
 }
 
+/// A repository URL without the user and password of its authority
+/// (`https://token@github.com/...`): the path names the repository.
+fn without_userinfo(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..end].rsplit_once('@') {
+        Some((_, host)) => format!("{}://{}{}", scheme, host, &rest[end..]),
+        None => url.to_string(),
+    }
+}
+
 /// `name@1.2.3` or `@scope/name@1.2.3`, as npx and uvx take them.
 fn is_versioned_package(arg: &str) -> bool {
     if arg.starts_with('-') {
@@ -258,7 +271,7 @@ impl Ctx<'_> {
                     "cursor_via": cursor_via,
                     "version": (!p.version.is_empty()).then_some(p.version.clone()),
                     "source": source.as_ref().map(|s| format!("git {}", &s.commit[..s.commit.len().min(7)])),
-                    "url": source.as_ref().map(|s| s.repo.clone()),
+                    "url": source.as_ref().map(|s| without_userinfo(&s.repo)),
                 });
                 self.entry("plugin", &p.name, if source.is_some() { "vendor" } else { "perso" }, &p.dir, targets, extra)
             })
@@ -368,5 +381,8 @@ mod tests {
         assert_eq!(server_origin("HTTPS://[::1]:9000/mcp").as_deref(), Some("https://[::1]:9000"));
         assert_eq!(server_origin("https://token@/path"), None);
         assert_eq!(server_origin("mcp.example.com/sse"), None);
+        assert_eq!(without_userinfo("https://x-access-token:ghp_abc@github.com/o/r.git"), "https://github.com/o/r.git");
+        assert_eq!(without_userinfo("https://github.com/o/r@v1"), "https://github.com/o/r@v1");
+        assert_eq!(without_userinfo("git@github.com:o/r.git"), "git@github.com:o/r.git");
     }
 }
