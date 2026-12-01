@@ -144,7 +144,9 @@ fn skill_files(dir: &Path) -> Vec<String> {
             if entry.file_name().to_string_lossy().starts_with('.') {
                 continue;
             }
-            if path.is_dir() {
+            // Links are not followed: one to a parent folder would never end.
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
                 stack.push(path);
             } else if let Ok(rel) = path.strip_prefix(dir) {
                 let rel = rel.to_string_lossy().to_string();
@@ -264,6 +266,16 @@ mod tests {
         write(&r.join("plugins/other/skills/audit/SKILL.md"), "---\nname: audit\ndescription: other\n---\n");
         write(&r.join("plugins/other/skills/polish/SKILL.md"), "---\nname: polish\ndescription: |\n  line one\n  line two\n---\n");
         root
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skill_files_do_not_follow_links_to_folders() {
+        let root = fixture();
+        let dir = root.path().join("skills/deploy");
+        std::os::unix::fs::symlink(&dir, dir.join("again")).unwrap();
+        std::os::unix::fs::symlink(&dir, dir.join("references/back")).unwrap();
+        assert_eq!(skill_files(&dir), vec!["again", "references/back", "references/steps.md"]);
     }
 
     #[test]
