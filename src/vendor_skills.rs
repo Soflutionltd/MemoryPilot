@@ -18,7 +18,7 @@
 //! Nothing a skill ships is ever run: files are copied, symbolic links are
 //! left out, and the copy is only read by the agents once the user applied it.
 
-use crate::plugins::{diff, files, run, run_network, through_link};
+use crate::plugins::{diff, files, run, run_network, through_link, UNDONE_PREFIX};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -308,7 +308,13 @@ fn backup(root: &Path, name: &str) -> Result<PathBuf, String> {
     let label = read_source(&dir).map(|source| short(&source.commit).to_string()).unwrap_or_else(|| "manual".into());
     let dest = backups.join(format!("{}-{}", label, chrono::Local::now().format("%Y%m%d-%H%M%S")));
     std::fs::rename(&dir, &dest).map_err(|e| format!("{}: {}", dest.display(), e))?;
-    let mut olds: Vec<PathBuf> = std::fs::read_dir(&backups).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    let mut olds: Vec<PathBuf> = std::fs::read_dir(&backups)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| !e.file_name().to_string_lossy().starts_with(UNDONE_PREFIX))
+        .map(|e| e.path())
+        .collect();
     olds.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
     while olds.len() > BACKUPS_KEPT {
         let _ = std::fs::remove_dir_all(olds.remove(0));
@@ -589,6 +595,25 @@ mod tests {
         let mut all = vec!["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
         all.extend_from_slice(args);
         run("git", &all, Some(dir)).unwrap();
+    }
+
+    #[test]
+    fn undone_copies_do_not_count_among_the_backups_kept() {
+        let root = temp_dir("backups");
+        let undone = root.0.join(BACKUPS_DIR).join("alpha").join(format!("{}20260101-000000", UNDONE_PREFIX));
+        std::fs::create_dir_all(&undone).unwrap();
+        for commit in ["1111111", "2222222", "3333333"] {
+            let source = Source { repo: "https://example.com/r.git".into(), commit: commit.into(), branch: None, path: ".".into() };
+            write(&root.0.join("alpha").join(SOURCE_FILE), &serde_json::to_string(&source).unwrap());
+            backup(&root.0, "alpha").unwrap();
+        }
+        let mut left: Vec<String> = std::fs::read_dir(root.0.join(BACKUPS_DIR).join("alpha"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().chars().take(7).collect())
+            .collect();
+        left.sort();
+        assert_eq!(left, vec!["1111111", "2222222", "3333333", "undone-"]);
     }
 
     /// A local repository standing for upstream, with two skills.

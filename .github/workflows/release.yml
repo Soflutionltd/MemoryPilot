@@ -25,6 +25,12 @@ jobs:
     name: build (${{ matrix.target }})
     needs: test
     runs-on: ${{ matrix.os }}
+    # Provenance of the Linux archives: scripts/publish-update-manifest.sh
+    # checks it (gh attestation verify) before signing their digests.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -88,6 +94,11 @@ jobs:
           tar -czf "$archive" -C "$stage" MemoryPilot
           shasum -a 256 "$archive" > "$archive.sha256"
           ls -lh "$archive"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: MemoryPilot-${{ matrix.target }}.tar.gz
 
       - name: Upload artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

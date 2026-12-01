@@ -39,20 +39,24 @@ fn links_to(link: &Path, target: &Path) -> bool {
     }
 }
 
-/// Date (YYYY-MM-DD) of the most recent file under `path`.
+/// Date (YYYY-MM-DD) of the most recent file under `path`. `path` itself
+/// may be a link; the links inside are not followed (one to a parent folder
+/// would never end).
 fn updated(path: &Path) -> Option<String> {
-    let mut newest = None;
-    let mut stack = vec![path.to_path_buf()];
-    while let Some(p) = stack.pop() {
-        let Ok(meta) = std::fs::metadata(&p) else { continue };
-        if meta.is_dir() {
-            for entry in std::fs::read_dir(&p).into_iter().flatten().flatten() {
-                if !entry.file_name().to_string_lossy().starts_with('.') {
-                    stack.push(entry.path());
-                }
+    let meta = std::fs::metadata(path).ok()?;
+    let mut newest = if meta.is_dir() { None } else { meta.modified().ok() };
+    let mut stack = if meta.is_dir() { vec![path.to_path_buf()] } else { Vec::new() };
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            if entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
             }
-        } else if let Ok(modified) = meta.modified() {
-            newest = Some(newest.map_or(modified, |n: std::time::SystemTime| n.max(modified)));
+            let Ok(kind) = entry.file_type() else { continue };
+            if kind.is_dir() {
+                stack.push(entry.path());
+            } else if let Ok(modified) = entry.metadata().and_then(|m| m.modified()) {
+                newest = Some(newest.map_or(modified, |n: std::time::SystemTime| n.max(modified)));
+            }
         }
     }
     newest.map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%d").to_string())
@@ -69,6 +73,32 @@ fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
         .collect();
     dirs.sort();
     dirs
+}
+
+/// Scheme, host and port of a server URL, nothing else: its user, password,
+/// path, query and fragment can hold a token. `None` for what is not an
+/// absolute URL with a host.
+fn server_origin(url: &str) -> Option<String> {
+    let (scheme, rest) = url.trim().split_once("://")?;
+    if scheme.is_empty() || !scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.')) {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    (!host.is_empty()).then(|| format!("{}://{}", scheme.to_ascii_lowercase(), host))
+}
+
+/// A repository URL without the user and password of its authority
+/// (`https://token@github.com/...`): the path names the repository.
+fn without_userinfo(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    match rest[..end].rsplit_once('@') {
+        Some((_, host)) => format!("{}://{}{}", scheme, host, &rest[end..]),
+        None => url.to_string(),
+    }
 }
 
 /// `name@1.2.3` or `@scope/name@1.2.3`, as npx and uvx take them.
@@ -241,7 +271,7 @@ impl Ctx<'_> {
                     "cursor_via": cursor_via,
                     "version": (!p.version.is_empty()).then_some(p.version.clone()),
                     "source": source.as_ref().map(|s| format!("git {}", &s.commit[..s.commit.len().min(7)])),
-                    "url": source.as_ref().map(|s| s.repo.clone()),
+                    "url": source.as_ref().map(|s| without_userinfo(&s.repo)),
                 });
                 self.entry("plugin", &p.name, if source.is_some() { "vendor" } else { "perso" }, &p.dir, targets, extra)
             })
@@ -259,7 +289,7 @@ impl Ctx<'_> {
             .map(|(name, server)| {
                 let command = server["command"].as_str().unwrap_or("");
                 let args: Vec<&str> = server["args"].as_array().map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
-                let url = server["url"].as_str().map(|u| u.split('?').next().unwrap_or(u).to_string());
+                let url = server["url"].as_str().and_then(server_origin);
                 // A published package written `name@version` among the arguments.
                 let package = args.iter().find(|a| is_versioned_package(a));
                 let perso = command.starts_with(&own) || args.iter().any(|a| a.starts_with(&own)) || command.contains("/.local/bin/");
@@ -323,5 +353,36 @@ mod tests {
         assert!(!is_versioned_package("@scope/name"));
         assert!(!is_versioned_package("https://mcp.example.com/sse"));
         assert!(!is_versioned_package("user@host"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn updated_does_not_follow_links_to_folders() {
+        let dir = std::env::temp_dir().join(format!("memorypilot-catalog-updated-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/file.md"), "x").unwrap();
+        // Two links back to the top: followed, the walk would visit 2^n folders.
+        std::os::unix::fs::symlink(&dir, dir.join("sub/a")).unwrap();
+        std::os::unix::fs::symlink(&dir, dir.join("sub/b")).unwrap();
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        assert_eq!(updated(&dir), Some(today.clone()));
+        assert_eq!(updated(&dir.join("sub/file.md")), Some(today));
+        assert_eq!(updated(&dir.join("missing")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn server_urls_keep_only_their_origin() {
+        assert_eq!(server_origin("https://mcp.example.com/sse?key=secret").as_deref(), Some("https://mcp.example.com"));
+        assert_eq!(server_origin("https://user:token@mcp.example.com:8443/t/abc#x").as_deref(), Some("https://mcp.example.com:8443"));
+        assert_eq!(server_origin("http://127.0.0.1:3000").as_deref(), Some("http://127.0.0.1:3000"));
+        assert_eq!(server_origin("https://a@b@host.example/p").as_deref(), Some("https://host.example"));
+        assert_eq!(server_origin("HTTPS://[::1]:9000/mcp").as_deref(), Some("https://[::1]:9000"));
+        assert_eq!(server_origin("https://token@/path"), None);
+        assert_eq!(server_origin("mcp.example.com/sse"), None);
+        assert_eq!(without_userinfo("https://x-access-token:ghp_abc@github.com/o/r.git"), "https://github.com/o/r.git");
+        assert_eq!(without_userinfo("https://github.com/o/r@v1"), "https://github.com/o/r@v1");
+        assert_eq!(without_userinfo("git@github.com:o/r.git"), "git@github.com:o/r.git");
     }
 }

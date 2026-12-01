@@ -23,6 +23,9 @@ pub(crate) const UPDATES_DIR: &str = ".updates";
 const BACKUPS_DIR: &str = ".backups";
 /// Previous versions kept in `plugins/.backups/` per plugin after an update.
 const BACKUPS_KEPT: usize = 3;
+/// Prefix of a copy set aside by `--rollback-update`, kept in `.backups/`
+/// but not one of the `BACKUPS_KEPT` copies an undo may restore.
+pub(crate) const UNDONE_PREFIX: &str = "undone-";
 const NETWORK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 #[derive(Debug, Clone, PartialEq)]
@@ -235,6 +238,19 @@ pub(crate) fn run_network(args: &[&str]) -> Result<String, String> {
         .stderr(std::process::Stdio::piped())
         .spawn()
         .map_err(|e| format!("{}: {}", label, e))?;
+    // Read while git runs: a remote that prints more than a pipe holds would
+    // otherwise block it until the timeout.
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_string(&mut text);
+            }
+            text
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
+    let stderr = drain(child.stderr.take().map(|pipe| Box::new(pipe) as Box<dyn Read + Send>));
     let deadline = std::time::Instant::now() + NETWORK_TIMEOUT;
     let status = loop {
         match child.try_wait().map_err(|e| format!("{}: {}", label, e))? {
@@ -247,16 +263,8 @@ pub(crate) fn run_network(args: &[&str]) -> Result<String, String> {
             None => std::thread::sleep(std::time::Duration::from_millis(100)),
         }
     };
-    // These commands print a few lines at most: read once they have exited.
-    let read = |pipe: Option<&mut dyn Read>| {
-        let mut text = String::new();
-        if let Some(pipe) = pipe {
-            let _ = pipe.read_to_string(&mut text);
-        }
-        text
-    };
-    let stdout = read(child.stdout.as_mut().map(|pipe| pipe as &mut dyn Read));
-    let stderr = read(child.stderr.as_mut().map(|pipe| pipe as &mut dyn Read));
+    let stdout = stdout.join().unwrap_or_default();
+    let stderr = stderr.join().unwrap_or_default();
     if !status.success() {
         return Err(format!("{}: {}", label, stderr.trim()));
     }
@@ -304,7 +312,7 @@ pub(crate) fn stage(root: &Path, work: &str, folder: &str, source: &Source) -> R
     if let Some(branch) = &source.branch {
         args.extend(["--branch", branch.as_str()]);
     }
-    args.extend([source.repo.as_str(), clone_str.as_str()]);
+    args.extend(["--", source.repo.as_str(), clone_str.as_str()]);
     let copied = run_network(&args).and_then(|_| {
         let commit = run("git", &["rev-parse", "HEAD"], Some(&clone))?.trim().to_string();
         for part in [Some(&source.claude), source.cursor.as_ref()].into_iter().flatten() {
@@ -364,6 +372,7 @@ fn backup(root: &Path, folder: &str, dir: &Path) -> Result<PathBuf, String> {
         .into_iter()
         .flatten()
         .flatten()
+        .filter(|e| !e.file_name().to_string_lossy().starts_with(UNDONE_PREFIX))
         .map(|e| e.path())
         .collect();
     olds.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
@@ -539,6 +548,9 @@ mod tests {
     fn backups_keep_the_three_latest() {
         let root = temp_root();
         let r = &root.0;
+        // A copy set aside by an undo is not one of the three.
+        let undone = r.join(BACKUPS_DIR).join("kit").join(format!("{}20260101-000000", UNDONE_PREFIX));
+        std::fs::create_dir_all(&undone).unwrap();
         for i in 0..5 {
             let dir = r.join("kit");
             write(&dir.join(".claude-plugin/plugin.json"), &format!(r#"{{"version":"1.{}"}}"#, i));
@@ -547,8 +559,14 @@ mod tests {
         }
         write(&r.join("kit-pro/.claude-plugin/plugin.json"), r#"{"version":"9.0"}"#);
         backup(r, "kit-pro", &r.join("kit-pro")).unwrap();
-        let left: Vec<String> = std::fs::read_dir(r.join(BACKUPS_DIR).join("kit")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        let left: Vec<String> = std::fs::read_dir(r.join(BACKUPS_DIR).join("kit"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| !n.starts_with(UNDONE_PREFIX))
+            .collect();
         assert_eq!(left.len(), BACKUPS_KEPT);
+        assert!(undone.is_dir(), "the undone copy is left alone");
         assert!(left.iter().all(|n| !n.starts_with("1.0-") && !n.starts_with("1.1-")), "{:?}", left);
         assert_eq!(std::fs::read_dir(r.join(BACKUPS_DIR).join("kit-pro")).unwrap().count(), 1, "another plugin's backups are untouched");
     }

@@ -443,8 +443,21 @@ fn read_body(request: &mut tiny_http::Request) -> Result<Vec<u8>, Response> {
     Ok(body)
 }
 
+/// Sent with every response, console and API alike.
+const PRIVACY_HEADERS: [(&str, &str); 2] = [
+    ("Referrer-Policy", "strict-origin-when-cross-origin"),
+    (
+        "Permissions-Policy",
+        "camera=(), microphone=(), geolocation=()",
+    ),
+];
+
 fn console_asset(root: &Path, url: &str) -> Option<(String, Vec<u8>)> {
     let rest = url.split('?').next()?.strip_prefix("/console")?;
+    // `/console` or a path under it, never `/consolefoo`.
+    if !(rest.is_empty() || rest.starts_with('/')) {
+        return None;
+    }
     let relative = if rest.is_empty() || rest == "/" {
         "index.html"
     } else {
@@ -453,20 +466,31 @@ fn console_asset(root: &Path, url: &str) -> Option<(String, Vec<u8>)> {
     if relative.contains("..") || Path::new(relative).is_absolute() {
         return None;
     }
-    let path = root.join(relative);
-    let bytes = std::fs::read(&path).ok().or_else(|| {
-        if relative.contains('.') {
-            None
-        } else {
-            std::fs::read(root.join("index.html")).ok()
+    let (served, bytes) = match std::fs::read(root.join(relative)) {
+        Ok(bytes) => (relative, bytes),
+        // A client route of the single-page console: its shell answers.
+        Err(_) if !relative.contains('.') => {
+            ("index.html", std::fs::read(root.join("index.html")).ok()?)
         }
-    })?;
-    let content_type = match path.extension().and_then(|ext| ext.to_str()) {
-        Some("js") => "text/javascript",
+        Err(_) => return None,
+    };
+    let content_type = match Path::new(served)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("html") => "text/html; charset=utf-8",
+        Some("js" | "mjs") => "text/javascript",
         Some("css") => "text/css",
-        Some("svg") => "image/svg+xml",
         Some("json") => "application/json",
-        _ => "text/html; charset=utf-8",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("ico") => "image/x-icon",
+        Some("woff2") => "font/woff2",
+        Some("webmanifest") => "application/manifest+json",
+        Some("txt") => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
     };
     Some((content_type.into(), bytes))
 }
@@ -480,7 +504,10 @@ fn answer(api: &Api, console: &Path, mut request: tiny_http::Request) {
             let mut reply = tiny_http::Response::from_data(bytes)
                 .with_header(fixed_header(&header))
                 .with_header(fixed_header("Cache-Control: no-store"));
-            for (name, value) in memorypilot_server::api::FRAME_DENY {
+            for (name, value) in memorypilot_server::api::FRAME_DENY
+                .iter()
+                .chain(PRIVACY_HEADERS.iter())
+            {
                 reply = reply.with_header(fixed_header(&format!("{}: {}", name, value)));
             }
             let _ = request.respond(reply);
@@ -519,6 +546,9 @@ fn answer(api: &Api, console: &Path, mut request: tiny_http::Request) {
     }
     .with_status_code(status)
     .with_header(fixed_header("Cache-Control: no-store"));
+    for (name, value) in PRIVACY_HEADERS {
+        reply = reply.with_header(fixed_header(&format!("{}: {}", name, value)));
+    }
     if status == 401 {
         reply = reply.with_header(fixed_header(
             "WWW-Authenticate: Bearer realm=\"MemoryPilot\", resource_metadata=\"/.well-known/oauth-protected-resource\"",
@@ -548,4 +578,79 @@ fn answer(api: &Api, console: &Path, mut request: tiny_http::Request) {
 fn fixed_header(line: &str) -> tiny_http::Header {
     line.parse()
         .unwrap_or_else(|_| unreachable!("static header line: {}", line))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn console_assets_have_their_type_and_stay_under_console() {
+        let root = std::env::temp_dir().join(format!("memorypilot-console-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("_app")).unwrap();
+        for file in [
+            "index.html",
+            "_app/a.js",
+            "_app/a.css",
+            "icon.png",
+            "icon.svg",
+            "favicon.ico",
+            "font.woff2",
+            "site.webmanifest",
+            "robots.txt",
+            "data.json",
+            "blob.bin",
+        ] {
+            std::fs::write(root.join(file), file).unwrap();
+        }
+        let kind = |url: &str| console_asset(&root, url).map(|(kind, _)| kind);
+        assert_eq!(
+            kind("/console").as_deref(),
+            Some("text/html; charset=utf-8")
+        );
+        assert_eq!(
+            kind("/console/").as_deref(),
+            Some("text/html; charset=utf-8")
+        );
+        assert_eq!(
+            kind("/console/_app/a.js?v=1").as_deref(),
+            Some("text/javascript")
+        );
+        assert_eq!(kind("/console/_app/a.css").as_deref(), Some("text/css"));
+        assert_eq!(kind("/console/icon.png").as_deref(), Some("image/png"));
+        assert_eq!(kind("/console/icon.svg").as_deref(), Some("image/svg+xml"));
+        assert_eq!(
+            kind("/console/favicon.ico").as_deref(),
+            Some("image/x-icon")
+        );
+        assert_eq!(kind("/console/font.woff2").as_deref(), Some("font/woff2"));
+        assert_eq!(
+            kind("/console/site.webmanifest").as_deref(),
+            Some("application/manifest+json")
+        );
+        assert_eq!(
+            kind("/console/robots.txt").as_deref(),
+            Some("text/plain; charset=utf-8")
+        );
+        assert_eq!(
+            kind("/console/data.json").as_deref(),
+            Some("application/json")
+        );
+        assert_eq!(
+            kind("/console/blob.bin").as_deref(),
+            Some("application/octet-stream")
+        );
+        // A client route gets the shell, a missing file nothing.
+        let shell = console_asset(&root, "/console/memories").unwrap();
+        assert_eq!(
+            (shell.0.as_str(), shell.1.as_slice()),
+            ("text/html; charset=utf-8", "index.html".as_bytes())
+        );
+        assert_eq!(kind("/console/missing.js"), None);
+        assert_eq!(kind("/consolefoo"), None);
+        assert_eq!(kind("/console-x/index.html"), None);
+        assert_eq!(kind("/console/../secret"), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

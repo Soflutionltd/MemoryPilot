@@ -18,6 +18,10 @@ set -eu
 REPO="Soflutionltd/MemoryPilot"
 KEY_REF="op://Soflution/77adwexi24pfdmhekerilaxtxm/notesPlain"
 ASSETS="MemoryPilot-aarch64-apple-darwin.tar.gz MemoryPilot-x86_64-unknown-linux-gnu.tar.gz MemoryPilot-aarch64-unknown-linux-gnu.tar.gz"
+# Built by CI (release.yml), which attests their provenance. The macOS one
+# is built and notarized here by scripts/release-macos.sh.
+CI_ASSETS="MemoryPilot-x86_64-unknown-linux-gnu.tar.gz MemoryPilot-aarch64-unknown-linux-gnu.tar.gz"
+SIGNER_WORKFLOW="$REPO/.github/workflows/release.yml"
 
 die() {
 	echo "✗ $*" >&2
@@ -61,6 +65,11 @@ if [ "$ACTION" = "new" ]; then
 	for asset in $ASSETS; do
 		gh release download "$TAG" --repo "$REPO" --dir "$WORK/dist" --pattern "$asset" --pattern "$asset.sha256" ||
 			die "$asset is not on ${TAG} yet: wait for the CI build and scripts/release-macos.sh"
+	done
+	# A digest is signed only for an archive the release workflow built.
+	for asset in $CI_ASSETS; do
+		gh attestation verify "$WORK/dist/$asset" --repo "$REPO" --signer-workflow "$SIGNER_WORKFLOW" >/dev/null ||
+			die "$asset has no valid build provenance from $SIGNER_WORKFLOW: not signing its digest"
 	done
 	(cd "$WORK/dist" && for asset in $ASSETS; do shasum -a 256 -c "$asset.sha256" >/dev/null || exit 1; done) ||
 		die "an archive does not match its published .sha256"

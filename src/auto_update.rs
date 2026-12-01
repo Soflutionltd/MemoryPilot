@@ -28,7 +28,7 @@
 //! The background run stages in `.updates-auto/`, never in `.updates/`,
 //! which only ever holds the copy a person asked to read.
 
-use crate::plugins::{self, files, fingerprint};
+use crate::plugins::{self, files, fingerprint, UNDONE_PREFIX};
 use crate::vendor_skills as skills;
 use memorypilot_core::layout::{self, Area};
 use serde::{Deserialize, Serialize};
@@ -40,8 +40,6 @@ const STATE_FILE: &str = "agents-updates.json";
 const REPORT_FILE: &str = "agents-updates-report.json";
 /// Where the background run stages, apart from the copies a person reads.
 const AUTO_DIR: &str = ".updates-auto";
-/// Prefix of a copy set aside by `--rollback-update`.
-const UNDONE_PREFIX: &str = "undone-";
 /// A reason shown to the user quotes upstream file names: kept short.
 const MAX_REASON_CHARS: usize = 160;
 const LOG_FILE: &str = "agents-updates.log";
@@ -58,6 +56,52 @@ const GUIDANCE_EXTENSIONS: [&str; 8] = ["md", "mdc", "txt", "json", "yaml", "yml
 /// Keys of a configuration file that make a tool run or reach something
 /// (compared in lower case).
 const COMMAND_KEYS: [&str; 9] = ["hooks", "mcpservers", "lspservers", "command", "args", "env", "url", "statusline", "permissions"];
+/// Files a package manager reads to install and run code: a change is code,
+/// whatever its extension (compared in lower case). `requirements*.txt` is
+/// matched by prefix in `dependency_manifest`.
+const DEPENDENCY_MANIFESTS: [&str; 22] = [
+    "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "pnpm-workspace.yaml",
+    "bun.lock",
+    "bun.lockb",
+    "pyproject.toml",
+    "pipfile",
+    "pipfile.lock",
+    "poetry.lock",
+    "uv.lock",
+    "setup.cfg",
+    "cargo.toml",
+    "cargo.lock",
+    "go.mod",
+    "go.sum",
+    "gemfile",
+    "gemfile.lock",
+    "composer.json",
+    "composer.lock",
+];
+/// Keys of a `package.json` that make npm install or run something. Its
+/// version or description may change without a person reading it.
+const PACKAGE_JSON_CODE_KEYS: [&str; 15] = [
+    "dependencies",
+    "devdependencies",
+    "peerdependencies",
+    "optionaldependencies",
+    "bundleddependencies",
+    "bundledependencies",
+    "overrides",
+    "resolutions",
+    "scripts",
+    "main",
+    "bin",
+    "exports",
+    "module",
+    "browser",
+    "workspaces",
+];
 /// Front matter keys that only describe. Any other one (tools, hooks,
 /// model, permission mode, globs...) changes what the agent may do.
 const DESCRIPTIVE_KEYS: [&str; 10] = ["name", "description", "license", "version", "author", "metadata", "homepage", "keywords", "tags", "category"];
@@ -310,6 +354,41 @@ fn config_risk(kind: &str, text: &str, old_text: &str) -> Option<&'static str> {
     (names_a_command(text) || names_a_command(old_text)).then_some("defines hooks, servers or commands")
 }
 
+/// Whether `relative` is a file a package manager reads to install code.
+fn dependency_manifest(relative: &Path) -> bool {
+    let name = relative.file_name().and_then(|name| name.to_str()).unwrap_or("").to_ascii_lowercase();
+    DEPENDENCY_MANIFESTS.contains(&name.as_str()) || (name.starts_with("requirements") && name.ends_with(".txt"))
+}
+
+/// The keys of a `package.json` that install or run code, `None` when it
+/// cannot be read as a JSON object.
+fn package_json_code(text: &str) -> Option<Vec<(String, serde_json::Value)>> {
+    let serde_json::Value::Object(map) = serde_json::from_str::<serde_json::Value>(text).ok()? else {
+        return None;
+    };
+    let mut code: Vec<(String, serde_json::Value)> =
+        map.into_iter().filter(|(key, _)| PACKAGE_JSON_CODE_KEYS.contains(&key.to_lowercase().as_str())).map(|(key, value)| (key.to_lowercase(), value)).collect();
+    code.sort_by(|a, b| a.0.cmp(&b.0));
+    Some(code)
+}
+
+/// Why a changed dependency manifest must be read, if it must. Any change
+/// counts, except the keys of a `package.json` that only describe.
+fn manifest_risk(relative: &Path, new: &[u8], old: Option<&[u8]>) -> Option<&'static str> {
+    let reason = "a dependency manifest, installs and runs code";
+    let name = relative.file_name().and_then(|name| name.to_str()).unwrap_or("").to_ascii_lowercase();
+    if name != "package.json" {
+        return Some(reason);
+    }
+    let new_code = std::str::from_utf8(new).ok().and_then(package_json_code);
+    let old_code = old.and_then(|old| std::str::from_utf8(old).ok()).and_then(package_json_code);
+    match (new_code, old_code) {
+        (Some(new_code), Some(old_code)) if new_code == old_code => None,
+        (Some(new_code), None) if old.is_none() && new_code.is_empty() => None,
+        _ => Some(reason),
+    }
+}
+
 /// Why a line added to a guidance file must be read by a person, if it must.
 fn risk_of(line: &str) -> Option<&'static str> {
     let hidden = line.chars().any(|c| {
@@ -383,6 +462,12 @@ pub(crate) fn inspect(stored: Option<&Path>, staged: &Path, skip: &[&str]) -> Ve
         let shown = relative.display();
         let verb = if old.is_some() { "changes" } else { "adds" };
         let kind = extension(&relative);
+        if dependency_manifest(&relative) {
+            if let Some(risk) = manifest_risk(&relative, &new, old.as_deref()) {
+                findings.push(format!("{} {}: {}", verb, shown, risk));
+                continue;
+            }
+        }
         if !GUIDANCE_EXTENSIONS.contains(&kind.as_str()) {
             findings.push(format!("{} {}: a script or binary", verb, shown));
             continue;
@@ -932,6 +1017,33 @@ mod tests {
         assert_eq!(finds("agents/reader.md", "---\nname: reader\ndescription: Reads.\n---\nRead.\n"), "");
         assert_eq!(finds("rules/note.mdc", "A plain rule.\n"), "");
         assert_eq!(finds("data.yaml", "rows:\n  - one\n  - two\n"), "");
+
+        // Dependency manifests install and run code: held whatever their extension.
+        for (relative, text) in [
+            ("package.json", r#"{"name": "kit", "dependencies": {"left-pad": "1.0.0"}}"#),
+            ("tools/package.json", r#"{"scripts": {"postinstall": "node x.js"}}"#),
+            ("package.json", r#"{"main": "index.js"}"#),
+            ("package.json", r#"{"bin": {"kit": "cli.js"}}"#),
+            ("package.json", "{not json"),
+            ("package-lock.json", r#"{"lockfileVersion": 3}"#),
+            ("pnpm-lock.yaml", "lockfileVersion: '9.0'\n"),
+            ("requirements.txt", "requests==2.32.0\n"),
+            ("requirements-dev.txt", "pytest\n"),
+            ("pyproject.toml", "[project]\nname = \"kit\"\n"),
+            ("Cargo.toml", "[dependencies]\nserde = \"1\"\n"),
+            ("go.mod", "module kit\n"),
+            ("Gemfile", "gem 'rails'\n"),
+        ] {
+            let found = finds(relative, text);
+            assert!(found.contains("a dependency manifest"), "{relative} {text:?}: {found}");
+        }
+        assert_eq!(finds("package.json", r#"{"name": "kit", "version": "1.0.0"}"#), "");
+        let package = temp_dir("package");
+        write(&package.0.join("old/package.json"), r#"{"version": "1.0", "scripts": {"test": "x"}}"#);
+        write(&package.0.join("new/package.json"), r#"{"version": "1.1", "scripts": {"test": "x"}}"#);
+        assert_eq!(inspect(Some(&package.0.join("old")), &package.0.join("new"), &[]), Vec::<String>::new());
+        write(&package.0.join("new/package.json"), r#"{"version": "1.1", "scripts": {"test": "x", "postinstall": "y"}}"#);
+        assert_eq!(inspect(Some(&package.0.join("old")), &package.0.join("new"), &[]).len(), 1);
 
         // A multi-line value under a command key changes: no line that names the key does.
         let config = temp_dir("config");
