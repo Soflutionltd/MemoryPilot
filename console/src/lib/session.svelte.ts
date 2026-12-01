@@ -6,12 +6,15 @@ export type Session = {
   subject: string;
 };
 
+// The API key lives for the tab only (sessionStorage), never on disk for
+// good. A session older consoles left in localStorage is dropped.
 export function loadSession(): Session {
-  if (typeof localStorage === "undefined") {
+  if (typeof sessionStorage === "undefined") {
     return { baseUrl: "", apiKey: "", subject: "" };
   }
+  localStorage.removeItem(KEY);
   try {
-    const stored = JSON.parse(localStorage.getItem(KEY) ?? "null") as Session | null;
+    const stored = JSON.parse(sessionStorage.getItem(KEY) ?? "null") as Session | null;
     return stored ?? { baseUrl: "", apiKey: "", subject: "" };
   } catch {
     return { baseUrl: "", apiKey: "", subject: "" };
@@ -19,9 +22,9 @@ export function loadSession(): Session {
 }
 
 export function saveSession(session: Session): void {
-  localStorage.setItem(KEY, JSON.stringify(session));
+  sessionStorage.setItem(KEY, JSON.stringify(session));
 }
 
 export function clearSession(): void {
-  localStorage.removeItem(KEY);
+  sessionStorage.removeItem(KEY);
 }
