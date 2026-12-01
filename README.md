@@ -338,6 +338,18 @@ No LLM needed — pure regex + keyword heuristics. The AI can still override by 
 
 One tool call returns a dense JSON snapshot of a project under 1500 tokens: tech stack, architecture decisions, active bugs, recent changes, key components, and **team members** (auto-detected person entities). Supports `compact: true` for AAAK compression.
 
+## What's new in v4.17.0
+
+A hardening release from an independent audit: no new tool, and the rankings do not change (the five benchmarks of the repository give the same results before and after).
+
+- **Hook install never wipes a settings file**: a `~/.claude/settings.json` or `~/.cursor/hooks.json` that does not parse (trailing comma, comment) used to be rewritten as `{}`, losing permissions and other hooks. It is now left untouched with a clear error, backups are timestamped, and writes go through a temporary file and a rename.
+- **Conversation ingestion is safe when two run at once**: one lock covers the shared cursor file, and a corrupt cursor file is kept aside and logged instead of silently re-ingesting every transcript.
+- **Expiry dates are validated**: `expires_at` takes RFC 3339 or `YYYY-MM-DD`, is stored in UTC and compared as a date; `expires_at: null` clears it. An explicit `add_memory` that merges into a near-duplicate keeps the kind and expiry you asked for, and an expired memory no longer absorbs a new one.
+- **A panic in a tool no longer kills the server**: the request gets a JSON-RPC `-32603` error and the server keeps running (stdio and HTTP). A panic in a background thread still stops the process, as before.
+- **Secret masking cannot be fooled** by a fake opening such as a quoted `[secret masked: ` with no valid end: only the exact form MemoryPilot writes counts as a mask.
+- **Server (Postgres) OAuth**: redirect URIs are parsed and only `https` or a loopback host (`localhost`, `127.0.0.1`, `[::1]`) are accepted, and the consent page shows the client's name and the host that will receive the code.
+- **Errors are no longer swallowed** in duplicate lookup, conversation search and maintenance (GC, capsules, stats, bulk delete); the local HTTP token file is created `0600`, request bodies are capped at 16 MB, and the code is clean under the latest clippy.
+
 ## What's new in v4.16.2
 
 A maintenance release: no new tool, and nothing changes in search or recall.
