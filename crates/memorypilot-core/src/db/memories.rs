@@ -729,6 +729,12 @@ pub fn update_memory_in<S: MemoryStore + GraphStore + ?Sized>(
     if let (Some(text), true) = (content, existing.kind == "credential") {
         let masked = text.contains("••••");
         // Sealed: a 🔒 label edit keeps the ciphertext. Not sealed: the stored text is the secret.
+        if sealed && masked && text.starts_with(vault::SEAL_PREFIX) && !vault::label_is_masked(text) {
+            return Err(format!(
+                "Memory {} is a sealed credential and this label mixes its mask (••••) with a value in clear: send the full text with the real values to change the secret, or a label without values.",
+                id
+            ));
+        }
         let loses_secret = if sealed {
             masked && !text.starts_with(vault::SEAL_PREFIX)
         } else {

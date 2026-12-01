@@ -241,15 +241,28 @@ pub fn decrypt_bytes(key: &[u8; 32], blob: &[u8]) -> Option<Vec<u8>> {
 /// replace the secret by its masked label. A new row is sealed only when it
 /// carries a ciphertext: the 🔒 prefix alone is a text any caller can type
 /// (and callers cannot supply a ciphertext, see `add_memory_to`).
+///
+/// An existing row counts as sealed when its 🔒 label holds no value in
+/// clear, ciphertext or not (sealing a mask would lose the secret for good);
+/// `🔒 Stripe: sk_live_…` typed on an update is a new secret to seal.
 pub fn already_sealed(content: &str, metadata: Option<&serde_json::Value>, new_row: bool) -> bool {
     if !content.starts_with(SEAL_PREFIX) {
         return false;
     }
-    !new_row
-        || metadata
-            .and_then(|meta| meta.get("enc"))
-            .and_then(|enc| enc.as_str())
-            .is_some_and(|enc| !enc.is_empty())
+    if !new_row {
+        return label_is_masked(content);
+    }
+    metadata
+        .and_then(|meta| meta.get("enc"))
+        .and_then(|enc| enc.as_str())
+        .is_some_and(|enc| !enc.is_empty())
+}
+
+/// Whether a 🔒 label holds no value in clear: masking it changes nothing.
+pub(crate) fn label_is_masked(content: &str) -> bool {
+    let label = content.trim_start_matches(SEAL_PREFIX);
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    words(masked_label(label).trim_start_matches(SEAL_PREFIX)) == words(label)
 }
 
 /// Searchable masked label plus the ciphertext (base64) for `metadata.enc`.
@@ -1880,6 +1893,47 @@ mod tests {
         let cut = format!("{}{}VILLAR", SEAL_PREFIX, "mot ".repeat(54));
         assert!(label_matches(&cut, &long), "word cut by the 220-character cap");
         assert!(!label_matches("🔒 Admin demo : login VILLAR", "Admin demo : login VILLART"), "short label: no prefix match");
+    }
+
+    #[test]
+    fn a_lock_typed_on_an_update_does_not_skip_the_seal() {
+        let dir = std::env::temp_dir().join(format!("mp-lock-update-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::open_at(&dir.join("memory.db")).unwrap();
+        let scope = super::super::MemoryScope::default();
+        let raw = |db: &Database, id: &str| -> String {
+            db.conn.query_row("SELECT content || COALESCE(metadata, '') FROM memories WHERE id = ?1", params![id], |r| r.get(0)).unwrap()
+        };
+        let enc_of = |db: &Database, id: &str| -> String {
+            let meta: String = db.conn.query_row("SELECT metadata FROM memories WHERE id=?1", params![id], |r| r.get(0)).unwrap();
+            serde_json::from_str::<serde_json::Value>(&meta).unwrap()["enc"].as_str().unwrap().to_string()
+        };
+
+        // A note turned into a credential with a 🔒 text: the value is sealed, not kept in clear.
+        let (note, _) = db
+            .add_memory(&crate::db::NewMemory { content: "Compte Stripe de démo", kind: "note", project: Some("demo"), tags: &[], source: "test", importance: 3, expires_at: None, metadata: None, scope: &scope })
+            .unwrap();
+        let typed = "🔒 Stripe demo password: Zq7!vR2mKx9pL4";
+        db.update_memory_full(&note.id, &crate::db::MemoryEdit { content: Some(typed), kind: Some("credential"), ..Default::default() }).unwrap().expect("updated");
+        assert!(!raw(&db, &note.id).contains("Zq7!vR2mKx9pL4"), "{}", raw(&db, &note.id));
+        assert_eq!(decrypt(&enc_of(&db, &note.id)).as_deref(), Some("Stripe demo password: Zq7!vR2mKx9pL4"));
+
+        // A new password typed after the lock on a sealed credential replaces the old one.
+        let rotated = "🔒 Stripe demo password: Nw4#tY8sLp2qV6";
+        db.update_memory_full(&note.id, &crate::db::MemoryEdit { content: Some(rotated), ..Default::default() }).unwrap().expect("updated");
+        assert!(!raw(&db, &note.id).contains("Nw4#tY8sLp2qV6"));
+        assert_eq!(decrypt(&enc_of(&db, &note.id)).as_deref(), Some("Stripe demo password: Nw4#tY8sLp2qV6"));
+
+        // A label edit keeps the ciphertext; a label mixing the mask and a value is refused.
+        let before = enc_of(&db, &note.id);
+        db.update_memory_full(&note.id, &crate::db::MemoryEdit { content: Some("🔒 Stripe prod password: ••••"), ..Default::default() }).unwrap().expect("updated");
+        assert_eq!(enc_of(&db, &note.id), before);
+        let mixed = db.update_memory_full(&note.id, &crate::db::MemoryEdit { content: Some("🔒 Stripe prod password: •••• token: Kd8$wQ3zXr5nB1"), ..Default::default() });
+        assert!(mixed.is_err());
+        assert!(!raw(&db, &note.id).contains("Kd8$wQ3zXr5nB1"));
+        assert_eq!(enc_of(&db, &note.id), before);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
