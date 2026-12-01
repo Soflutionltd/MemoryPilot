@@ -338,6 +338,18 @@ No LLM needed — pure regex + keyword heuristics. The AI can still override by 
 
 One tool call returns a dense JSON snapshot of a project under 1500 tokens: tech stack, architecture decisions, active bugs, recent changes, key components, and **team members** (auto-detected person entities). Supports `compact: true` for AAAK compression.
 
+## What's new in v4.18.0
+
+A second hardening release from an audit of the updater, the vault, plugins and the console: no new tool, and the rankings do not change (the five benchmarks of the repository give the same results before and after).
+
+- **`reveal_secret` only reads an item of your 1Password vault**: a credential's `op://` location could be edited by any caller (`update_memory`, `add_memory`), so an agent fooled by a page could make the dialog, which showed the legitimate label, reveal another 1Password item. Only references to the configured vault are read now, the dialog shows the reference, and callers can no longer write an `op://` location (`MemoryPilot --sync-1password` does).
+- **A 🔒 typed on an update no longer skips the seal**: `🔒 Stripe: sk_live_…` sent as the new text of a memory was stored as given, in clear (locally and on the Postgres server), and a password changed that way left the old one in the ciphertext. Such a text is now sealed; a label that mixes the mask `••••` with a value is refused.
+- **Plugin and skill updates that change dependencies are held**: a change to `package.json` (dependencies, scripts, entry points), a lockfile, `requirements*.txt`, `pyproject.toml`, `Cargo.toml`, `go.mod` or `Gemfile` is treated as code and waits for review instead of installing on its own.
+- **Linux update archives carry build provenance**: CI attests them and the manifest is signed only after `gh attestation verify` checks each archive came from the release workflow.
+- **Updater**: one update at a time is now enforced by a file lock the system releases (no takeover race), and the self-test of a new binary reads its output while it runs, so a verbose one no longer looks hung.
+- **Plugins and catalog**: `git clone` separates the URL from options, network `git` commands read their output while they run, a repository URL or MCP server URL no longer carries a user, token or path into `catalog.json`, folder walks no longer follow symbolic links (a looping link used to hang the server), and undo copies no longer push real backups out.
+- **Console**: `Referrer-Policy`, `Permissions-Policy` and a content security policy are sent, assets get their right type, and the API key is kept for the browser session only (`sessionStorage`).
+
 ## What's new in v4.17.0
 
 A hardening release from an independent audit: no new tool, and the rankings do not change (the five benchmarks of the repository give the same results before and after).
