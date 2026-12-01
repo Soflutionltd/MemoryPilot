@@ -127,17 +127,24 @@ pub fn rerank_cross_encoder_if_enabled(
         // (-18% qps when forcing rerank on every query in the
         // concurrency bench).
         match acquire_pooled_reranker() {
-            Some(mut handle) => handle
-                .with_model(|model| model.scores(query, &documents))
-                .flatten(),
+            Some(mut handle) => {
+                let deadline = rerank_budget(std::env::var("MEMORYPILOT_RERANK_BUDGET_MS").ok().as_deref())
+                    .map(|budget| std::time::Instant::now() + budget);
+                handle
+                    .with_model(|model| model.scores_within(query, &documents, deadline))
+                    .flatten()
+            }
             None => None,
         }
     };
 
+    // Out of time, the model returns the scores of the first candidates
+    // only: the window shrinks to them, the rest keeps its order.
     let scores = reranked?;
-    if scores.len() != top_k {
+    if scores.is_empty() || scores.len() > top_k {
         return None;
     }
+    let top_k = scores.len();
     let best_raw = scores
         .iter()
         .copied()
@@ -242,8 +249,19 @@ enum Reranker {
 impl Reranker {
     /// One relevance score per document, in input order.
     fn scores(&mut self, query: &str, documents: &[String]) -> Option<Vec<f32>> {
+        self.scores_within(query, documents, None)
+    }
+
+    /// Scores in input order, for every document or, once `deadline` has
+    /// passed, for the first ones only (see [`OrtReranker::scores_within`]).
+    fn scores_within(
+        &mut self,
+        query: &str,
+        documents: &[String],
+        deadline: Option<std::time::Instant>,
+    ) -> Option<Vec<f32>> {
         match self {
-            Reranker::Ort(model) => match model.scores(query, documents) {
+            Reranker::Ort(model) => match model.scores_within(query, documents, deadline) {
                 Ok(scores) => Some(scores),
                 Err(error) => {
                     eprintln!("[reranker] cross-encoder run failed: {}", error);
@@ -327,23 +345,75 @@ impl OrtReranker {
             .map(|document| self.tokenizer.encode_pair(query, document, RERANK_MAX_TOKENS))
             .collect();
 
-        let mut order: Vec<usize> = (0..encodings.len()).collect();
+        let mut scores = vec![0.0f32; documents.len()];
+        self.score_range(&encodings, 0..encodings.len(), &mut scores, None)?;
+        Ok(scores)
+    }
+
+    /// Like [`Self::scores`], within a time budget. The first
+    /// [`DEFAULT_RERANK_WIDTH`] documents are scored first, then the rest.
+    /// When `deadline` passes during the rest, only the scores of the first
+    /// ones are returned; when it passes before those are done, an error.
+    /// A machine under heavy load then answers with a narrower rerank, or
+    /// none, instead of holding a search for tens of seconds.
+    fn scores_within(
+        &mut self,
+        query: &str,
+        documents: &[String],
+        deadline: Option<std::time::Instant>,
+    ) -> Result<Vec<f32>, String> {
+        let Some(deadline) = deadline else {
+            return self.scores(query, documents);
+        };
+        let encodings: Vec<Vec<u32>> = documents
+            .iter()
+            .map(|document| self.tokenizer.encode_pair(query, document, RERANK_MAX_TOKENS))
+            .collect();
+        let head = DEFAULT_RERANK_WIDTH.min(encodings.len());
+        let mut scores = vec![0.0f32; documents.len()];
+        if !self.score_range(&encodings, 0..head, &mut scores, Some(deadline))? {
+            return Err(format!("time budget spent before the first {} candidates were scored", head));
+        }
+        if !self.score_range(&encodings, head..encodings.len(), &mut scores, Some(deadline))? {
+            eprintln!(
+                "[MemoryPilot] reranker out of time: {} of {} candidates rescored (MEMORYPILOT_RERANK_BUDGET_MS)",
+                head,
+                documents.len()
+            );
+            scores.truncate(head);
+        }
+        Ok(scores)
+    }
+
+    /// Scores the documents of `range` into `scores`, longest first so each
+    /// pack pads little. Returns false when `deadline` passed before the
+    /// last pack started: the range is then only partly scored.
+    fn score_range(
+        &mut self,
+        encodings: &[Vec<u32>],
+        range: std::ops::Range<usize>,
+        scores: &mut [f32],
+        deadline: Option<std::time::Instant>,
+    ) -> Result<bool, String> {
+        let mut order: Vec<usize> = range.collect();
         order.sort_by_key(|&index| std::cmp::Reverse(encodings[index].len()));
 
-        let mut scores = vec![0.0f32; documents.len()];
         let mut start = 0;
         while start < order.len() {
+            if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+                return Ok(false);
+            }
             let width = encodings[order[start]].len().max(1);
             let rows = (RERANK_TOKEN_BUDGET / width).max(1);
             let end = (start + rows).min(order.len());
             let pack = &order[start..end];
-            let logits = self.run_pack(&encodings, pack, width)?;
+            let logits = self.run_pack(encodings, pack, width)?;
             for (&index, logit) in pack.iter().zip(logits) {
                 scores[index] = logit;
             }
             start = end;
         }
-        Ok(scores)
+        Ok(true)
     }
 
     fn run_pack(
@@ -460,6 +530,16 @@ pub fn with_wide_rerank<T>(f: impl FnOnce() -> T) -> T {
 /// True inside [`with_wide_rerank`].
 pub(crate) fn wide_scope() -> bool {
     WIDE_SCOPE.with(|c| c.get())
+}
+
+/// Time the cross-encoder may take per search before it narrows its window.
+const DEFAULT_RERANK_BUDGET_MS: u64 = 4000;
+
+/// `MEMORYPILOT_RERANK_BUDGET_MS`: the time budget of one rerank, `0` for
+/// none. A value that does not parse keeps the default.
+fn rerank_budget(raw: Option<&str>) -> Option<std::time::Duration> {
+    let millis = raw.and_then(|value| value.trim().parse::<u64>().ok()).unwrap_or(DEFAULT_RERANK_BUDGET_MS);
+    (millis > 0).then(|| std::time::Duration::from_millis(millis))
 }
 
 /// How many candidates the cross-encoder rescores: the wide width inside
@@ -1009,6 +1089,38 @@ mod tests {
             .map(|(i, _)| i)
             .unwrap();
         assert_eq!(best, 11, "relevant snippet must rank first: {:?}", scores);
+    }
+
+    #[test]
+    fn the_rerank_budget_reads_its_setting() {
+        let millis = std::time::Duration::from_millis;
+        assert_eq!(rerank_budget(None), Some(millis(DEFAULT_RERANK_BUDGET_MS)));
+        assert_eq!(rerank_budget(Some(" 250 ")), Some(millis(250)));
+        assert_eq!(rerank_budget(Some("0")), None);
+        assert_eq!(rerank_budget(Some("soon")), Some(millis(DEFAULT_RERANK_BUDGET_MS)));
+    }
+
+    /// Needs the model files (network on first run).
+    #[test]
+    fn a_spent_budget_narrows_the_rerank_to_the_first_candidates() {
+        let mut model = OrtReranker::load(HORIZON_SMALL_INT8).expect("reranker load");
+        let query = "quelle base de données utilise le projet";
+        let documents: Vec<String> = (0..DEFAULT_RERANK_WIDTH + 6)
+            .map(|index| format!("Mémoire {} : le projet stocke ses données dans une base PostgreSQL.", index))
+            .collect();
+        let all = model.scores(query, &documents).expect("scores");
+
+        let far = std::time::Instant::now() + std::time::Duration::from_secs(600);
+        let within = model.scores_within(query, &documents, Some(far)).expect("within budget");
+        assert_eq!(within.len(), documents.len());
+        for (left, right) in all.iter().zip(&within) {
+            assert!((left - right).abs() < 0.05, "same scores whatever the packing: {} vs {}", left, right);
+        }
+
+        // The deadline is checked before each pack: one already passed stops
+        // before the first candidates, which is an error, never a partial list.
+        let passed = std::time::Instant::now();
+        assert!(model.scores_within(query, &documents, Some(passed)).is_err());
     }
 
     #[test]
