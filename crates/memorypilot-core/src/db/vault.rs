@@ -586,10 +586,26 @@ impl Database {
             audit(self.conn.path(), &memory, reason, "refused_remote");
             return Err("Reveals are off on the HTTP server (MEMORYPILOT_HTTP_SECRETS=on allows them)".into());
         }
+        // A location is metadata any caller could have edited: only an item of
+        // the vault MemoryPilot was given is read, and the dialog shows which.
+        let reference = match memory.metadata.as_ref().and_then(|m| m.get("location")).and_then(|v| v.as_str()) {
+            Some(location) if location.starts_with("op://") => {
+                let vault = crate::onepassword::vault()?;
+                if !crate::onepassword::is_in_vault(location, &vault) {
+                    audit(self.conn.path(), &memory, reason, "refused_location");
+                    return Err(format!(
+                        "{} points to a 1Password item outside the vault MemoryPilot uses ({}): not read",
+                        id, vault
+                    ));
+                }
+                Some(location.to_string())
+            }
+            _ => None,
+        };
         if confirm == RevealConfirm::Dialog {
             let label = memory.content.trim_start_matches(SEAL_PREFIX);
             let texts = dialog_texts(&user_locale());
-            let message = format!(
+            let mut message = format!(
                 "{}\n\n{}\n\n{} {}\n{} {}",
                 texts.asks,
                 label.chars().take(200).collect::<String>(),
@@ -598,6 +614,9 @@ impl Database {
                 texts.reason,
                 reason.chars().take(300).collect::<String>(),
             );
+            if let Some(reference) = &reference {
+                message.push_str(&format!("\n1Password: {}", reference));
+            }
             match ask_user(&message, texts) {
                 Ok(true) => {}
                 Ok(false) => {
@@ -610,10 +629,7 @@ impl Database {
                 }
             }
         }
-        let location = memory.metadata.as_ref().and_then(|m| m.get("location")).and_then(|v| v.as_str());
-        let from_onepassword = location
-            .filter(|l| l.starts_with("op://"))
-            .and_then(|reference| crate::onepassword::read(reference).ok());
+        let from_onepassword = reference.as_deref().and_then(|reference| crate::onepassword::read(reference).ok());
         let (value, source) = match from_onepassword {
             Some(value) => (value, "1password"),
             None => (
@@ -1864,6 +1880,20 @@ mod tests {
         let cut = format!("{}{}VILLAR", SEAL_PREFIX, "mot ".repeat(54));
         assert!(label_matches(&cut, &long), "word cut by the 220-character cap");
         assert!(!label_matches("🔒 Admin demo : login VILLAR", "Admin demo : login VILLART"), "short label: no prefix match");
+    }
+
+    #[test]
+    fn a_caller_cannot_point_a_credential_at_another_1password_item() {
+        let dir = std::env::temp_dir().join(format!("mp-op-location-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::open_at(&dir.join("memory.db")).unwrap();
+        let metadata = serde_json::json!({ "location": "op://Private/abc/password" });
+        let (memory, _) = db
+            .add_memory(&crate::db::NewMemory { content: "Admin demo : password: Hx9!kLm2pQ", kind: "credential", project: Some("demo"), tags: &[], source: "test", importance: 5, expires_at: None, metadata: Some(&metadata), scope: &super::super::MemoryScope::default() })
+            .unwrap();
+        assert!(memory.metadata.as_ref().and_then(|m| m.get("location")).is_none(), "{:?}", memory.metadata);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

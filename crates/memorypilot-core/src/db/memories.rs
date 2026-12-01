@@ -611,6 +611,10 @@ pub fn add_memory_to<S: MemoryStore + GraphStore + ?Sized>(
     if let Some(object) = scoped_metadata.as_mut().and_then(|meta| meta.as_object_mut()) {
         object.remove("enc");
         object.remove("sealed");
+        // reveal_secret reads an `op://` location: only the 1Password migration writes one.
+        if object.get("location").and_then(|v| v.as_str()).is_some_and(|l| l.trim_start().starts_with("op://")) {
+            object.remove("location");
+        }
     }
     if let Some(existing) = find_duplicate(store, content, canonical_project.as_deref())? {
         // Merge. The new text replaces the old one unless it adds nothing to

@@ -2012,6 +2012,9 @@ fn handle_update(db: &Database, args: &Value) -> Value {
         Some(other) => return tool_error(&format!("expires_at is a date or null, not {}", other)),
     };
     let metadata = match args.get("location").and_then(|v| v.as_str()).map(str::trim) {
+        Some(location) if location.starts_with("op://") => {
+            return tool_error("A 1Password reference (op://) is written by `MemoryPilot --sync-1password` only: reveal_secret reads it.");
+        }
         Some(location) if !location.is_empty() => match db.get_memory(id) {
             Ok(Some(memory)) => {
                 let mut metadata = memory.metadata.unwrap_or_else(|| json!({}));

@@ -193,6 +193,11 @@ pub fn create_item(vault: &str, template: &Value) -> Result<String, String> {
         .ok_or_else(|| "op item create returned no id".into())
 }
 
+/// Whether an `op://` reference points into `vault` (its first segment).
+pub fn is_in_vault(reference: &str, vault: &str) -> bool {
+    reference.strip_prefix("op://").and_then(|rest| rest.split('/').next()) == Some(vault)
+}
+
 /// Value behind an `op://` reference.
 pub fn read(reference: &str) -> Result<String, String> {
     if !reference.starts_with("op://") {
@@ -204,6 +209,14 @@ pub fn read(reference: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_references_of_the_vault_count_as_in_it() {
+        assert!(is_in_vault("op://Soflution/abc123/password", "Soflution"));
+        assert!(!is_in_vault("op://Private/abc123/password", "Soflution"));
+        assert!(!is_in_vault("op://SoflutionX/abc123/password", "Soflution"));
+        assert!(!is_in_vault("https://Soflution/abc", "Soflution"));
+    }
 
     #[test]
     fn templates_put_the_secret_in_the_password_and_the_text_in_the_notes() {
