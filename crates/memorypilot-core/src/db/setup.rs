@@ -208,6 +208,20 @@ impl Database {
              CREATE INDEX IF NOT EXISTS idx_triples_object ON knowledge_triples(object);
              CREATE INDEX IF NOT EXISTS idx_triples_valid ON knowledge_triples(valid_from, valid_to);"
         );
+        // memory_links created before v4.0 kept its first shape: CREATE TABLE IF
+        // NOT EXISTS above leaves it alone, so the columns it gained since are added.
+        for (column, kind) in [("valid_from", "TEXT"), ("valid_to", "TEXT"), ("confidence", "REAL DEFAULT 1.0")] {
+            let has_column = |conn: &Connection| conn.prepare(&format!("SELECT {} FROM memory_links LIMIT 0", column)).is_ok();
+            if has_column(&self.conn) {
+                continue;
+            }
+            // Another process opening the same database may add it first.
+            if let Err(error) = self.conn.execute_batch(&format!("ALTER TABLE memory_links ADD COLUMN {} {};", column, kind)) {
+                if !has_column(&self.conn) {
+                    return Err(format!("Schema (memory_links.{}): {}", column, error));
+                }
+            }
+        }
         // v4.0.1: content_hash column
         let has_content_hash: bool = self
             .conn

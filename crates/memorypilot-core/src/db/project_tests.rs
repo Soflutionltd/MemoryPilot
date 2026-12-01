@@ -640,3 +640,32 @@ fn a_name_holding_memories_is_merged_not_aliased() {
     db.merge_projects("ratatoskr", "courly", false).expect("merge");
     assert_eq!(db.resolve_project("Ratatoskr").as_deref(), Some("courly"));
 }
+
+#[test]
+fn links_from_a_database_older_than_v4_gain_the_columns_superseding_writes() {
+    let workspace = Workspace::new("old-links");
+    {
+        let conn = rusqlite::Connection::open(workspace.db_path()).expect("old database");
+        conn.execute_batch(
+            "CREATE TABLE memory_links (
+                 source_id TEXT NOT NULL,
+                 target_id TEXT NOT NULL,
+                 relation_type TEXT NOT NULL DEFAULT 'relates_to',
+                 created_at TEXT NOT NULL,
+                 PRIMARY KEY (source_id, target_id)
+             );
+             INSERT INTO memory_links VALUES ('a', 'b', 'relates_to', '2026-01-01T00:00:00+00:00');",
+        )
+        .expect("old schema");
+    }
+    let db = workspace.open();
+    let (confidence, valid_from): (f64, Option<String>) = db
+        .conn
+        .query_row("SELECT confidence, valid_from FROM memory_links WHERE source_id = 'a'", [], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })
+        .expect("columns added, row kept");
+    assert_eq!((confidence, valid_from), (1.0, None));
+    drop(db);
+    workspace.open();
+}
