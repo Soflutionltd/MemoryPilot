@@ -422,12 +422,27 @@ if ! "$BINARY_PATH" --setup-agents --tools "$agents_tools"; then
     warn "Rules and skills setup failed: run $BINARY_PATH --setup-agents later"
 fi
 
+# ─── Step 3b: one engine for every agent (macOS) ─────────────────────────────
+# Each agent starts its own MemoryPilot; the local server lets them share one
+# set of loaded models. It listens on this machine only (127.0.0.1) and asks
+# for the token of this installation. MEMORYPILOT_NO_SERVICE=1 leaves it out.
+service_line=""
+if [ "$(uname)" = "Darwin" ] && [ "${MEMORYPILOT_NO_SERVICE:-}" != "1" ]; then
+    if "$BINARY_PATH" --service install >/dev/null 2>&1; then
+        service_line="  Local server: ${GREEN}running${NC} (127.0.0.1 only; remove it with: MemoryPilot --service remove)"
+    else
+        service_line="  Local server: ${YELLOW}not started${NC} (try: MemoryPilot --service install)"
+    fi
+fi
+
 # ─── Step 4: Summary ─────────────────────────────────────────────────────────
 
 printf "\n━━━━━━━━━━━━━━━━━━━━━\n"
 printf "${BOLD}Summary${NC}\n\n"
 printf "  Binary: ${GREEN}$BINARY_PATH${NC}\n"
-printf "  DB:     ~/.MemoryPilot/data/memory.db\n\n"
+printf "  DB:     ~/.MemoryPilot/data/memory.db\n"
+[ -n "$service_line" ] && printf "$service_line\n"
+printf "\n"
 
 if [ ${#configured[@]} -gt 0 ]; then
     printf "  ${GREEN}Configured:${NC}\n"

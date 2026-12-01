@@ -73,9 +73,170 @@ pub fn keep_interactive() {
     }
 }
 
+/// Port the service listens on unless another is asked for.
+const DEFAULT_PORT: u16 = 7437;
+
+/// The service file: this binary as an HTTP server on `port`, kept running,
+/// as an interactive job (see the top of this file), its output in `log`.
+#[cfg(any(target_os = "macos", test))]
+fn plist(label: &str, binary: &str, port: u16, log: &str) -> String {
+    let xml = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\"><dict>\n  \
+         <key>Label</key><string>{label}</string>\n  \
+         <key>ProgramArguments</key><array><string>{binary}</string><string>--http</string><string>{port}</string></array>\n  \
+         <key>RunAtLoad</key><true/>\n  \
+         <key>KeepAlive</key><true/>\n  \
+         <key>{process_type}</key><string>Interactive</string>\n  \
+         <key>StandardErrorPath</key><string>{log}</string>\n  \
+         <key>StandardOutPath</key><string>{log}</string>\n\
+         </dict></plist>\n",
+        label = xml(label),
+        binary = xml(binary),
+        port = port,
+        process_type = PROCESS_TYPE,
+        log = xml(log),
+    )
+}
+
+/// `MemoryPilot --service install [PORT] | remove | status`: the local
+/// server every agent shares (see `relay`). It listens on this machine only
+/// and asks for the token of the installation. Returns the exit code.
+pub fn run_cli(args: &[String]) -> i32 {
+    let action = args.iter().position(|a| a == "--service").and_then(|at| args.get(at + 1)).map(String::as_str);
+    #[cfg(target_os = "macos")]
+    {
+        let port = args.iter().filter_map(|a| a.parse::<u16>().ok()).next().unwrap_or(DEFAULT_PORT);
+        match action {
+            Some("install") => macos::install(port),
+            Some("remove") => macos::remove(),
+            Some("status") => macos::status(),
+            _ => {
+                eprintln!("Usage: MemoryPilot --service install [PORT] | remove | status");
+                2
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = action;
+        eprintln!(
+            "The service is set up by this command on macOS only. Here, keep `MemoryPilot --http {}` running (a systemd user unit, a startup entry): the agents use it as soon as it is up.",
+            DEFAULT_PORT
+        );
+        2
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod macos {
+    use crate::migrate_layout::SERVICE;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    fn domain() -> Option<String> {
+        let uid = Command::new("id").arg("-u").output().ok().filter(|out| out.status.success())?;
+        Some(format!("gui/{}", String::from_utf8_lossy(&uid.stdout).trim()))
+    }
+
+    fn file() -> Option<PathBuf> {
+        Some(dirs::home_dir()?.join("Library/LaunchAgents").join(format!("{}.plist", SERVICE)))
+    }
+
+    fn loaded(domain: &str) -> bool {
+        Command::new("launchctl").args(["print", &format!("{}/{}", domain, SERVICE)]).output().is_ok_and(|out| out.status.success())
+    }
+
+    fn launchctl(args: &[&str], file: &std::path::Path) -> bool {
+        Command::new("launchctl").args(args).arg(file).output().is_ok_and(|out| out.status.success())
+    }
+
+    pub fn install(port: u16) -> i32 {
+        let (Some(domain), Some(file)) = (domain(), file()) else {
+            eprintln!("✗ no home folder or no user session: the service was not installed");
+            return 1;
+        };
+        // A file already there is the user's, or an earlier install: it is
+        // kept as it is and only loaded when it is not.
+        if !file.is_file() {
+            let binary = match std::env::current_exe().and_then(|path| path.canonicalize()) {
+                Ok(path) => path,
+                Err(error) => {
+                    eprintln!("✗ this program does not find its own path ({}): the service was not installed", error);
+                    return 1;
+                }
+            };
+            let Some(log) = memorypilot_core::layout::path(memorypilot_core::layout::Area::Logs, "http.log") else {
+                eprintln!("✗ no home folder: the service was not installed");
+                return 1;
+            };
+            let written = [file.parent(), log.parent()]
+                .into_iter()
+                .flatten()
+                .try_for_each(std::fs::create_dir_all)
+                .and_then(|_| std::fs::write(&file, super::plist(SERVICE, &binary.to_string_lossy(), port, &log.to_string_lossy())));
+            if let Err(error) = written {
+                eprintln!("✗ {}: {}", file.display(), error);
+                return 1;
+            }
+        }
+        if !loaded(&domain) && !launchctl(&["bootstrap", &domain], &file) {
+            eprintln!("✗ launchctl did not load {}", file.display());
+            return 1;
+        }
+        println!("▸ local server installed ({}): every agent on this Mac shares its loaded models", file.display());
+        println!("  It listens on 127.0.0.1 only. Remove it with: MemoryPilot --service remove");
+        0
+    }
+
+    pub fn remove() -> i32 {
+        let (Some(domain), Some(file)) = (domain(), file()) else {
+            eprintln!("✗ no home folder or no user session");
+            return 1;
+        };
+        if loaded(&domain) && !launchctl(&["bootout", &domain], &file) {
+            eprintln!("✗ launchctl did not stop the service; {} was left in place", file.display());
+            return 1;
+        }
+        match std::fs::remove_file(&file) {
+            Ok(()) => println!("▸ local server removed: each agent runs its own MemoryPilot again"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => println!("▸ no local server was installed"),
+            Err(error) => {
+                eprintln!("✗ {}: {}", file.display(), error);
+                return 1;
+            }
+        }
+        0
+    }
+
+    pub fn status() -> i32 {
+        let installed = file().is_some_and(|file| file.is_file());
+        let running = domain().is_some_and(|domain| loaded(&domain));
+        let answering = crate::hooks::running_server().map(|(port, _)| port);
+        println!("installed: {}", if installed { "yes" } else { "no" });
+        println!("loaded by launchd: {}", if running { "yes" } else { "no" });
+        match answering {
+            Some(port) => println!("server: running on 127.0.0.1:{}", port),
+            None => println!("server: not running"),
+        }
+        if installed && running && answering.is_some() { 0 } else { 1 }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::interactive;
+
+    #[test]
+    fn the_service_file_is_one_the_server_would_leave_alone_and_escapes_its_paths() {
+        let file = super::plist("com.example.mp", "/Users/a&b/bin/MemoryPilot", 7437, "/Users/a&b/<logs>/http.log");
+        assert_eq!(interactive(&file), None, "already an interactive job");
+        assert!(file.contains("<string>/Users/a&amp;b/bin/MemoryPilot</string><string>--http</string><string>7437</string>"), "{file}");
+        assert!(file.contains("<string>/Users/a&amp;b/&lt;logs&gt;/http.log</string>"), "{file}");
+        assert!(file.trim_end().ends_with("</dict></plist>"));
+    }
 
     const WRITTEN_BY_THE_SCRIPT: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\"><dict>\n  <key>Label</key><string>com.soflution.memorypilot-http</string>\n  <key>KeepAlive</key><true/>\n</dict></plist>\n";
 

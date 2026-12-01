@@ -338,6 +338,14 @@ No LLM needed — pure regex + keyword heuristics. The AI can still override by 
 
 One tool call returns a dense JSON snapshot of a project under 1500 tokens: tech stack, architecture decisions, active bugs, recent changes, key components, and **team members** (auto-detected person entities). Supports `compact: true` for AAAK compression.
 
+## What's new in v4.19.0
+
+- **One engine per machine**: every agent (Cursor, Claude Code, Claude Desktop, a hub) starts its own MemoryPilot, and each used to load the models for itself, free them after ten quiet minutes, then load them again. When the local server runs, a MemoryPilot started by an agent now hands it the calls that use the models (search, recall, writes): they are loaded once and every agent keeps them warm for the others. The call goes to `127.0.0.1` only, with the installation's token, to a server checked to be MemoryPilot of the same version. With no server, or when it does not answer, the call runs in the agent's own process as before; a write the server may already have stored is never run twice. The installer sets the server up on macOS (`MemoryPilot --service install`, `remove`, `status`; `MEMORYPILOT_NO_SERVICE=1` to install without it), elsewhere keep `MemoryPilot --http` running. What belongs to one agent (working memory, settings, revealing a secret) stays in its process.
+- **`changes_since`**: what every agent changed since a date (`2026-12-01`, a date and time, or an age: `6h`, `2d`): memories added, updated, superseded, archived or deleted, each with the agent that wrote it and its conversation when known, plus the git commits and the cf-orchestrator deploys of the projects concerned, read live. The journal is written by the database itself, so no code path escapes it, and it keeps no text: a deleted memory leaves no copy. This moves the store to schema 3: an older MemoryPilot refuses to open it.
+- **Who wrote a memory**: `source` used to say `cursor` whoever wrote. It is now the calling agent, as it names itself at `initialize` or as a hub passes it on, and `unknown` when nothing says. `search_memory` returns it and takes a `source` filter.
+- **A rerank has a time budget** (`MEMORYPILOT_RERANK_BUDGET_MS`, 4 s): on a machine under heavy load, one search waited 56 s on the cross-encoder. Out of time, it now narrows to the first 12 candidates, or returns the fused order.
+- **Fix**: on a store created before v4.0, `memory_links` never got its `confidence`, `valid_from` and `valid_to` columns, so the superseding pass failed silently at every consolidation. They are added on open.
+
 ## What's new in v4.18.0
 
 A second hardening release from an audit of the updater, the vault, plugins and the console: no new tool, and the rankings do not change (the five benchmarks of the repository give the same results before and after).
@@ -627,6 +635,7 @@ MemoryPilot --backfill-force
 | **`get_project_brain`** | Instant project summary (<1500 tokens): tech stack, architecture, bugs, recent changes, components, team members. Supports `compact = true`. |
 | **`search_memory`** | Hybrid BM25 + jina RRF search, boosted by importance, graph links, and file watcher context. Batched triple scoring. |
 | **`get_file_context`** | Memories related to recently modified files in working directory. |
+| **`changes_since`** | What every agent changed since a date: memories added, updated, superseded, archived or deleted, with their author, plus the commits and deploys of the period. |
 | **`find_conversation`** | Finds a past conversation from a vague description, across Cursor (every window, sub-agents folded into their conversation), Claude Code and Claude desktop agent sessions. Exact words and stems, misheard words (one or two letters off, split names glued back), and meaning, fused per conversation. Also finds conversations by a commit or a file they mention. Returns the matching message, commits, files and related memories. |
 | **`read_conversation`** | Reads a found conversation, paginated, optionally centred on the matching message. |
 | **`search_in_conversation`** | Searches inside one conversation and returns only the matching messages (id, role, date, snippet), so a conversation of thousands of messages is searched instead of paged through. |
@@ -802,6 +811,7 @@ Each memory has importance (1-5), optional TTL, tags, project scope, content has
 
 ```bash
 MemoryPilot                          # Start MCP stdio server
+MemoryPilot --service install        # macOS: the local server every agent shares (models loaded once); also: remove, status
 MemoryPilot --backfill               # Compute missing embeddings
 MemoryPilot --backfill-force         # Re-embed all (skips unchanged via hash)
 MemoryPilot --benchmark-recall       # Run recall quality benchmark
@@ -825,6 +835,8 @@ MemoryPilot --help                   # Show help
 | `MEMORYPILOT_CROSS_RERANK` | `adaptive` | `1`/`always` to force rerank on every query, `0`/`off` to disable. Adaptive rerank fires on hard / non-English queries. |
 | `MEMORYPILOT_CROSS_RERANK_TOP_K` | `12` | Number of candidates the cross-encoder rescores. |
 | `MEMORYPILOT_CROSS_RERANK_WEIGHT` | `1.0` | Fusion weight given to the cross-encoder score against the RRF score, bounded to 0-1. At `1.0` the reranked candidates are ordered by the cross-encoder alone. Measured with multilingual-reranker-small (Apple M2 Max): `--benchmark-fr` R@1 98.2% at 1.0 and 96.3% at 0.6. |
+| `MEMORYPILOT_RERANK_BUDGET_MS` | `4000` | Time one rerank may take. The first 12 candidates are scored first; once the budget is spent the rerank narrows to them, or, if even those are not done, the search keeps its order without rerank. `0` removes the limit. |
+| `MEMORYPILOT_RELAY` | on | `off` makes a MemoryPilot started by an agent run every call itself, even when the local server runs (see `--service`). |
 | `MEMORYPILOT_RERANK_POOL_SIZE` | `1` | Number of cross-encoder ONNX sessions kept hot. `2` helps only under heavy concurrent load; each extra session costs ~140 MB. |
 | `MEMORYPILOT_EMBED_POOL_SIZE` | `1` | Number of embedding ONNX sessions in the pool. A second jina session adds ~250 MB and only pays off under heavy concurrent writes. |
 | `MEMORYPILOT_EMBED_THREADS` | `min(4, cores)` | ONNX intra-op threads for the embedder. `MEMORYPILOT_RERANK_THREADS` (default half the cores, between 2 and 8) does the same for the cross-encoder. |

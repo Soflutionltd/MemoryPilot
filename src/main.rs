@@ -84,6 +84,9 @@ fn main() {
         hooks::install_hooks(&args);
         return;
     }
+    if args.iter().any(|a| a == "--service") {
+        std::process::exit(service::run_cli(&args));
+    }
     if args.iter().any(|a| a == "--setup-agents") {
         std::process::exit(agents::setup_agents(&args));
     }
@@ -1417,6 +1420,7 @@ fn print_help() {
     println!("  MemoryPilot --install-hooks  Cursor + Claude Code + Codex: session-start recall, per-prompt recall (Claude Code), conversation index at session end");
     println!("  MemoryPilot --install-hooks --with-ingest  Also distill each turn into memories (stop/session-end auto-ingest)");
     println!("  MemoryPilot --hook session-start|stop|session-end  (called by the agents, JSON on stdin)");
+    println!("  MemoryPilot --service install [PORT] | remove | status  The local server every agent on this Mac shares: models loaded once (127.0.0.1 only, macOS)");
     println!("  MemoryPilot --setup-agents [--tools claude,cursor,...] [--dry-run]  Create ~/.MemoryPilot/agents (your rules and skills) and wire it into your tools");
     println!("  MemoryPilot --sync-agents    Wire new skills, regenerate rule copies (no write when nothing changed, never fails)");
     println!("  MemoryPilot --uninstall-agents [--tools ...]  Unwire what --setup-agents added; your rules and skills stay");
