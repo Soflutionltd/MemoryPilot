@@ -116,7 +116,7 @@ impl Database {
             return Ok(Vec::new());
         }
 
-        let candidate_limit = limit.max(50).min(200);
+        let candidate_limit = limit.clamp(50, 200);
         let (memories, _) =
             self.list_memories(project, None, Some("transcript"), candidate_limit, 0)?;
         let mut scoped: Vec<(i32, Memory)> = memories

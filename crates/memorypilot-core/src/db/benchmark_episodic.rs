@@ -78,18 +78,7 @@ fn run_episodic_bench(db_path: &std::path::Path, sessions: usize) -> Result<Valu
             value = 40 + s,
             token = token
         );
-        db.add_memory_with_id(
-            Some(&needle_id),
-            &fact,
-            "decision",
-            Some(project),
-            &[topic.replace(' ', "-")],
-            "bench-episodic",
-            4,
-            None,
-            None,
-            &scope,
-        )?;
+        db.add_memory_with_id(Some(&needle_id), &crate::db::NewMemory { content: &fact, kind: "decision", project: Some(project), tags: &[topic.replace(' ', "-")], source: "bench-episodic", importance: 4, expires_at: None, metadata: None, scope: &scope })?;
 
         for d in 0..8 {
             let distractor_id = format!("ep-bench:distractor:{}:{}", s, d);
@@ -102,18 +91,7 @@ fn run_episodic_bench(db_path: &std::path::Path, sessions: usize) -> Result<Valu
                 d = d,
                 aspect = DISTRACTOR_ASPECTS[d % DISTRACTOR_ASPECTS.len()]
             );
-            db.add_memory_with_id(
-                Some(&distractor_id),
-                &distractor,
-                "note",
-                Some(project),
-                &[topic.replace(' ', "-")],
-                "bench-episodic",
-                2,
-                None,
-                None,
-                &scope,
-            )?;
+            db.add_memory_with_id(Some(&distractor_id), &crate::db::NewMemory { content: &distractor, kind: "note", project: Some(project), tags: &[topic.replace(' ', "-")], source: "bench-episodic", importance: 2, expires_at: None, metadata: None, scope: &scope })?;
         }
 
         needles.push(Needle {

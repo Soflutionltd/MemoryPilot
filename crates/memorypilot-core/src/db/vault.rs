@@ -1207,7 +1207,9 @@ impl Database {
     }
 
     fn seal_in_clear(&self, wait_for_key: bool) -> Result<usize, String> {
-        let rows: Vec<(String, String, Option<String>, Option<String>, String)> = {
+        // id, content, metadata, project, created_at
+        type ClearRow = (String, String, Option<String>, Option<String>, String);
+        let rows: Vec<ClearRow> = {
             let mut stmt = self
                 .conn
                 .prepare(
@@ -1318,7 +1320,7 @@ impl Database {
                 let kind = crate::gc::auto_classify(&clear).1;
                 report.reclassified.push((id.clone(), kind.to_string(), masked_label(&clear)));
                 if apply {
-                    self.update_memory_full(&id, Some(&clear), Some(kind), None, None, None, None)?;
+                    self.update_memory_full(&id, &crate::db::MemoryEdit { content: Some(&clear), kind: Some(kind), ..Default::default() })?;
                 }
                 continue;
             }
@@ -1675,7 +1677,7 @@ impl Database {
                 if let Some(object) = metadata.as_object_mut() {
                     object.insert("location".into(), serde_json::json!(reference));
                 }
-                self.update_memory_full(&id, None, None, None, None, None, Some(&metadata))?;
+                self.update_memory_full(&id, &crate::db::MemoryEdit { metadata: Some(&metadata), ..Default::default() })?;
             }
         }
         Ok(report)
@@ -1710,7 +1712,9 @@ pub(crate) fn seal_file(path: &std::path::Path) -> Result<usize, String> {
         .query_row("SELECT count(*) FROM sqlite_master WHERE name='memories_fts'", [], |r| r.get::<_, i64>(0))
         .map(|n| n > 0)
         .unwrap_or(false);
-    let rows: Vec<(i64, String, Option<String>, String, Option<String>)> = {
+    // rowid, content, metadata, tags, project
+    type CredentialRow = (i64, String, Option<String>, String, Option<String>);
+    let rows: Vec<CredentialRow> = {
         let mut stmt = conn
             .prepare("SELECT rowid, content, metadata, tags, project FROM memories WHERE kind = 'credential'")
             .map_err(|e| e.to_string())?;
@@ -1869,7 +1873,7 @@ mod tests {
         let db = Database::open_at(&dir.join("memory.db")).unwrap();
         let clear = "Admin demo : password: Hx9!kLm2pQ";
         let (memory, _) = db
-            .add_memory(clear, "credential", Some("demo"), &[], "test", 5, None, None, &super::super::MemoryScope::default())
+            .add_memory(&crate::db::NewMemory { content: clear, kind: "credential", project: Some("demo"), tags: &[], source: "test", importance: 5, expires_at: None, metadata: None, scope: &super::super::MemoryScope::default() })
             .unwrap();
         let id = memory.id;
         let enc_of = |db: &Database| -> String {
@@ -2156,7 +2160,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let db = Database::open_at(&dir.join("memory.db")).unwrap();
         let scope = super::super::MemoryScope::default();
-        let add = |content: &str, kind: &str| db.add_memory(content, kind, Some("demo"), &[], "test", 3, None, None, &scope).unwrap().0;
+        let add = |content: &str, kind: &str| db.add_memory(&crate::db::NewMemory { content, kind, project: Some("demo"), tags: &[], source: "test", importance: 3, expires_at: None, metadata: None, scope: &scope }).unwrap().0;
 
         // The file name that started it: a note, as written.
         let file = add("Essai : fichier IdeeKdo_Selection_Cultura_V22.xlsx", "note");
@@ -2181,7 +2185,7 @@ mod tests {
 
         // Updating a note with a value masks it and keeps the kind.
         let updated = db
-            .update_memory_full(&file.id, Some("Essai : fichier IdeeKdo_Selection_Cultura_V22.xlsx, mot de passe : Hx9!kLm2pQ"), None, None, None, None, None)
+            .update_memory_full(&file.id, &crate::db::MemoryEdit { content: Some("Essai : fichier IdeeKdo_Selection_Cultura_V22.xlsx, mot de passe : Hx9!kLm2pQ"), ..Default::default() })
             .unwrap()
             .expect("updated");
         assert_eq!(updated.kind, "note");
@@ -2195,7 +2199,7 @@ mod tests {
                 params![decision.id, "Ancienne note : clé aB3xK9mQ2pL7vN4wR8tYc5 du flux", super::super::content_hash("Ancienne note : clé aB3xK9mQ2pL7vN4wR8tYc5 du flux")],
             )
             .unwrap();
-        let retagged = db.update_memory_full(&decision.id, None, None, Some(&["flux".to_string()]), None, None, None).unwrap().expect("updated");
+        let retagged = db.update_memory_full(&decision.id, &crate::db::MemoryEdit { tags: Some(&["flux".to_string()]), ..Default::default() }).unwrap().expect("updated");
         assert!(!retagged.content.contains("aB3xK9mQ2pL7vN4wR8tYc5") && retagged.kind == "decision", "{}", retagged.content);
         let hash: String = db.conn.query_row("SELECT content_hash FROM memories WHERE id = ?1", params![decision.id], |r| r.get(0)).unwrap();
         assert_eq!(hash, super::super::content_hash(&retagged.content), "the hash is the one of the masked text");

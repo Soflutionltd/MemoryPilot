@@ -1,5 +1,5 @@
 pub fn sanitize_fts5_query(query: &str) -> Option<String> {
-    let normalized = query.replace('(', " ").replace(')', " ");
+    let normalized = query.replace(['(', ')'], " ");
     let terms: Vec<String> = normalized
         .split_whitespace()
         .filter_map(sanitize_term)

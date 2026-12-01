@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use crate::db::SearchResult;
 
-pub fn rerank_local(query: &str, results: &mut Vec<SearchResult>) {
+pub fn rerank_local(query: &str, results: &mut [SearchResult]) {
     if results.len() <= 1 {
         return;
     }
@@ -134,9 +134,7 @@ pub fn rerank_cross_encoder_if_enabled(
         }
     };
 
-    let Some(scores) = reranked else {
-        return None;
-    };
+    let scores = reranked?;
     if scores.len() != top_k {
         return None;
     }
@@ -197,7 +195,7 @@ pub fn rerank_cross_encoder_if_enabled(
             .unwrap_or(Ordering::Equal)
             .then_with(|| left.memory.id.cmp(&right.memory.id))
     });
-    fused.extend(results.drain(..));
+    fused.append(results);
     *results = fused;
     Some(best_raw)
 }
@@ -362,9 +360,9 @@ impl OrtReranker {
             let encoding = &encodings[index];
             let len = encoding.len().min(width);
             ids.extend(encoding[..len].iter().map(|&id| id as i64));
-            ids.extend(std::iter::repeat(pad_id).take(width - len));
-            mask.extend(std::iter::repeat(1i64).take(len));
-            mask.extend(std::iter::repeat(0i64).take(width - len));
+            ids.extend(std::iter::repeat_n(pad_id, width - len));
+            mask.extend(std::iter::repeat_n(1i64, len));
+            mask.extend(std::iter::repeat_n(0i64, width - len));
         }
         let shape = [batch, width];
         let mut inputs = ort::inputs![
@@ -866,7 +864,7 @@ fn significant_tokens(text: &str) -> Vec<String> {
 fn entity_values(text: &str, project: Option<&str>) -> HashSet<String> {
     crate::graph::extract_entities(text, project)
         .into_iter()
-        .filter(|entity| crate::graph::is_reliable_link_entity(entity))
+        .filter(crate::graph::is_reliable_link_entity)
         .map(|entity| entity.value.to_ascii_lowercase())
         .collect()
 }

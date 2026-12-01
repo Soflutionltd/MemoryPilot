@@ -351,7 +351,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
         let return_err_on_failure = variant_index == 0;
         run_fts_variant(
             fts_query,
-            *source,
+            source,
             0,
             limit_rows,
             return_err_on_failure,

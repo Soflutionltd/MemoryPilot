@@ -9,14 +9,14 @@ const SHORT_ID_LEN: usize = 8;
 
 /// What a recall was asked.
 #[derive(Clone, Copy)]
-struct RecallRequest<'a> {
-    project: Option<&'a str>,
-    working_dir: Option<&'a str>,
-    hints: Option<&'a str>,
-    mode: RecallMode,
-    explain: bool,
-    compact: bool,
-    scope: &'a MemoryScope,
+pub struct RecallRequest<'a> {
+    pub project: Option<&'a str>,
+    pub working_dir: Option<&'a str>,
+    pub hints: Option<&'a str>,
+    pub mode: RecallMode,
+    pub explain: bool,
+    pub compact: bool,
+    pub scope: &'a MemoryScope,
 }
 
 impl Database {
@@ -442,18 +442,9 @@ impl Database {
 
     /// The context of a session. When its hints were searched without the
     /// embedding model, the answer says so, as `search_memory` does.
-    pub fn recall(
-        &self,
-        project: Option<&str>,
-        working_dir: Option<&str>,
-        hints: Option<&str>,
-        mode: RecallMode,
-        explain: bool,
-        compact: bool,
-        scope: &MemoryScope,
-    ) -> Result<serde_json::Value, String> {
-        let mut recalled = self.recall_from_store(&RecallRequest { project, working_dir, hints, mode, explain, compact, scope })?;
-        let searched = hints.is_some_and(|hints| !hints.trim().is_empty());
+    pub fn recall(&self, request: &RecallRequest) -> Result<serde_json::Value, String> {
+        let mut recalled = self.recall_from_store(request)?;
+        let searched = request.hints.is_some_and(|hints| !hints.trim().is_empty());
         if searched && crate::embedding::model_is_down() {
             recalled["warning"] = serde_json::json!(SearchConfidence::WORDS_ONLY);
             if let Some(text) = recalled.get("compact").and_then(|compact| compact.as_str()) {
@@ -931,7 +922,7 @@ impl Database {
         }
 
         if explain {
-            response.as_object_mut().map(|object| {
+            if let Some(object) = response.as_object_mut() {
                 object.insert(
                     "explain".into(),
                     serde_json::json!({
@@ -953,7 +944,7 @@ impl Database {
                         "selected_memories": selected_memories_for_explain,
                     }),
                 );
-            });
+            }
         }
 
         Ok(response)

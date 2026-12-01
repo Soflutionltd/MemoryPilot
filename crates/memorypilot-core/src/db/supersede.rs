@@ -331,7 +331,7 @@ impl Database {
         meta["superseded_rule"] = json!(rule);
         meta["superseded_at"] = json!(chrono::Utc::now().to_rfc3339());
         meta["importance_before_supersede"] = json!(memory.importance);
-        self.update_memory_full(old_id, None, None, Some(&tags), Some(1), None, Some(&meta))?;
+        self.update_memory_full(old_id, &crate::db::MemoryEdit { tags: Some(&tags), importance: Some(1), metadata: Some(&meta), ..Default::default() })?;
         Ok(())
     }
 
@@ -365,15 +365,7 @@ impl Database {
             }
             obj.insert("supersede_rejected".into(), json!(true));
         }
-        self.update_memory_full(
-            id,
-            None,
-            None,
-            Some(&tags),
-            Some(importance),
-            None,
-            Some(&meta),
-        )?;
+        self.update_memory_full(id, &crate::db::MemoryEdit { tags: Some(&tags), importance: Some(importance), metadata: Some(&meta), ..Default::default() })?;
         Ok(true)
     }
 

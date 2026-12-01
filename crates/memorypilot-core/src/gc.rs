@@ -1,6 +1,6 @@
-/// MemoryPilot v3.0 — Garbage Collection & Memory Compression.
-/// Heuristic-based cleanup: merges old low-importance memories, keeps base dense.
-/// Runs as background thread or on-demand via tool.
+//! MemoryPilot v3.0 — Garbage Collection & Memory Compression.
+//! Heuristic-based cleanup: merges old low-importance memories, keeps base dense.
+//! Runs as background thread or on-demand via tool.
 
 /// Result of a GC cycle.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -88,7 +88,7 @@ pub fn merge_memories(contents: &[String], kind: &str, project: Option<&str>) ->
 
     // Top 5 keywords = subject
     let mut top_words: Vec<(String, usize)> = word_freq.into_iter().collect();
-    top_words.sort_by(|a, b| b.1.cmp(&a.1));
+    top_words.sort_by_key(|word| std::cmp::Reverse(word.1));
     let subject: String = top_words
         .iter()
         .take(5)
@@ -199,7 +199,7 @@ pub fn capsule_summary(contents: &[String], kinds: &[String], project: Option<&s
     }
 
     let mut top_words: Vec<(String, usize)> = word_freq.into_iter().collect();
-    top_words.sort_by(|a, b| b.1.cmp(&a.1));
+    top_words.sort_by_key(|word| std::cmp::Reverse(word.1));
     let keywords: String = top_words
         .iter()
         .take(8)
@@ -341,6 +341,25 @@ fn looks_like_code(content: &str) -> bool {
     })
 }
 
+/// Common English/French stopwords to skip during keyword extraction.
+fn is_stopword(word: &str) -> bool {
+    matches!(
+        word,
+        // English
+        "the" | "this" | "that" | "with" | "from" | "have" | "been" | "will"
+        | "should" | "would" | "could" | "when" | "where" | "what" | "which"
+        | "their" | "there" | "they" | "them" | "then" | "than" | "these"
+        | "those" | "into" | "some" | "such" | "also" | "does"
+        | "done" | "each" | "just" | "like" | "make" | "made" | "more"
+        | "most" | "much" | "need" | "only" | "over" | "very" | "well"
+        | "about" | "after" | "again" | "being" | "other" | "using"
+        // French
+        | "dans" | "pour" | "avec" | "cette" | "sont" | "mais" | "plus"
+        | "tout" | "tous" | "toute" | "comme" | "faire" | "fait" | "peut"
+        | "sans" | "encore" | "entre" | "aussi" | "autre" | "avant"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::auto_classify;
@@ -378,23 +397,4 @@ mod tests {
     fn identifiers_are_important_facts() {
         assert_eq!(auto_classify("MonApp iOS : App ID 1234567890, Bundle ID com.example.monapp").0, 5);
     }
-}
-
-/// Common English/French stopwords to skip during keyword extraction.
-fn is_stopword(word: &str) -> bool {
-    matches!(
-        word,
-        // English
-        "the" | "this" | "that" | "with" | "from" | "have" | "been" | "will"
-        | "should" | "would" | "could" | "when" | "where" | "what" | "which"
-        | "their" | "there" | "they" | "them" | "then" | "than" | "these"
-        | "those" | "into" | "some" | "such" | "also" | "does"
-        | "done" | "each" | "just" | "like" | "make" | "made" | "more"
-        | "most" | "much" | "need" | "only" | "over" | "very" | "well"
-        | "about" | "after" | "again" | "being" | "other" | "using"
-        // French
-        | "dans" | "pour" | "avec" | "cette" | "sont" | "mais" | "plus"
-        | "tout" | "tous" | "toute" | "comme" | "faire" | "fait" | "peut"
-        | "sans" | "encore" | "entre" | "aussi" | "autre" | "avant"
-    )
 }

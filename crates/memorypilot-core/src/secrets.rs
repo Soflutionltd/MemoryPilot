@@ -1449,7 +1449,7 @@ pub(crate) mod tests {
             let db = crate::db::Database::open_at(&path).unwrap();
             let content = format!("Cloudflare Account ID {} — jeton d'API {} (login admin@example.com)", account, token);
             let (stored, _) = db
-                .add_memory(&content, "credential", Some("test"), &[], "test", 3, None, None, &Default::default())
+                .add_memory(&crate::db::NewMemory { content: &content, kind: "credential", project: Some("test"), tags: &[], source: "test", importance: 3, expires_at: None, metadata: None, scope: &Default::default() })
                 .unwrap();
             assert!(stored.content.starts_with(crate::db::SEAL_PREFIX));
         }
@@ -1468,7 +1468,7 @@ pub(crate) mod tests {
         let later = fake_hex("stored-later");
         {
             let db = crate::db::Database::open_at(&path).unwrap();
-            db.add_memory(&format!("Clé de l'API de facturation {}", later), "credential", Some("test"), &[], "test", 3, None, None, &Default::default())
+            db.add_memory(&crate::db::NewMemory { content: &format!("Clé de l'API de facturation {}", later), kind: "credential", project: Some("test"), tags: &[], source: "test", importance: 3, expires_at: None, metadata: None, scope: &Default::default() })
                 .unwrap();
         }
         assert_ne!(sources_signature(Some(&prints), Some(&path)), before);

@@ -73,6 +73,19 @@ pub fn rebuild_memory_links<S: GraphStore + ?Sized>(store: &S, memory: &Memory) 
     store.replace_links(&memory.id, &links)
 }
 
+/// A knowledge triple to add: `subject predicate object`, valid from and
+/// to the given dates, with its confidence and the memory it comes from.
+#[derive(Clone, Copy, Default)]
+pub struct NewTriple<'a> {
+    pub subject: &'a str,
+    pub predicate: &'a str,
+    pub object: &'a str,
+    pub valid_from: Option<&'a str>,
+    pub valid_to: Option<&'a str>,
+    pub confidence: Option<f64>,
+    pub source_memory_id: Option<&'a str>,
+}
+
 impl Database {
     // ─── KNOWLEDGE GRAPH ──────────────────────────────
 
@@ -82,16 +95,8 @@ impl Database {
 
     // ─── KNOWLEDGE TRIPLES ─────────────────────────────
 
-    pub fn add_triple(
-        &self,
-        subject: &str,
-        predicate: &str,
-        object: &str,
-        valid_from: Option<&str>,
-        valid_to: Option<&str>,
-        confidence: Option<f64>,
-        source_memory_id: Option<&str>,
-    ) -> Result<serde_json::Value, String> {
+    pub fn add_triple(&self, triple: &NewTriple) -> Result<serde_json::Value, String> {
+        let NewTriple { subject, predicate, object, valid_from, valid_to, confidence, source_memory_id } = *triple;
         let sub = subject.to_lowercase().replace(' ', "_");
         let pred = predicate.to_lowercase().replace(' ', "_");
         let obj = object.to_lowercase().replace(' ', "_");
@@ -108,9 +113,9 @@ impl Database {
 
         let id = format!(
             "t_{}_{}_{}_{}",
-            &sub,
-            &pred,
-            &obj,
+            sub,
+            pred,
+            obj,
             &Uuid::new_v4().to_string()[..8]
         );
         let conf = confidence.unwrap_or(1.0);

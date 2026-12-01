@@ -1036,17 +1036,7 @@ fn run_benchmark_latency(args: &[String]) {
                 i % 13,
                 i.wrapping_mul(31)
             );
-            let _ = db.add_memory(
-                &content,
-                "note",
-                Some("bench"),
-                &[topic.to_string(), format!("batch-{}", i / 500)],
-                "bench-latency",
-                3,
-                None,
-                None,
-                &scope,
-            );
+            let _ = db.add_memory(&crate::db::NewMemory { content: &content, kind: "note", project: Some("bench"), tags: &[topic.to_string(), format!("batch-{}", i / 500)], source: "bench-latency", importance: 3, expires_at: None, metadata: None, scope: &scope });
         }
         let seed_ms = seed_start.elapsed().as_millis();
         eprintln!("[Latency] Seed done in {} ms. Closing.", seed_ms);
@@ -1219,8 +1209,7 @@ fn run_benchmark_concurrency(args: &[String]) {
                 "Memory #{} about {} (uniq {:016x}): detailed scenario {} variant {}.",
                 i, topic, nonce, i % 257, i.wrapping_mul(31)
             );
-            let _ = db.add_memory(&content, "note", Some("bench"), &[topic.to_string()],
-                "bench-concurrency", 3, None, None, &scope);
+            let _ = db.add_memory(&crate::db::NewMemory { content: &content, kind: "note", project: Some("bench"), tags: &[topic.to_string()], source: "bench-concurrency", importance: 3, expires_at: None, metadata: None, scope: &scope });
         }
         eprintln!("[Concurrency] Seed done in {:.1}s", seed_start.elapsed().as_secs_f64());
         eprintln!("[Concurrency] Waiting for embed worker to fully drain...");

@@ -334,9 +334,9 @@ impl OrtEmbedder {
             let encoding = &encodings[index];
             let len = encoding.len().min(width);
             ids.extend(encoding[..len].iter().map(|&id| id as i64));
-            ids.extend(std::iter::repeat(pad_id).take(width - len));
-            mask.extend(std::iter::repeat(1i64).take(len));
-            mask.extend(std::iter::repeat(0i64).take(width - len));
+            ids.extend(std::iter::repeat_n(pad_id, width - len));
+            mask.extend(std::iter::repeat_n(1i64, len));
+            mask.extend(std::iter::repeat_n(0i64, width - len));
         }
         let shape = [batch, width];
         let ids = ort::value::Tensor::from_array((shape, ids))
@@ -697,8 +697,10 @@ pub fn blob_to_vec(blob: &[u8]) -> Vec<f32> {
             dequantize_from_blob(blob, LEGACY_SMALL_DIM)
         }
         LEGACY_SMALL_F32_BLOB_LEN => blob
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c))
             .collect(),
         _ => Vec::new(),
     }

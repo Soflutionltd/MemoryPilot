@@ -109,7 +109,9 @@ mod sqlite_store;
 #[path = "db/store_contract.rs"]
 pub mod store_contract;
 pub use store::{GraphStore, MemoryStore, RecallStore};
-pub use memories::{add_memory_to, normalize_expiry, update_memory_in, WriteOutcome};
+pub use knowledge::NewTriple;
+pub use recall::RecallRequest;
+pub use memories::{add_memory_to, normalize_expiry, MemoryEdit, NewMemory, update_memory_in, WriteOutcome};
 pub use knowledge::rebuild_memory_links;
 pub use migrations::SCHEMA_VERSION;
 pub use project_admin::ProjectMoveReport;
@@ -538,10 +540,13 @@ fn row_to_memory(row: &rusqlite::Row) -> Memory {
     }
 }
 
+/// A memory to import: content, kind, project, tags, source.
+pub type ImportRow = (String, String, Option<String>, Vec<String>, String);
+
 fn parse_v1_memory(
     m: &serde_json::Value,
     project: Option<String>,
-    batch: &mut Vec<(String, String, Option<String>, Vec<String>, String)>,
+    batch: &mut Vec<ImportRow>,
 ) {
     let c = m
         .get("content")

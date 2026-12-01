@@ -439,15 +439,7 @@ impl Database {
                 metadata.remove("status_note");
             }
         }
-        self.update_memory_full(
-            id,
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some(&Value::Object(metadata)),
-        )
+        self.update_memory_full(id, &crate::db::MemoryEdit { metadata: Some(&Value::Object(metadata)), ..Default::default() })
     }
 }
 
@@ -629,17 +621,7 @@ mod tests {
 
     fn add(db: &Database, project: &str, content: &str, kind: &str, created_at: &str) -> String {
         let memory = db
-            .add_memory(
-                content,
-                kind,
-                Some(project),
-                &[],
-                "test",
-                3,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content, kind, project: Some(project), tags: &[], source: "test", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add")
             .0;
         db.conn

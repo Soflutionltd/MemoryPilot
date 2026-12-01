@@ -625,7 +625,7 @@ mod tests {
         // The ranker demotes the superseded row.
         let boosts = db.build_link_boosts_for(&[&old_car, &new_car]);
         assert!(boosts.get(&old_car).copied().unwrap_or(0.0) < 0.0);
-        assert!(boosts.get(&new_car).is_none());
+        assert!(!boosts.contains_key(&new_car));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

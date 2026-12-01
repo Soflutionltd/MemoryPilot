@@ -21,7 +21,7 @@ fn cleanup(path: &std::path::Path) {
 }
 
 fn add(db: &Database, content: &str, kind: &str, project: &str) -> (super::Memory, bool) {
-    db.add_memory(content, kind, Some(project), &[], "test", 3, None, None, &MemoryScope::default())
+    db.add_memory(&crate::db::NewMemory { content, kind, project: Some(project), tags: &[], source: "test", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })
         .expect("add memory")
 }
 
@@ -256,7 +256,7 @@ fn stale_embedding_is_not_written_for_edited_content() {
         db.conn.execute("UPDATE memories SET embedding=NULL WHERE id=?1", rusqlite::params![mem.id]).unwrap();
         // Job taken from the queue with the old text, then the memory is edited.
         let old_text = mem.content.clone();
-        db.update_memory_full(&mem.id, Some("The ingestion worker now runs every hour on the queue host"), None, None, None, None, None)
+        db.update_memory_full(&mem.id, &crate::db::MemoryEdit { content: Some("The ingestion worker now runs every hour on the queue host"), ..Default::default() })
             .unwrap();
         db.conn.execute("UPDATE memories SET embedding=NULL WHERE id=?1", rusqlite::params![mem.id]).unwrap();
         let blob = crate::embedding::vec_to_blob(&[0.5f32; 8]);
@@ -369,7 +369,7 @@ fn a_credential_typed_with_the_lock_is_still_sealed() {
         let forged = serde_json::json!({ "enc": "bm90IGEgY2lwaGVydGV4dA==", "sealed": true });
         for metadata in [None, Some(&forged)] {
             let (stored, _) = db
-                .add_memory(&typed, "credential", Some("proj"), &[], "test", 3, None, metadata, &MemoryScope::default())
+                .add_memory(&crate::db::NewMemory { content: &typed, kind: "credential", project: Some("proj"), tags: &[], source: "test", importance: 3, expires_at: None, metadata, scope: &MemoryScope::default() })
                 .expect("add");
             let raw: String = db
                 .conn
@@ -401,7 +401,7 @@ fn an_archived_memory_keeps_its_expiry_and_a_temporary_one_is_not_compacted() {
         let db = Database::open_at(&path).expect("db");
         let expiry = (chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339();
         let (temporary, _) = db
-            .add_memory("The staging banner stays until the migration is over", "note", Some("proj"), &[], "test", 3, Some(&expiry), None, &MemoryScope::default())
+            .add_memory(&crate::db::NewMemory { content: "The staging banner stays until the migration is over", kind: "note", project: Some("proj"), tags: &[], source: "test", importance: 3, expires_at: Some(&expiry), metadata: None, scope: &MemoryScope::default() })
             .expect("add");
         assert!(db.archive_and_delete(&temporary.id, "test", None).unwrap());
         let restored = db.restore_archived(&temporary.id).unwrap().expect("restored");
@@ -466,7 +466,7 @@ fn a_failed_index_write_leaves_the_memory_as_it_was() {
         let (other, _) = add(&db, "The login page uses the new session cookie", "fact", "proj");
         db.conn.execute_batch("DROP TABLE memories_fts").unwrap();
 
-        assert!(db.update_memory_full(&mem.id, Some("The export job runs on the queue host"), None, None, None, None, None).is_err());
+        assert!(db.update_memory_full(&mem.id, &crate::db::MemoryEdit { content: Some("The export job runs on the queue host"), ..Default::default() }).is_err());
         let stored: String = db.conn.query_row("SELECT content FROM memories WHERE id=?1", rusqlite::params![mem.id], |r| r.get(0)).unwrap();
         assert_eq!(stored, "The export job runs on the cron host", "the text changed without its index entry");
 
@@ -474,7 +474,7 @@ fn a_failed_index_write_leaves_the_memory_as_it_was() {
         let left: i64 = db.conn.query_row("SELECT COUNT(*) FROM memories WHERE id=?1", rusqlite::params![other.id], |r| r.get(0)).unwrap();
         assert_eq!(left, 1, "the row went without its index entry");
 
-        assert!(db.add_memory("A third memory about the billing export", "fact", Some("proj"), &[], "test", 3, None, None, &MemoryScope::default()).is_err());
+        assert!(db.add_memory(&crate::db::NewMemory { content: "A third memory about the billing export", kind: "fact", project: Some("proj"), tags: &[], source: "test", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() }).is_err());
         let third: i64 = db.conn.query_row("SELECT COUNT(*) FROM memories WHERE content LIKE 'A third memory%'", [], |r| r.get(0)).unwrap();
         assert_eq!(third, 0, "a row was written without its index entry");
     }
@@ -489,7 +489,7 @@ fn an_update_moves_the_index_entry_with_the_text() {
     {
         let db = Database::open_at(&path).expect("db");
         let (mem, _) = add(&db, "The export job runs on the zebracron host", "fact", "proj");
-        db.update_memory_full(&mem.id, Some("The export job runs on the okapiqueue host"), None, None, None, None, None).unwrap();
+        db.update_memory_full(&mem.id, &crate::db::MemoryEdit { content: Some("The export job runs on the okapiqueue host"), ..Default::default() }).unwrap();
         let hits = |word: &str| -> i64 {
             db.conn
                 .query_row("SELECT COUNT(*) FROM memories_fts WHERE memories_fts MATCH ?1", rusqlite::params![word], |r| r.get(0))
@@ -585,7 +585,7 @@ fn an_update_never_reseals_a_credential_it_cannot_open() {
         let metadata = |id: &str| -> String { db.conn.query_row("SELECT metadata FROM memories WHERE id=?1", rusqlite::params![id], |r| r.get(0)).unwrap() };
 
         for id in [&foreign.id, &lost.id] {
-            db.update_memory_full(id, None, None, Some(&["compte".to_string()]), Some(4), None, None).expect("tag update");
+            db.update_memory_full(id, &crate::db::MemoryEdit { tags: Some(&["compte".to_string()]), importance: Some(4), ..Default::default() }).expect("tag update");
         }
         let kept: serde_json::Value = serde_json::from_str(&metadata(&foreign.id)).unwrap();
         assert_eq!(kept["enc"], "Y2lwaGVydGV4dCBmcm9tIGFub3RoZXIga2V5IGFuZCBtYWNoaW5l", "the ciphertext of another key was replaced");
@@ -718,7 +718,7 @@ fn a_recall_says_when_its_hints_were_searched_without_the_model() {
         let db = Database::open_at(&path).expect("db");
         add(&db, "The bandicootmailer queue is drained every five minutes", "fact", "proj");
         let recall = |hints: Option<&str>| {
-            db.recall(Some("proj"), None, hints, super::RecallMode::Safe, false, true, &MemoryScope::default()).expect("recall")
+            db.recall(&crate::db::RecallRequest { project: Some("proj"), working_dir: None, hints, mode: super::RecallMode::Safe, explain: false, compact: true, scope: &MemoryScope::default() }).expect("recall")
         };
         let normal = recall(Some("bandicootmailer queue drained"));
         assert!(normal.get("warning").is_none(), "{normal}");
@@ -757,10 +757,10 @@ fn a_merging_add_takes_the_kind_and_expiry_it_asks_for() {
         let db = Database::open_at(&path).expect("db");
         let text = "Billing exports run every night on the dunnart worker host";
         let (first, _) = db
-            .add_memory(text, "note", Some("proj"), &[], "test", 3, Some("2030-01-01T00:00:00Z"), None, &MemoryScope::default())
+            .add_memory(&crate::db::NewMemory { content: text, kind: "note", project: Some("proj"), tags: &[], source: "test", importance: 3, expires_at: Some("2030-01-01T00:00:00Z"), metadata: None, scope: &MemoryScope::default() })
             .expect("add");
         let (merged, was_merged) = db
-            .add_memory(text, "decision", Some("proj"), &[], "test", 3, None, None, &MemoryScope::default())
+            .add_memory(&crate::db::NewMemory { content: text, kind: "decision", project: Some("proj"), tags: &[], source: "test", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add again");
         assert!(was_merged);
         assert_eq!(merged.id, first.id);
@@ -768,7 +768,7 @@ fn a_merging_add_takes_the_kind_and_expiry_it_asks_for() {
         assert_eq!(merged.expires_at, None, "no expiry asked: none kept");
 
         let (dated, _) = db
-            .add_memory(text, "decision", Some("proj"), &[], "test", 3, Some("2031-06-01T00:00:00Z"), None, &MemoryScope::default())
+            .add_memory(&crate::db::NewMemory { content: text, kind: "decision", project: Some("proj"), tags: &[], source: "test", importance: 3, expires_at: Some("2031-06-01T00:00:00Z"), metadata: None, scope: &MemoryScope::default() })
             .expect("add with expiry");
         assert_eq!(dated.expires_at.as_deref(), Some("2031-06-01T00:00:00Z"));
     }
@@ -785,7 +785,7 @@ fn expiries_are_checked_stored_in_utc_and_compared_as_dates() {
     {
         let db = Database::open_at(&path).expect("db");
         let add = |content: &str, expires_at: &str| {
-            db.add_memory(content, "fact", Some("proj"), &[], "test", 5, Some(expires_at), None, &MemoryScope::default())
+            db.add_memory(&crate::db::NewMemory { content, kind: "fact", project: Some("proj"), tags: &[], source: "test", importance: 5, expires_at: Some(expires_at), metadata: None, scope: &MemoryScope::default() })
         };
         let error = add("The okapi freeze ends next week", "next tuesday").expect_err("not a date");
         assert!(error.contains("Invalid expires_at 'next tuesday'"), "{error}");
@@ -850,7 +850,7 @@ fn store_reads_report_failing_rows_instead_of_dropping_them() {
     {
         let db = Database::open_at(&path).expect("db");
         let (memory, _) = add(&db, "The numbat build cache lives on the shared volume", "fact", "proj");
-        db.add_memory("The bilby lint rules live in the root config", "fact", None, &[], "test", 3, None, None, &MemoryScope::default())
+        db.add_memory(&crate::db::NewMemory { content: "The bilby lint rules live in the root config", kind: "fact", project: None, tags: &[], source: "test", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("global memory");
         db.conn.execute("UPDATE memories SET importance=5, tags='[\"pinned\"]' WHERE id=?1", rusqlite::params![memory.id]).expect("pin");
         // Every read of `memories` now fails while the statement runs, not when it is prepared.

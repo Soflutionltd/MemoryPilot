@@ -756,7 +756,7 @@ impl Database {
             });
 
             let done = outcomes.len();
-            if done % 10 == 0 || done == eval_count {
+            if done.is_multiple_of(10) || done == eval_count {
                 let hits5 = outcomes.iter().filter(|o| o.in_top5).count();
                 let hits10 = outcomes.iter().filter(|o| o.in_top10).count();
                 eprintln!(

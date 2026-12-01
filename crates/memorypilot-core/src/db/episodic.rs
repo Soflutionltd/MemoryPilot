@@ -359,7 +359,7 @@ impl Database {
             .prepare(sql)
             .map_err(|e| format!("get_episode prepare: {}", e))?;
         let mut rows = stmt
-            .query_map(params![id], |row| row_to_episode(row))
+            .query_map(params![id], row_to_episode)
             .map_err(|e| format!("get_episode query: {}", e))?;
         match rows.next() {
             Some(Ok(ep)) => Ok(Some(ep)),
@@ -439,7 +439,7 @@ impl Database {
             .map(|s| s as &dyn rusqlite::types::ToSql)
             .collect();
         let rows = stmt
-            .query_map(param_refs.as_slice(), |row| row_to_episode(row))
+            .query_map(param_refs.as_slice(), row_to_episode)
             .map_err(|e| format!("list_episodes query: {}", e))?;
         Ok(rows.flatten().collect())
     }
@@ -487,7 +487,7 @@ impl Database {
             .prepare(sql)
             .map_err(|e| format!("load_episodes_by_level prepare: {}", e))?;
         let rows = stmt
-            .query_map(params![level], |row| row_to_episode(row))
+            .query_map(params![level], row_to_episode)
             .map_err(|e| format!("load_episodes_by_level query: {}", e))?;
         Ok(rows.flatten().collect())
     }
@@ -540,21 +540,21 @@ impl Database {
         // An episode is derived: without the model it is built at a later rollup.
         let blob = embedding::vec_to_blob(&embedding::embed_text(&embed_text)?);
 
-        self.write_episode(
-            "interval",
-            &title,
-            &summary,
-            &blob,
-            &start_at,
-            &end_at,
+        self.write_episode(&NewEpisode {
+            level: "interval",
+            title: &title,
+            summary: &summary,
+            embedding: &blob,
+            start_at: &start_at,
+            end_at: &end_at,
             salience,
-            rows.len() as i64,
-            &source_ids,
-            &entities,
-            &[],
-            project.as_deref(),
-            &hash,
-        )
+            memory_count: rows.len() as i64,
+            source_ids: &source_ids,
+            entities: &entities,
+            child_ids: &[],
+            project: project.as_deref(),
+            hash: &hash,
+        })
     }
 
     /// Materialise one parent (daily / longterm) episode from child episodes.
@@ -604,24 +604,23 @@ impl Database {
         // An episode is derived: without the model it is built at a later rollup.
         let blob = embedding::vec_to_blob(&embedding::embed_text(&embed_text)?);
 
-        self.write_episode(
+        self.write_episode(&NewEpisode {
             level,
-            &title,
-            &summary,
-            &blob,
-            &start_at,
-            &end_at,
+            title: &title,
+            summary: &summary,
+            embedding: &blob,
+            start_at: &start_at,
+            end_at: &end_at,
             salience,
             memory_count,
-            &[],
-            &entities,
-            &child_ids,
-            project.as_deref(),
-            &hash,
-        )
+            source_ids: &[],
+            entities: &entities,
+            child_ids: &child_ids,
+            project: project.as_deref(),
+            hash: &hash,
+        })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn episode_exists(&self, hash: &str) -> Result<bool, String> {
         self.conn
             .query_row(
@@ -636,22 +635,22 @@ impl Database {
             })
     }
 
-    fn write_episode(
-        &self,
-        level: &str,
-        title: &str,
-        summary: &str,
-        embedding: &[u8],
-        start_at: &str,
-        end_at: &str,
-        salience: f64,
-        memory_count: i64,
-        source_ids: &[String],
-        entities: &[String],
-        child_ids: &[String],
-        project: Option<&str>,
-        hash: &str,
-    ) -> Result<bool, String> {
+    fn write_episode(&self, episode: &NewEpisode) -> Result<bool, String> {
+        let NewEpisode {
+            level,
+            title,
+            summary,
+            embedding,
+            start_at,
+            end_at,
+            salience,
+            memory_count,
+            source_ids,
+            entities,
+            child_ids,
+            project,
+            hash,
+        } = *episode;
         let now = chrono::Utc::now().to_rfc3339();
         let id = Uuid::new_v4().to_string();
         let source_json = serde_json::to_string(source_ids).unwrap_or_else(|_| "[]".into());
@@ -797,8 +796,26 @@ fn parent_hash(children: &[&Episode], level: &str) -> String {
     content_hash(&format!("v2|{}:{}", level, child_ids.join("|")))
 }
 
+/// The row of a new episode.
+#[derive(Clone, Copy)]
+struct NewEpisode<'a> {
+    level: &'a str,
+    title: &'a str,
+    summary: &'a str,
+    embedding: &'a [u8],
+    start_at: &'a str,
+    end_at: &'a str,
+    salience: f64,
+    memory_count: i64,
+    source_ids: &'a [String],
+    entities: &'a [String],
+    child_ids: &'a [String],
+    project: Option<&'a str>,
+    hash: &'a str,
+}
+
 /// Never mixes projects: the key is the project, then the time prefix.
-fn bucket_rows<'a>(rows: &'a [RawRow], key_len: usize) -> Vec<(String, Vec<&'a RawRow>)> {
+fn bucket_rows(rows: &[RawRow], key_len: usize) -> Vec<(String, Vec<&RawRow>)> {
     use std::collections::BTreeMap;
     let mut map: BTreeMap<String, Vec<&RawRow>> = BTreeMap::new();
     for r in rows {
@@ -808,7 +825,7 @@ fn bucket_rows<'a>(rows: &'a [RawRow], key_len: usize) -> Vec<(String, Vec<&'a R
     map.into_iter().collect()
 }
 
-fn group_episodes<'a>(eps: &'a [Episode], key_len: usize) -> Vec<(String, Vec<&'a Episode>)> {
+fn group_episodes(eps: &[Episode], key_len: usize) -> Vec<(String, Vec<&Episode>)> {
     use std::collections::BTreeMap;
     let mut map: BTreeMap<String, Vec<&Episode>> = BTreeMap::new();
     for e in eps {

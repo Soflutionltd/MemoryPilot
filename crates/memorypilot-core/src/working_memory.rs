@@ -113,7 +113,7 @@ pub fn recall(filter: &WorkingMemoryFilter) -> Vec<WorkingMemoryItem> {
     scored
         .into_iter()
         .map(|(_, _, _, item)| item)
-        .take(filter.limit.max(1).min(50))
+        .take(filter.limit.clamp(1, 50))
         .collect()
 }
 

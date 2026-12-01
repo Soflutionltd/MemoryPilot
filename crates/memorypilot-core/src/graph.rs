@@ -377,8 +377,7 @@ fn normalize_topic(topic: &str) -> String {
     topic
         .trim()
         .to_ascii_lowercase()
-        .replace(' ', "-")
-        .replace('_', "-")
+        .replace([' ', '_'], "-")
 }
 
 pub fn analyze_corpus(content: &str, source: Option<&str>) -> CorpusAnalysis {
@@ -431,10 +430,9 @@ pub fn analyze_corpus(content: &str, source: Option<&str>) -> CorpusAnalysis {
             if name.len() >= 2
                 && name.len() <= 24
                 && AGENT_NAMES.iter().any(|agent| lower_name.contains(agent))
+                && !personas.contains(&name.to_string())
             {
-                if !personas.contains(&name.to_string()) {
-                    personas.push(name.to_string());
-                }
+                personas.push(name.to_string());
             }
         }
     }
@@ -718,12 +716,7 @@ pub fn infer_relation(source_kind: &str, target_kind: &str) -> &'static str {
 fn lower_contains_near(text: &str, a: &str, b: &str, distance: usize) -> bool {
     if let Some(pos_a) = text.find(a) {
         if let Some(pos_b) = text.find(b) {
-            let diff = if pos_a > pos_b {
-                pos_a - pos_b
-            } else {
-                pos_b - pos_a
-            };
-            return diff <= distance;
+            return pos_a.abs_diff(pos_b) <= distance;
         }
     }
     false

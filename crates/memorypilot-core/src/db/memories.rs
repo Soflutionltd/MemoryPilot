@@ -2,6 +2,32 @@
 
 use super::*;
 
+/// A memory to add.
+#[derive(Clone, Copy)]
+pub struct NewMemory<'a> {
+    pub content: &'a str,
+    pub kind: &'a str,
+    pub project: Option<&'a str>,
+    pub tags: &'a [String],
+    pub source: &'a str,
+    pub importance: i32,
+    pub expires_at: Option<&'a str>,
+    pub metadata: Option<&'a serde_json::Value>,
+    pub scope: &'a MemoryScope,
+}
+
+/// The fields of a memory to rewrite; `None` leaves a field as it is.
+/// `expires_at`: `Some(None)` removes the expiry, `Some(Some(date))` sets it.
+#[derive(Clone, Copy, Default)]
+pub struct MemoryEdit<'a> {
+    pub content: Option<&'a str>,
+    pub kind: Option<&'a str>,
+    pub tags: Option<&'a [String]>,
+    pub importance: Option<i32>,
+    pub expires_at: Option<Option<&'a str>>,
+    pub metadata: Option<&'a serde_json::Value>,
+}
+
 impl Database {
     // ─── DEDUP ────────────────────────────────────────
 
@@ -41,21 +67,8 @@ impl Database {
     // ─── CRUD ────────────────────────────────────────
 
     /// Add memory with dedup check. Returns (memory, was_merged).
-    pub fn add_memory(
-        &self,
-        content: &str,
-        kind: &str,
-        project: Option<&str>,
-        tags: &[String],
-        source: &str,
-        importance: i32,
-        expires_at: Option<&str>,
-        metadata: Option<&serde_json::Value>,
-        scope: &MemoryScope,
-    ) -> Result<(Memory, bool), String> {
-        self.add_memory_with_id(
-            None, content, kind, project, tags, source, importance, expires_at, metadata, scope,
-        )
+    pub fn add_memory(&self, memory: &NewMemory) -> Result<(Memory, bool), String> {
+        self.add_memory_with_id(None, memory)
     }
 
     /// Same as [`Self::add_memory`] but lets the caller pin the row's
@@ -64,20 +77,8 @@ impl Database {
     /// random UUID drives the deterministic id-based tie-break we now
     /// apply in `search`, which produced visible run-to-run variance
     /// on `--benchmark-fr`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn add_memory_with_id(
-        &self,
-        explicit_id: Option<&str>,
-        content: &str,
-        kind: &str,
-        project: Option<&str>,
-        tags: &[String],
-        source: &str,
-        importance: i32,
-        expires_at: Option<&str>,
-        metadata: Option<&serde_json::Value>,
-        scope: &MemoryScope,
-    ) -> Result<(Memory, bool), String> {
+    pub fn add_memory_with_id(&self, explicit_id: Option<&str>, memory: &NewMemory) -> Result<(Memory, bool), String> {
+        let NewMemory { content, kind, project, tags, source, importance, expires_at, metadata, scope } = *memory;
         let outcome = add_memory_to(
             self, explicit_id, content, kind, project, tags, source, importance, expires_at, metadata, scope,
         )?;
@@ -125,18 +126,9 @@ impl Database {
         compaction::maybe_auto_compact(self);
     }
 
-    /// Full update with all fields. `expires_at`: `None` keeps the expiry,
-    /// `Some(None)` removes it, `Some(Some(date))` sets it.
-    pub fn update_memory_full(
-        &self,
-        id: &str,
-        content: Option<&str>,
-        kind: Option<&str>,
-        tags: Option<&[String]>,
-        importance: Option<i32>,
-        expires_at: Option<Option<&str>>,
-        metadata: Option<&serde_json::Value>,
-    ) -> Result<Option<Memory>, String> {
+    /// Rewrites the fields `edit` gives (see [`MemoryEdit`]).
+    pub fn update_memory_full(&self, id: &str, edit: &MemoryEdit) -> Result<Option<Memory>, String> {
+        let MemoryEdit { content, kind, tags, importance, expires_at, metadata } = *edit;
         let Some(outcome) = update_memory_in(self, id, content, kind, tags, importance, expires_at, metadata)? else {
             return Ok(None);
         };
@@ -290,17 +282,7 @@ impl Database {
             let tags: Vec<String> = item.tags.clone().unwrap_or_default();
             let imp = item.importance.unwrap_or(3);
             let exp = item.expires_at.as_deref();
-            match self.add_memory(
-                &item.content,
-                &item.kind,
-                item.project.as_deref(),
-                &tags,
-                &item.source,
-                imp,
-                exp,
-                item.metadata.as_ref(),
-                &item.scope(),
-            ) {
+            match self.add_memory(&crate::db::NewMemory { content: &item.content, kind: &item.kind, project: item.project.as_deref(), tags: &tags, source: &item.source, importance: imp, expires_at: exp, metadata: item.metadata.as_ref(), scope: &item.scope() }) {
                 Ok((mem, was_merged)) => {
                     if was_merged {
                         merged += 1;
@@ -335,7 +317,7 @@ impl Database {
 
     pub fn import_batch(
         &self,
-        memories: &[(String, String, Option<String>, Vec<String>, String)],
+        memories: &[ImportRow],
     ) -> Result<usize, String> {
         let tx = self
             .conn
@@ -401,7 +383,7 @@ impl Database {
         // v1 files: at the root before --migrate-layout, in archive/v1 after.
         let root = crate::layout::root().ok_or("No home")?;
         let v1_dir = if root.join("global.json").exists() { root } else { crate::layout::dir_in(&root, crate::layout::Area::Archive).join("v1") };
-        let mut batch: Vec<(String, String, Option<String>, Vec<String>, String)> = Vec::new();
+        let mut batch: Vec<ImportRow> = Vec::new();
 
         // Load global.json
         let global_path = v1_dir.join("global.json");

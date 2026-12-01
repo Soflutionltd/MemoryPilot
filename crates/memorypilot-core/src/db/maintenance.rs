@@ -103,7 +103,7 @@ impl Database {
 
         for kind in &config.compressible_kinds {
             let sql = "SELECT id, content, project, importance, updated_at FROM memories WHERE kind = ?1 AND tags NOT LIKE '%pinned%' AND expires_at IS NULL";
-            if let Ok(mut stmt) = self.conn.prepare(&sql) {
+            if let Ok(mut stmt) = self.conn.prepare(sql) {
                 if let Ok(rows) = stmt.query_map(params![kind], |r| {
                     Ok((
                         r.get::<_, String>(0)?,
@@ -182,17 +182,7 @@ impl Database {
                             });
 
                             if !dry_run {
-                                if let Ok((merged, _)) = self.add_memory(
-                                    &merged_content,
-                                    kind,
-                                    proj.as_deref(),
-                                    &["merged".to_string()],
-                                    "gc_compressor",
-                                    3,
-                                    None,
-                                    None,
-                                    &MemoryScope::default(),
-                                ) {
+                                if let Ok((merged, _)) = self.add_memory(&crate::db::NewMemory { content: &merged_content, kind, project: proj.as_deref(), tags: &["merged".to_string()], source: "gc_compressor", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() }) {
                                     for id in ids_to_delete {
                                         if id == merged.id {
                                             continue;
@@ -235,7 +225,7 @@ impl Database {
             expired_removed,
             groups_merged,
             memories_compressed,
-            orphan_links_removed: orphan_links_removed as usize,
+            orphan_links_removed,
             db_size_before: size_before,
             db_size_after: size_after,
             preview_mode: dry_run,
@@ -262,7 +252,8 @@ impl Database {
             .conn
             .prepare(sql)
             .map_err(|e| format!("Capsule prepare: {}", e))?;
-        let all_rows: Vec<(String, String, String, Option<String>, i32, String)> = stmt
+        type CapsuleRow = (String, String, String, Option<String>, i32, String);
+        let all_rows: Vec<CapsuleRow> = stmt
             .query_map(params![importance_max], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
@@ -277,7 +268,7 @@ impl Database {
             .filter_map(|r| r.ok())
             .collect();
 
-        let rows: Vec<&(String, String, String, Option<String>, i32, String)> = all_rows
+        let rows: Vec<&CapsuleRow> = all_rows
             .iter()
             .filter(|(_id, _content, _kind, _proj, _imp, updated_at)| {
                 chrono::DateTime::parse_from_rfc3339(updated_at)
@@ -316,17 +307,7 @@ impl Database {
                 let kinds: Vec<String> = chunk.iter().map(|(_, _, k)| k.clone()).collect();
                 let capsule = crate::gc::capsule_summary(&contents, &kinds, project.as_deref());
 
-                if let Ok((capsule_memory, _)) = self.add_memory(
-                    &capsule,
-                    "note",
-                    project.as_deref(),
-                    &["capsule".to_string(), "compressed".to_string()],
-                    "auto_capsule",
-                    3,
-                    None,
-                    None,
-                    &MemoryScope::default(),
-                ) {
+                if let Ok((capsule_memory, _)) = self.add_memory(&crate::db::NewMemory { content: &capsule, kind: "note", project: project.as_deref(), tags: &["capsule".to_string(), "compressed".to_string()], source: "auto_capsule", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() }) {
                     for (id, _, _) in chunk {
                         if *id == capsule_memory.id {
                             continue;

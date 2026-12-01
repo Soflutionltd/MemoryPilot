@@ -25,10 +25,9 @@ fn split_by_structural_boundaries(content: &str, target_chars: usize) -> Vec<Str
             || line.starts_with("def ")
             || line.starts_with("export ");
 
-        if starts_boundary && !current.trim().is_empty() && current.len() > target_chars / 2 {
-            chunks.push(current.trim().to_string());
-            current.clear();
-        } else if current.len() + line.len() + 1 > target_chars && !current.trim().is_empty() {
+        let boundary_cut = starts_boundary && current.len() > target_chars / 2;
+        let too_long = current.len() + line.len() + 1 > target_chars;
+        if (boundary_cut || too_long) && !current.trim().is_empty() {
             chunks.push(current.trim().to_string());
             current.clear();
         }

@@ -181,17 +181,7 @@ impl Database {
             waiting_days: None,
         };
         let tags = vec![TAG.to_string()];
-        let (memory, _) = self.add_memory(
-            &content(&request, new.details),
-            EXTERNAL_REQUEST_KIND,
-            new.project,
-            &tags,
-            "external-request",
-            IMPORTANCE,
-            None,
-            Some(&metadata(&request, new.details, None)),
-            scope,
-        )?;
+        let (memory, _) = self.add_memory(&crate::db::NewMemory { content: &content(&request, new.details), kind: EXTERNAL_REQUEST_KIND, project: new.project, tags: &tags, source: "external-request", importance: IMPORTANCE, expires_at: None, metadata: Some(&metadata(&request, new.details, None)), scope })?;
         request_of(&memory, now).map(|(request, _)| request).ok_or_else(|| "External request not stored".to_string())
     }
 
@@ -228,15 +218,7 @@ impl Database {
         if status.is_some() || last_reply_at.is_some() {
             request.detected = request.detected.filter(|how| how != "session");
         }
-        let updated = self.update_memory_full(
-            &memory.id,
-            Some(&content(&request, details.as_deref())),
-            None,
-            None,
-            None,
-            None,
-            Some(&metadata(&request, details.as_deref(), memory.metadata.as_ref())),
-        )?;
+        let updated = self.update_memory_full(&memory.id, &crate::db::MemoryEdit { content: Some(&content(&request, details.as_deref())), metadata: Some(&metadata(&request, details.as_deref(), memory.metadata.as_ref())), ..Default::default() })?;
         Ok(updated.and_then(|memory| request_of(&memory, now)).map(|(request, _)| request))
     }
 
@@ -348,17 +330,7 @@ mod tests {
         let request = db.log_external_request(&forum_post(&sent), &MemoryScope::default()).expect("log");
         assert_eq!((request.status.as_str(), request.waiting_days), ("pending", Some(37)));
         assert_eq!(request.project.as_deref(), Some("monapp"));
-        db.add_memory(
-            "Le carrousel plante quand le conteneur n'est pas prêt au moment de publier.",
-            "bug",
-            Some("monapp"),
-            &[],
-            "test",
-            3,
-            None,
-            None,
-            &MemoryScope::default(),
-        )
+        db.add_memory(&crate::db::NewMemory { content: "Le carrousel plante quand le conteneur n'est pas prêt au moment de publier.", kind: "bug", project: Some("monapp"), tags: &[], source: "test", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })
         .expect("other memory");
 
         // "What is waiting for an answer?" in one call.
@@ -464,7 +436,7 @@ mod tests {
         let sent = (chrono::Utc::now() - chrono::Duration::days(3)).format("%Y-%m-%d").to_string();
         let request = db.log_external_request(&forum_post(&sent), &MemoryScope::default()).expect("log");
         let recall = db
-            .recall(Some("monapp"), None, None, RecallMode::Safe, false, true, &MemoryScope::default())
+            .recall(&crate::db::RecallRequest { project: Some("monapp"), working_dir: None, hints: None, mode: RecallMode::Safe, explain: false, compact: true, scope: &MemoryScope::default() })
             .expect("recall");
         let compact = recall["compact"].as_str().expect("compact");
         assert!(compact.contains("--- waiting on third parties ---"), "{compact}");
@@ -474,14 +446,14 @@ mod tests {
         let loose = NewExternalRequest { destination: "support de la banque", subject: "Accès à l'API de test", ..Default::default() };
         let loose = db.log_external_request(&loose, &MemoryScope::default()).expect("loose");
         let recall = db
-            .recall(Some("monapp"), None, None, RecallMode::Safe, false, true, &MemoryScope::default())
+            .recall(&crate::db::RecallRequest { project: Some("monapp"), working_dir: None, hints: None, mode: RecallMode::Safe, explain: false, compact: true, scope: &MemoryScope::default() })
             .expect("recall");
         assert!(recall["compact"].as_str().expect("compact").contains("[EXT] support de la banque"));
         db.update_external_request(&loose.id, Some("closed"), None, None).expect("close loose");
 
         db.update_external_request(&request.id, Some("closed"), None, None).expect("close");
         let recall = db
-            .recall(Some("monapp"), None, None, RecallMode::Safe, false, true, &MemoryScope::default())
+            .recall(&crate::db::RecallRequest { project: Some("monapp"), working_dir: None, hints: None, mode: RecallMode::Safe, explain: false, compact: true, scope: &MemoryScope::default() })
             .expect("recall");
         assert!(!recall["compact"].as_str().expect("compact").contains("waiting on third parties"));
         let _ = std::fs::remove_dir_all(dir);

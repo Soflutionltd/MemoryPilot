@@ -35,7 +35,7 @@ fn expect(condition: bool, failure: impl FnOnce() -> String) -> Result<(), Strin
 }
 
 fn remember(db: &Database, content: &str, kind: &str, project: &str, metadata: Option<&Value>) -> Result<Memory, String> {
-    db.add_memory(content, kind, Some(project), &[], "usage-bench", 3, None, metadata, &MemoryScope::default())
+    db.add_memory(&crate::db::NewMemory { content, kind, project: Some(project), tags: &[], source: "usage-bench", importance: 3, expires_at: None, metadata, scope: &MemoryScope::default() })
         .map(|(memory, _)| memory)
 }
 

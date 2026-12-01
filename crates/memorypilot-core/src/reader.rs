@@ -79,7 +79,7 @@ pub fn warmup() -> Result<(), String> {
 }
 
 enum ReaderState {
-    Ready(Reader),
+    Ready(Box<Reader>),
     Unavailable(String),
 }
 
@@ -94,7 +94,7 @@ fn reader_pool() -> &'static crate::pool::IdlePool<ReaderState> {
 
 fn init_reader() -> ReaderState {
     match Reader::load() {
-        Ok(reader) => ReaderState::Ready(reader),
+        Ok(reader) => ReaderState::Ready(Box::new(reader)),
         Err(error) => {
             eprintln!("[reader] unavailable: {}", error);
             ReaderState::Unavailable(error)
@@ -257,9 +257,9 @@ impl Reader {
             let row = &windows[index].ids;
             let len = row.len().min(width);
             ids.extend(row[..len].iter().map(|&id| id as i64));
-            ids.extend(std::iter::repeat(pad_id).take(width - len));
-            mask.extend(std::iter::repeat(1i64).take(len));
-            mask.extend(std::iter::repeat(0i64).take(width - len));
+            ids.extend(std::iter::repeat_n(pad_id, width - len));
+            mask.extend(std::iter::repeat_n(1i64, len));
+            mask.extend(std::iter::repeat_n(0i64, width - len));
         }
         let shape = [batch, width];
         let mut inputs = ort::inputs![
@@ -302,10 +302,10 @@ fn best_span(window: &Window, passage: &str, starts: &[f32], ends: &[f32]) -> Op
     let null_score = (starts[0] + ends[0]) as f64;
     let mut best_value = f32::NEG_INFINITY;
     let mut best_pair: Option<(usize, usize)> = None;
-    for start in window.context_start..window.context_end {
+    for (start, &start_logit) in starts.iter().enumerate().take(window.context_end).skip(window.context_start) {
         let end_limit = (start + MAX_ANSWER_TOKENS).min(window.context_end);
-        for end in start..end_limit {
-            let value = starts[start] + ends[end];
+        for (end, &end_logit) in ends.iter().enumerate().take(end_limit).skip(start) {
+            let value = start_logit + end_logit;
             if value > best_value {
                 best_value = value;
                 best_pair = Some((start, end));
@@ -317,7 +317,7 @@ fn best_span(window: &Window, passage: &str, starts: &[f32], ends: &[f32]) -> Op
     let last = window.offsets[end - window.context_start];
     let text = passage
         .get(first.0..last.1)
-        .map(|raw| clean_span(raw))
+        .map(clean_span)
         .filter(|cleaned| !cleaned.is_empty())?;
     Some(ReaderAnswer {
         text,

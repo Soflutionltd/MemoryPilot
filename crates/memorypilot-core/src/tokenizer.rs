@@ -249,7 +249,7 @@ impl MergeBpe {
             .map_err(|error| format!("parse {}: {}", path.display(), error))?;
 
         let ranks = MergeRanks::build(&file.model.vocab, &file.model.merges)?;
-        if ranks.rank_to_id[..256].iter().any(|&id| id == u32::MAX) {
+        if ranks.rank_to_id[..256].contains(&u32::MAX) {
             return Err("vocab does not cover all 256 byte tokens".into());
         }
 

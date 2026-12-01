@@ -213,7 +213,7 @@ impl ConversationStore {
             sizes.insert(row.conversation_id.clone(), row.message_count);
         }
 
-        let mut ranked: Vec<(String, f64, Vec<(f64, i64)>)> = per_conversation
+        let mut ranked: Vec<RankedConversation> = per_conversation
             .into_iter()
             .map(|(conversation, mut matches)| {
                 matches.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -382,7 +382,7 @@ impl ConversationStore {
     }
 
     fn vocabulary(&self) -> Result<std::sync::Arc<Vocabulary>, String> {
-        static CACHE: OnceLock<Mutex<Option<(i64, std::sync::Arc<Vocabulary>)>>> = OnceLock::new();
+        static CACHE: OnceLock<VocabularyCache> = OnceLock::new();
         let generation: i64 = self
             .conn
             .query_row("SELECT COALESCE(MAX(id), 0) + COUNT(*) FROM segments", [], |row| row.get(0))
@@ -767,6 +767,12 @@ fn exact_expression(terms: &[String]) -> Option<String> {
     Some(or_expression(alternatives.iter().map(String::as_str)))
 }
 
+/// A conversation, its score and its scored messages `(score, segment id)`.
+type RankedConversation = (String, f64, Vec<(f64, i64)>);
+
+/// The vocabulary, with the index generation it was built for.
+type VocabularyCache = Mutex<Option<(i64, std::sync::Arc<Vocabulary>)>>;
+
 /// Which messages a lane ranks.
 #[derive(Clone, Copy)]
 enum Scope<'a> {
@@ -988,7 +994,7 @@ mod tests {
         // offset 40, 20 a page, one more to know whether a page follows.
         assert_eq!(asked(61), 61);
         assert_eq!(asked(500), 70);
-        assert!(MAX_RESULTS >= 200 + 20 + 2);
+        const _: () = assert!(MAX_RESULTS >= 200 + 20 + 2);
         let _ = std::fs::remove_dir_all(dir);
     }
 

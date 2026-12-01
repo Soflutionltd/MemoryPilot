@@ -422,7 +422,7 @@ fn title_of(content: &str) -> String {
         }
     }
     let cut = text
-        .find(|c: char| c == ':' || c == '\n' || c == '(')
+        .find([':', '\n', '('])
         .unwrap_or(text.len());
     let head = text[..cut].trim();
     let head = if head.chars().count() >= 6 {
@@ -939,15 +939,7 @@ impl Database {
                 }
                 action = if same { "unchanged" } else { "update" };
                 if apply && !same {
-                    self.update_memory_full(
-                        &existing_id,
-                        Some(&draft.content),
-                        Some(SKILL_KIND),
-                        Some(&tags),
-                        Some(importance),
-                        None,
-                        Some(&metadata),
-                    )?;
+                    self.update_memory_full(&existing_id, &crate::db::MemoryEdit { content: Some(&draft.content), kind: Some(SKILL_KIND), tags: Some(&tags), importance: Some(importance), metadata: Some(&metadata), ..Default::default() })?;
                 }
                 if same {
                     unchanged += 1;
@@ -957,21 +949,11 @@ impl Database {
                 id = Some(existing_id);
             } else {
                 if apply {
-                    let (memory, _) = self.add_memory(
-                        &draft.content,
-                        SKILL_KIND,
-                        if draft.project.is_empty() {
+                    let (memory, _) = self.add_memory(&crate::db::NewMemory { content: &draft.content, kind: SKILL_KIND, project: if draft.project.is_empty() {
                             None
                         } else {
                             Some(draft.project.as_str())
-                        },
-                        &tags,
-                        "memorypilot-skills",
-                        4,
-                        None,
-                        Some(&metadata),
-                        &MemoryScope::default(),
-                    )?;
+                        }, tags: &tags, source: "memorypilot-skills", importance: 4, expires_at: None, metadata: Some(&metadata), scope: &MemoryScope::default() })?;
                     id = Some(memory.id);
                 }
                 added += 1;
@@ -1072,7 +1054,7 @@ impl Database {
         if importance <= 2 {
             tags.push("unreliable".to_string());
         }
-        self.update_memory_full(id, None, None, Some(&tags), Some(importance), None, Some(&meta))?;
+        self.update_memory_full(id, &crate::db::MemoryEdit { tags: Some(&tags), importance: Some(importance), metadata: Some(&meta), ..Default::default() })?;
         Ok(json!({
             "id": id,
             "used": meta.get("used").and_then(|v| v.as_i64()).unwrap_or(0),

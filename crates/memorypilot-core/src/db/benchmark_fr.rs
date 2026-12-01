@@ -1489,22 +1489,11 @@ fn run_fr_bench(db_path: &std::path::Path) -> Result<Value, String> {
         // tie-break in `search`, so a random UUID would reshuffle the
         // bottom of the top-K when scores are very close.
         let pinned_id = format!("fr-bench:{}", spec.id);
-        let (memory, _) = db.add_memory_with_id(
-            Some(&pinned_id),
-            spec.content,
-            spec.kind,
-            Some(spec.project),
-            &spec
+        let (memory, _) = db.add_memory_with_id(Some(&pinned_id), &crate::db::NewMemory { content: spec.content, kind: spec.kind, project: Some(spec.project), tags: &spec
                 .tags
                 .iter()
                 .map(|tag| tag.to_string())
-                .collect::<Vec<_>>(),
-            "bench-fr",
-            3,
-            None,
-            None,
-            &scope,
-        )?;
+                .collect::<Vec<_>>(), source: "bench-fr", importance: 3, expires_at: None, metadata: None, scope: &scope })?;
         id_map.insert(spec.id.to_string(), memory.id);
     }
 

@@ -63,7 +63,7 @@ pub fn fuse_sessions(
 
     let mut sessions: Vec<SessionBucket> = groups
         .into_iter()
-        .filter_map(|(key, mut entries)| {
+        .map(|(key, mut entries)| {
             entries.sort_by(|left, right| {
                 right
                     .1
@@ -98,12 +98,12 @@ pub fn fuse_sessions(
             let session_score =
                 (best_score * 0.82) + (top3_avg * 0.18) + density_bonus + lexical_bonus;
 
-            Some(SessionBucket {
+            SessionBucket {
                 key,
                 best_rank,
                 score: session_score,
                 entries,
-            })
+            }
         })
         .collect();
 

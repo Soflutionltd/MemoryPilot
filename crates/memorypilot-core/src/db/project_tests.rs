@@ -63,7 +63,7 @@ impl Drop for Workspace {
 }
 
 fn add(db: &Database, content: &str, kind: &str, project: &str) -> String {
-    db.add_memory(content, kind, Some(project), &[], "test", 3, None, None, &MemoryScope::default())
+    db.add_memory(&crate::db::NewMemory { content, kind, project: Some(project), tags: &[], source: "test", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })
         .expect("add memory")
         .0
         .id
@@ -102,7 +102,7 @@ fn seed_project(db: &Database, project: &str) -> Vec<String> {
             params![Uuid::new_v4().to_string(), project, format!("Work session on {project}"), now],
         )
         .expect("episode");
-    db.add_triple(project, "written_in", "rust", None, None, Some(1.0), Some(&kept)).expect("triple");
+    db.add_triple(&crate::db::NewTriple { subject: project, predicate: "written_in", object: "rust", valid_from: None, valid_to: None, confidence: Some(1.0), source_memory_id: Some(&kept) }).expect("triple");
     vec![kept, other]
 }
 
@@ -135,9 +135,13 @@ fn a_database_from_a_newer_version_is_refused_untouched() {
     };
     let before = columns(&workspace.db_path());
 
-    let refused = Database::open_at(&workspace.db_path()).err().expect("refused");
+    let Err(refused) = Database::open_at(&workspace.db_path()) else {
+        panic!("a newer schema must be refused");
+    };
     assert!(refused.contains("newer MemoryPilot"), "{}", refused);
-    let self_test = Database::check_schema_at(&workspace.db_path()).err().expect("refused");
+    let Err(self_test) = Database::check_schema_at(&workspace.db_path()) else {
+        panic!("a newer schema must be refused");
+    };
     assert!(self_test.contains(&format!("schema {}", newer)), "{}", self_test);
 
     assert_eq!(columns(&workspace.db_path()), before);
@@ -235,8 +239,8 @@ fn triples_naming_the_source_from_elsewhere_are_left_alone() {
     let db = workspace.open();
     // A project called like a language: the triple below is about the language.
     let own = add(&db, "The swift project ships the iOS share extension.", "fact", "swift");
-    db.add_triple("swift", "has_target", "share extension", None, None, Some(1.0), Some(&own)).expect("own triple");
-    db.add_triple("swift", "is_a", "programming language", None, None, Some(1.0), None).expect("general triple");
+    db.add_triple(&crate::db::NewTriple { subject: "swift", predicate: "has_target", object: "share extension", valid_from: None, valid_to: None, confidence: Some(1.0), source_memory_id: Some(&own) }).expect("own triple");
+    db.add_triple(&crate::db::NewTriple { subject: "swift", predicate: "is_a", object: "programming language", valid_from: None, valid_to: None, confidence: Some(1.0), source_memory_id: None }).expect("general triple");
     seed_project(&db, "courly");
 
     let dry = db.merge_projects("swift", "courly", true).expect("dry run");

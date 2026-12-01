@@ -352,15 +352,7 @@ fn session_start_context(payload: &Value) -> Option<String> {
         thread_id: conversation_id(payload),
         window_id: None,
     };
-    let recalled = db.recall(
-        None,
-        working_dir.as_deref(),
-        None,
-        RecallMode::Safe,
-        false,
-        true,
-        &scope,
-    );
+    let recalled = db.recall(&crate::db::RecallRequest { project: None, working_dir: working_dir.as_deref(), hints: None, mode: RecallMode::Safe, explain: false, compact: true, scope: &scope });
     match recalled {
         Ok(ctx) => {
             let text = ctx

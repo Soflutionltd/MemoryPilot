@@ -318,7 +318,7 @@ impl Database {
     }
 
     pub fn benchmark_recall(&self, scenario_limit: usize) -> Result<serde_json::Value, String> {
-        let candidate_limit = scenario_limit.max(5).min(30);
+        let candidate_limit = scenario_limit.clamp(5, 30);
         let golden_specs = Self::curated_benchmark_scenarios();
         let considered_golden_specs = golden_specs
             .into_iter()
@@ -367,15 +367,7 @@ impl Database {
         let mut generated_run_count = 0usize;
 
         for scenario in scenarios {
-            let recall = self.recall(
-                scenario.expected_memory.project.as_deref(),
-                None,
-                Some(&scenario.query),
-                scenario.mode,
-                true,
-                false,
-                &MemoryScope::default(),
-            )?;
+            let recall = self.recall(&crate::db::RecallRequest { project: scenario.expected_memory.project.as_deref(), working_dir: None, hints: Some(&scenario.query), mode: scenario.mode, explain: true, compact: false, scope: &MemoryScope::default() })?;
 
             let explain_block = recall
                 .get("explain")

@@ -1338,7 +1338,7 @@ fn handle_recall_episodes_only(db: &Database, args: &Value) -> Value {
     let working_dir = args.get("working_dir").and_then(|v| v.as_str());
     let detected = detected_project_from_args(db, args);
     let known_ids = db
-        .recall(project, working_dir, None, RecallMode::Safe, false, true, &MemoryScope::default())
+        .recall(&crate::db::RecallRequest { project, working_dir, hints: None, mode: RecallMode::Safe, explain: false, compact: true, scope: &MemoryScope::default() })
         .map(|mut ctx| take_memory_ids(&mut ctx))
         .unwrap_or_default();
     let episodes = args
@@ -1377,7 +1377,7 @@ fn handle_recall(db: &Database, args: &Value) -> Value {
         Ok(mode) => mode,
         Err(error) => return tool_error(&error),
     };
-    match db.recall(project, working_dir, hints, mode, explain, compact, &scope) {
+    match db.recall(&crate::db::RecallRequest { project, working_dir, hints, mode, explain, compact, scope: &scope }) {
         Ok(mut ctx) => {
             let known_ids = take_memory_ids(&mut ctx);
             let working_context =
@@ -1558,9 +1558,7 @@ fn handle_add(db: &Database, args: &Value) -> Value {
     let metadata = origin_metadata.as_ref().or(metadata);
     let scope = scope_from_args(args);
 
-    match db.add_memory(
-        content, kind, project, &tags, source, importance, expires_at, metadata, &scope,
-    ) {
+    match db.add_memory(&crate::db::NewMemory { content, kind, project, tags: &tags, source, importance, expires_at, metadata, scope: &scope }) {
         Ok((mem, was_merged)) => {
             let mut result = serde_json::to_value(&mem).unwrap_or(json!({}));
             if was_merged {
@@ -2036,15 +2034,7 @@ fn handle_update(db: &Database, args: &Value) -> Value {
     if let Some(Err(e)) = project.map(Database::project_target) {
         return tool_error(&e);
     }
-    let updated = db.update_memory_full(
-        id,
-        content,
-        kind,
-        tags.as_deref(),
-        importance,
-        expires_at,
-        metadata.as_ref(),
-    );
+    let updated = db.update_memory_full(id, &crate::db::MemoryEdit { content, kind, tags: tags.as_deref(), importance, expires_at, metadata: metadata.as_ref() });
     let moved = match (updated, project) {
         (Ok(Some(_)), Some(project)) => db.move_memory_to_project(id, Some(project)),
         (updated, _) => updated,
@@ -2532,9 +2522,7 @@ fn handle_kg_add(db: &Database, args: &Value) -> Value {
     let valid_to = args.get("valid_to").and_then(|v| v.as_str());
     let confidence = args.get("confidence").and_then(|v| v.as_f64());
     let source_id = args.get("source_memory_id").and_then(|v| v.as_str());
-    match db.add_triple(
-        subject, predicate, object, valid_from, valid_to, confidence, source_id,
-    ) {
+    match db.add_triple(&crate::db::NewTriple { subject, predicate, object, valid_from, valid_to, confidence, source_memory_id: source_id }) {
         Ok(result) => tool_result(&serde_json::to_string_pretty(&result).unwrap()),
         Err(e) => tool_error(&e),
     }
@@ -2613,7 +2601,7 @@ fn handle_pin(db: &Database, args: &Value, pin: bool) -> Value {
             } else {
                 None
             };
-            match db.update_memory_full(id, None, None, Some(&tags), new_imp, None, None) {
+            match db.update_memory_full(id, &crate::db::MemoryEdit { tags: Some(&tags), importance: new_imp, ..Default::default() }) {
                 Ok(_) => tool_result(&format!(
                     "Memory {} {}",
                     id,

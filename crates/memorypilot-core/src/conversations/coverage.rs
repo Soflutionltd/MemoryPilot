@@ -238,7 +238,7 @@ impl ConversationStore {
             .filter_map(|pair| Some((days_between(&pair[0], &pair[1])?, pair[0].as_str(), pair[1].as_str())))
             .filter(|(length, _, _)| *length >= SILENT_DAYS)
             .collect();
-        silent.sort_by(|a, b| b.0.cmp(&a.0));
+        silent.sort_by_key(|entry| std::cmp::Reverse(entry.0));
         silent
             .into_iter()
             .take(MAX_REPORTED)

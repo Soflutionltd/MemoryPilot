@@ -43,17 +43,7 @@ fn auto_compaction_reenters_add_memory_without_deadlock() {
         let (done_tx, done_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             super::compaction::arm_compaction_for_tests();
-            let outcome = db.add_memory(
-                "Fresh decision that trips auto-compaction.",
-                "decision",
-                Some("memorypilot"),
-                &[],
-                "test",
-                4,
-                None,
-                None,
-                &MemoryScope::default(),
-            );
+            let outcome = db.add_memory(&crate::db::NewMemory { content: "Fresh decision that trips auto-compaction.", kind: "decision", project: Some("memorypilot"), tags: &[], source: "test", importance: 4, expires_at: None, metadata: None, scope: &MemoryScope::default() });
             // Both GC merges (`gc_compressor`) and capsule compaction
             // (`auto_capsule`) write their rows through `add_memory`.
             let reentrant_writes: i64 = db
@@ -92,17 +82,7 @@ fn episodic_rollup_search_and_drilldown() {
             "Benchmarked French retrieval: R@5 improved after the model swap.",
         ];
         for content in contents {
-            db.add_memory(
-                content,
-                "decision",
-                Some("MemoryPilot"),
-                &empty_tags,
-                "test",
-                4,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            db.add_memory(&crate::db::NewMemory { content, kind: "decision", project: Some("MemoryPilot"), tags: &empty_tags, source: "test", importance: 4, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add memory");
         }
 
@@ -147,7 +127,7 @@ fn episode_floor_drops_off_topic_queries_and_keeps_relevant_ones() {
             "Fixed a deadlock between two tokio mutexes in the rollup path.",
             "Switched the embedding model to BGE-M3 for better multilingual recall.",
         ] {
-            db.add_memory(content, "decision", Some("MemoryPilot"), &empty_tags, "test", 4, None, None, &MemoryScope::default())
+            db.add_memory(&crate::db::NewMemory { content, kind: "decision", project: Some("MemoryPilot"), tags: &empty_tags, source: "test", importance: 4, expires_at: None, metadata: None, scope: &MemoryScope::default() })
                 .expect("add memory");
         }
         db.roll_up_episodes().expect("rollup");
@@ -256,7 +236,7 @@ fn detect_project_prefers_the_name_its_memories_already_use() {
         let db = Database::open_at(&path).expect("db");
         assert_eq!(db.detect_project(&root).expect("detect").as_deref(), Some("memory-pilot"));
         let tags: Vec<String> = Vec::new();
-        db.add_memory("Vault design note", "fact", Some("MemoryPilot"), &tags, "test", 3, None, None, &MemoryScope::default())
+        db.add_memory(&crate::db::NewMemory { content: "Vault design note", kind: "fact", project: Some("MemoryPilot"), tags: &tags, source: "test", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add");
         assert_eq!(db.detect_project(&root).expect("detect").as_deref(), Some("memorypilot"));
     }
@@ -281,17 +261,7 @@ fn detect_project_backfills_missing_path_from_root() {
         let db = Database::open_at(&path).expect("db");
         let empty_tags: Vec<String> = Vec::new();
         let _ = db
-            .add_memory(
-                "Planify architecture note",
-                "fact",
-                Some("Planify"),
-                &empty_tags,
-                "test",
-                3,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "Planify architecture note", kind: "fact", project: Some("Planify"), tags: &empty_tags, source: "test", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add memory");
 
         let detected = db
@@ -324,17 +294,7 @@ fn secret_values_are_sealed_at_once_and_stay_sealed_after_update() {
         let tags: Vec<String> = Vec::new();
         let secret = "Hx9!kLm2pQ";
         let (mem, _) = db
-            .add_memory(
-                &format!("Compte démo : demo@example.com / password: {}", secret),
-                "credential",
-                Some("demo"),
-                &tags,
-                "test",
-                3,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: &format!("Compte démo : demo@example.com / password: {}", secret), kind: "credential", project: Some("demo"), tags: &tags, source: "test", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add");
         assert_eq!(mem.kind, "credential");
         let sealed_flag = |memory: &super::Memory| memory.metadata.as_ref().and_then(|m| m.get("sealed")).and_then(|v| v.as_bool());
@@ -347,7 +307,7 @@ fn secret_values_are_sealed_at_once_and_stay_sealed_after_update() {
         assert!(stored(&db).starts_with(super::vault::SEAL_PREFIX));
         assert!(!stored(&db).contains(secret));
 
-        db.update_memory_full(&mem.id, None, None, Some(&["compte".to_string()]), Some(4), None, None)
+        db.update_memory_full(&mem.id, &crate::db::MemoryEdit { tags: Some(&["compte".to_string()]), importance: Some(4), ..Default::default() })
             .expect("update");
         assert!(!stored(&db).contains(secret), "an update must not write the secret back in clear");
         assert!(!db.get_memory(&mem.id).expect("get").expect("mem").content.contains(secret), "reads stay masked");
@@ -355,19 +315,19 @@ fn secret_values_are_sealed_at_once_and_stay_sealed_after_update() {
         assert!(reveal(&db).contains(secret));
 
         // Replacing the metadata keeps the ciphertext.
-        db.update_memory_full(&mem.id, None, None, None, None, None, Some(&serde_json::json!({ "location": "1Password, Démo" })))
+        db.update_memory_full(&mem.id, &crate::db::MemoryEdit { metadata: Some(&serde_json::json!({ "location": "1Password, Démo" })), ..Default::default() })
             .expect("metadata update");
         assert!(reveal(&db).contains(secret), "a metadata update must not lose the secret");
         // Editing the label (🔒 kept) keeps the secret.
         let label = format!("{}Compte démo, rotation prévue : demo@example.com / password: ••••", super::vault::SEAL_PREFIX);
-        db.update_memory_full(&mem.id, Some(&label), None, None, None, None, None).expect("label edit");
+        db.update_memory_full(&mem.id, &crate::db::MemoryEdit { content: Some(&label), ..Default::default() }).expect("label edit");
         assert!(reveal(&db).contains(secret));
         // Writing the masked text back without the 🔒 would replace the secret by the mask.
         let masked_back = "Compte démo : demo@example.com / password: ••••";
-        assert!(db.update_memory_full(&mem.id, Some(masked_back), None, None, None, None, None).is_err());
+        assert!(db.update_memory_full(&mem.id, &crate::db::MemoryEdit { content: Some(masked_back), ..Default::default() }).is_err());
         assert!(reveal(&db).contains(secret));
         // Changing the kind alone would let reads return the value.
-        assert!(db.update_memory_full(&mem.id, None, Some("fact"), None, None, None, None).is_err());
+        assert!(db.update_memory_full(&mem.id, &crate::db::MemoryEdit { kind: Some("fact"), ..Default::default() }).is_err());
         assert!(!db.get_memory(&mem.id).expect("get").expect("mem").content.contains(secret));
     }
     cleanup_db_files(&path);
@@ -381,7 +341,7 @@ fn a_sealed_label_from_an_older_mask_is_masked_again_on_read() {
         let tags: Vec<String> = Vec::new();
         let secret = "Hx9!kLm2pQ";
         let (mem, _) = db
-            .add_memory("Compte démo LinkedIn de test", "fact", Some("demo"), &tags, "test", 3, None, None, &MemoryScope::default())
+            .add_memory(&crate::db::NewMemory { content: "Compte démo LinkedIn de test", kind: "fact", project: Some("demo"), tags: &tags, source: "test", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add");
         let stale = format!("{}Compte démo LinkedIn de test : demo@example.com / {}", super::vault::SEAL_PREFIX, secret);
         db.conn
@@ -410,53 +370,17 @@ fn recall_safe_excludes_credentials_but_full_keeps_them() {
         let empty_tags: Vec<String> = Vec::new();
 
         let _ = db
-            .add_memory(
-                "API token is sk_live_secret",
-                "credential",
-                Some("Planify"),
-                &empty_tags,
-                "test",
-                5,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "API token is sk_live_secret", kind: "credential", project: Some("Planify"), tags: &empty_tags, source: "test", importance: 5, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add credential");
         let _ = db
-            .add_memory(
-                "Planify uses SvelteKit",
-                "decision",
-                Some("planify"),
-                &empty_tags,
-                "test",
-                4,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "Planify uses SvelteKit", kind: "decision", project: Some("planify"), tags: &empty_tags, source: "test", importance: 4, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add decision");
 
         let safe = db
-            .recall(
-                Some("Planify"),
-                None,
-                Some("token"),
-                RecallMode::Safe,
-                false,
-                false,
-                &MemoryScope::default(),
-            )
+            .recall(&crate::db::RecallRequest { project: Some("Planify"), working_dir: None, hints: Some("token"), mode: RecallMode::Safe, explain: false, compact: false, scope: &MemoryScope::default() })
             .expect("safe recall");
         let full = db
-            .recall(
-                Some("Planify"),
-                None,
-                Some("token"),
-                RecallMode::Full,
-                false,
-                false,
-                &MemoryScope::default(),
-            )
+            .recall(&crate::db::RecallRequest { project: Some("Planify"), working_dir: None, hints: Some("token"), mode: RecallMode::Full, explain: false, compact: false, scope: &MemoryScope::default() })
             .expect("full recall");
 
         let safe_text = serde_json::to_string(&safe).expect("safe json");
@@ -476,29 +400,11 @@ fn recall_explain_includes_selection_reasons() {
         let empty_tags: Vec<String> = Vec::new();
 
         let _ = db
-            .add_memory(
-                "Planify uses SvelteKit and Rust",
-                "decision",
-                Some("Planify"),
-                &empty_tags,
-                "test",
-                5,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "Planify uses SvelteKit and Rust", kind: "decision", project: Some("Planify"), tags: &empty_tags, source: "test", importance: 5, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add decision");
 
         let explained = db
-            .recall(
-                Some("Planify"),
-                None,
-                Some("SvelteKit"),
-                RecallMode::Safe,
-                true,
-                false,
-                &MemoryScope::default(),
-            )
+            .recall(&crate::db::RecallRequest { project: Some("Planify"), working_dir: None, hints: Some("SvelteKit"), mode: RecallMode::Safe, explain: true, compact: false, scope: &MemoryScope::default() })
             .expect("explained recall");
 
         let explain = explained.get("explain").expect("explain block");
@@ -558,43 +464,13 @@ fn graph_links_stay_within_project_scope() {
         let empty_tags: Vec<String> = Vec::new();
 
         let (planify_a, _) = db
-            .add_memory(
-                "Planify bug in src/routes/settings.ts for SettingsPanel component",
-                "bug",
-                Some("Planify"),
-                &empty_tags,
-                "test",
-                4,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "Planify bug in src/routes/settings.ts for SettingsPanel component", kind: "bug", project: Some("Planify"), tags: &empty_tags, source: "test", importance: 4, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add planify a");
         let (onlyst, _) = db
-            .add_memory(
-                "Onlyst bug in src/routes/settings.ts for SettingsPanel component",
-                "bug",
-                Some("Onlyst"),
-                &empty_tags,
-                "test",
-                4,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "Onlyst bug in src/routes/settings.ts for SettingsPanel component", kind: "bug", project: Some("Onlyst"), tags: &empty_tags, source: "test", importance: 4, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add onlyst");
         let (planify_b, _) = db
-            .add_memory(
-                "Planify fix touches src/routes/settings.ts and SettingsPanel rendering",
-                "decision",
-                Some("planify"),
-                &empty_tags,
-                "test",
-                4,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "Planify fix touches src/routes/settings.ts and SettingsPanel rendering", kind: "decision", project: Some("planify"), tags: &empty_tags, source: "test", importance: 4, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add planify b");
 
         let same_project_links: i64 = db
@@ -633,42 +509,14 @@ fn recall_scope_prioritizes_same_thread_memories() {
         };
 
         let _ = db
-            .add_memory(
-                "Planify thread-specific architecture note",
-                "decision",
-                Some("planify"),
-                &empty_tags,
-                "test",
-                3,
-                None,
-                None,
-                &scope,
-            )
+            .add_memory(&crate::db::NewMemory { content: "Planify thread-specific architecture note", kind: "decision", project: Some("planify"), tags: &empty_tags, source: "test", importance: 3, expires_at: None, metadata: None, scope: &scope })
             .expect("add scoped memory");
         let _ = db
-            .add_memory(
-                "Planify generic architecture note",
-                "decision",
-                Some("planify"),
-                &empty_tags,
-                "test",
-                5,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "Planify generic architecture note", kind: "decision", project: Some("planify"), tags: &empty_tags, source: "test", importance: 5, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add generic memory");
 
         let recall = db
-            .recall(
-                Some("planify"),
-                None,
-                None,
-                RecallMode::Safe,
-                true,
-                false,
-                &scope,
-            )
+            .recall(&crate::db::RecallRequest { project: Some("planify"), working_dir: None, hints: None, mode: RecallMode::Safe, explain: true, compact: false, scope: &scope })
             .expect("scoped recall");
 
         let scope_context = recall
@@ -692,56 +540,16 @@ fn benchmark_recall_reports_core_metrics() {
         let empty_tags: Vec<String> = Vec::new();
 
         let _ = db
-            .add_memory(
-                "Planify uses SvelteKit and Rust for the settings dashboard",
-                "decision",
-                Some("planify"),
-                &empty_tags,
-                "test",
-                5,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "Planify uses SvelteKit and Rust for the settings dashboard", kind: "decision", project: Some("planify"), tags: &empty_tags, source: "test", importance: 5, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add planify");
         let _ = db
-            .add_memory(
-                "Onlyst uses Swift and Supabase for member onboarding",
-                "decision",
-                Some("onlyst"),
-                &empty_tags,
-                "test",
-                5,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "Onlyst uses Swift and Supabase for member onboarding", kind: "decision", project: Some("onlyst"), tags: &empty_tags, source: "test", importance: 5, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add onlyst");
         let _ = db
-            .add_memory(
-                "MemoryPilot keeps safe mode by default and hides credentials unless full mode is explicitly requested.",
-                "decision",
-                Some("memorypilot"),
-                &empty_tags,
-                "test",
-                5,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "MemoryPilot keeps safe mode by default and hides credentials unless full mode is explicitly requested.", kind: "decision", project: Some("memorypilot"), tags: &empty_tags, source: "test", importance: 5, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add memorypilot preference");
         let _ = db
-            .add_memory(
-                "MemoryPilot adds a benchmark_recall CLI command to measure top1 and top5 hit rate on recall quality.",
-                "decision",
-                Some("memorypilot"),
-                &empty_tags,
-                "test",
-                5,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "MemoryPilot adds a benchmark_recall CLI command to measure top1 and top5 hit rate on recall quality.", kind: "decision", project: Some("memorypilot"), tags: &empty_tags, source: "test", importance: 5, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add memorypilot benchmark decision");
 
         let report = db.benchmark_recall(10).expect("benchmark");
@@ -791,30 +599,10 @@ fn benchmark_recall_uses_golden_scenarios_when_available() {
         let empty_tags: Vec<String> = Vec::new();
 
         let _ = db
-            .add_memory(
-                "MemoryPilot keeps safe mode by default and hides credentials unless full mode is explicitly requested.",
-                "decision",
-                Some("memorypilot"),
-                &empty_tags,
-                "test",
-                5,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "MemoryPilot keeps safe mode by default and hides credentials unless full mode is explicitly requested.", kind: "decision", project: Some("memorypilot"), tags: &empty_tags, source: "test", importance: 5, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add safe mode preference");
         let _ = db
-            .add_memory(
-                "MemoryPilot adds a benchmark_recall CLI command to measure top1 and top5 hit rate on recall quality.",
-                "decision",
-                Some("memorypilot"),
-                &empty_tags,
-                "test",
-                5,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "MemoryPilot adds a benchmark_recall CLI command to measure top1 and top5 hit rate on recall quality.", kind: "decision", project: Some("memorypilot"), tags: &empty_tags, source: "test", importance: 5, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add benchmark decision");
 
         let report = db.benchmark_recall(12).expect("benchmark");
@@ -911,15 +699,7 @@ ASSISTANT: We'll add a benchmark_recall tool and a --benchmark-recall CLI comman
         assert!(report.distilled_added >= 1);
 
         let recall = db
-            .recall(
-                Some("memorypilot"),
-                None,
-                Some("benchmark_recall safe mode credentials"),
-                RecallMode::Safe,
-                true,
-                false,
-                &scope,
-            )
+            .recall(&crate::db::RecallRequest { project: Some("memorypilot"), working_dir: None, hints: Some("benchmark_recall safe mode credentials"), mode: RecallMode::Safe, explain: true, compact: false, scope: &scope })
             .expect("recall");
 
         let rendered = serde_json::to_string(&recall).expect("render recall");
@@ -978,17 +758,7 @@ fn search_reports_lexical_candidate_sources() {
         let db = Database::open_at(&path).expect("db");
         let tags = vec!["SettingsPanel".to_string(), "render".to_string()];
         let _ = db
-            .add_memory(
-                "SettingsPanel render bug happens in src/routes/settings.ts when the modal opens.",
-                "bug",
-                Some("MemoryPilot"),
-                &tags,
-                "test",
-                4,
-                None,
-                None,
-                &MemoryScope::default(),
-            )
+            .add_memory(&crate::db::NewMemory { content: "SettingsPanel render bug happens in src/routes/settings.ts when the modal opens.", kind: "bug", project: Some("MemoryPilot"), tags: &tags, source: "test", importance: 4, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("add memory");
 
         let results = db
@@ -1056,9 +826,9 @@ fn stored_credentials_are_counted_with_those_that_can_be_read() {
     {
         let db = Database::open_at(&path).expect("db");
         assert_eq!(super::credentials_readable(&path).expect("count"), (0, 0));
-        db.add_memory("Mot de passe du tableau de bord : Tr0ub4dor&3xemple", "credential", None, &[], "test", 3, None, None, &MemoryScope::default())
+        db.add_memory(&crate::db::NewMemory { content: "Mot de passe du tableau de bord : Tr0ub4dor&3xemple", kind: "credential", project: None, tags: &[], source: "test", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("credential");
-        db.add_memory("Le tableau de bord tourne sur le port 8443.", "fact", None, &[], "test", 3, None, None, &MemoryScope::default())
+        db.add_memory(&crate::db::NewMemory { content: "Le tableau de bord tourne sur le port 8443.", kind: "fact", project: None, tags: &[], source: "test", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })
             .expect("fact");
         assert_eq!(super::credentials_readable(&path).expect("count"), (1, 1));
         // A sealed credential whose ciphertext is gone can no longer be read.

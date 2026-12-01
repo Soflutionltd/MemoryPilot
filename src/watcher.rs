@@ -210,17 +210,7 @@ pub fn start_watcher(dir: &str) -> Option<Arc<Mutex<FileWatcherState>>> {
 
                 if should_save {
                     if let Some(ref db) = local_db {
-                        let _ = db.add_memory(
-                            &content,
-                            "bug",
-                            None,
-                            &tags,
-                            "auto-linter",
-                            5,
-                            None,
-                            None,
-                            &crate::db::MemoryScope::default(),
-                        );
+                        let _ = db.add_memory(&crate::db::NewMemory { content: &content, kind: "bug", project: None, tags: &tags, source: "auto-linter", importance: 5, expires_at: None, metadata: None, scope: &crate::db::MemoryScope::default() });
                     }
                 }
             } else {
