@@ -1033,10 +1033,14 @@ fn self_test(new_binary: &Path, backup: Option<&Path>, work: &Path) -> Result<()
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("self-test start: {}", error))?;
+    // Read while it runs: a pipe holds 64 KiB, and a child that fills it
+    // waits for a reader until the timeout.
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
     let started = Instant::now();
-    loop {
+    let status = loop {
         match child.try_wait() {
-            Ok(Some(_)) => break,
+            Ok(Some(status)) => break status,
             Ok(None) if started.elapsed() > SELF_TEST_TIMEOUT => {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -1045,18 +1049,28 @@ fn self_test(new_binary: &Path, backup: Option<&Path>, work: &Path) -> Result<()
             Ok(None) => std::thread::sleep(Duration::from_millis(200)),
             Err(error) => return Err(format!("self-test wait: {}", error)),
         }
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|error| format!("self-test output: {}", error))?;
-    if output.status.success() && String::from_utf8_lossy(&output.stdout).contains("MemoryPilot self-test ok") {
+    };
+    let stdout = stdout.join().map_err(|_| "self-test output: reader panicked".to_string())?;
+    let stderr = stderr.join().map_err(|_| "self-test output: reader panicked".to_string())?;
+    if status.success() && String::from_utf8_lossy(&stdout).contains("MemoryPilot self-test ok") {
         Ok(())
     } else {
         Err(format!(
             "the new version failed its self-test on a copy of the database: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
+            String::from_utf8_lossy(&stderr).trim()
         ))
     }
+}
+
+/// Reads a child's pipe to its end in a thread of its own.
+fn drain<R: std::io::Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut read = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut read);
+        }
+        read
+    })
 }
 
 /// The previous binary stays as `MemoryPilot.old` until the new version is
@@ -1716,6 +1730,23 @@ mod tests {
         fs::write(&lock_path, "").unwrap();
         assert!(UpdateLock::acquire(&dir.path).is_err());
         drop(again);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn self_test_reads_output_larger_than_a_pipe() {
+        let dir = PrivateDir::create().unwrap();
+        let binary = dir.path.join("fake-memorypilot");
+        // 256 KiB on each pipe before the verdict: four times what a pipe holds.
+        fs::write(
+            &binary,
+            "#!/bin/sh\nhead -c 262144 /dev/zero | tr '\\0' x >&2\nhead -c 262144 /dev/zero | tr '\\0' y\necho\necho 'MemoryPilot self-test ok'\n",
+        )
+        .unwrap();
+        set_executable(&binary).unwrap();
+        let started = Instant::now();
+        assert_eq!(self_test(&binary, None, &dir.path), Ok(()));
+        assert!(started.elapsed() < Duration::from_secs(30), "{:?}", started.elapsed());
     }
 
     #[test]
