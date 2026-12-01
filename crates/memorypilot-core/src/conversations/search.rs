@@ -402,7 +402,8 @@ impl ConversationStore {
             .map_err(|error| format!("Vocabulary: {}", error))?;
         let mut by_length: HashMap<usize, Vec<(String, u32)>> = HashMap::new();
         let mut frequency: HashMap<String, u32> = HashMap::new();
-        for (term, doc) in rows.filter_map(Result::ok) {
+        for row in rows {
+            let (term, doc) = row.map_err(|error| format!("Vocabulary: {}", error))?;
             let length = term.chars().count();
             if !(3..=32).contains(&length) || term.chars().any(|c| c.is_ascii_digit()) {
                 continue;
@@ -424,7 +425,7 @@ impl ConversationStore {
                 let mut statement =
                     self.conn.prepare_cached("SELECT id, embedding FROM segments WHERE embed_state = 2").map_err(failed)?;
                 let rows = statement.query_map([], read).map_err(failed)?;
-                rows.filter_map(Result::ok).collect()
+                rows.collect::<Result<_, _>>().map_err(failed)?
             }
             Scope::Conversation(conversation) => {
                 let mut statement = self
@@ -432,7 +433,7 @@ impl ConversationStore {
                     .prepare_cached("SELECT id, embedding FROM segments WHERE embed_state = 2 AND conversation_id = ?1")
                     .map_err(failed)?;
                 let rows = statement.query_map([conversation], read).map_err(failed)?;
-                rows.filter_map(Result::ok).collect()
+                rows.collect::<Result<_, _>>().map_err(failed)?
             }
             Scope::Filtered { after, before } => {
                 let mut statement = self
@@ -441,7 +442,7 @@ impl ConversationStore {
                     .map_err(failed)?;
                 // ?1 and ?2 are the expression and the depth of the FTS lane.
                 let rows = statement.query_map(params![None::<String>, None::<i64>, after, before], read).map_err(failed)?;
-                rows.filter_map(Result::ok).collect()
+                rows.collect::<Result<_, _>>().map_err(failed)?
             }
         };
         let mut scored: Vec<(f32, i64)> = rows
@@ -529,8 +530,8 @@ impl ConversationStore {
             let values = statement
                 .query_map(params![conversation_id, kind, best_id], |row| row.get::<_, String>(0))
                 .map_err(|error| format!("Refs: {}", error))?
-                .filter_map(Result::ok)
-                .collect();
+                .collect::<Result<_, _>>()
+                .map_err(|error| format!("Refs: {}", error))?;
             Ok(values)
         };
         Ok(Some(ConversationHit {
@@ -674,8 +675,8 @@ impl ConversationStore {
                 })
             })
             .map_err(|error| format!("Read: {}", error))?
-            .filter_map(Result::ok)
-            .collect();
+            .collect::<Result<_, _>>()
+            .map_err(|error| format!("Read: {}", error))?;
         let has_more = messages.len() > limit;
         let messages: Vec<ConversationMessage> = messages.into_iter().take(limit).collect();
         Ok((messages, has_more.then_some(start + limit)))
@@ -714,7 +715,7 @@ impl ConversationStore {
         let rows = statement
             .query_map(params![kind, value, limit as i64], |row| Ok((row.get(0)?, row.get(1)?)))
             .map_err(|error| format!("References: {}", error))?;
-        Ok(rows.filter_map(Result::ok).collect())
+        rows.collect::<Result<_, _>>().map_err(|error| format!("References: {}", error))
     }
 }
 
@@ -876,6 +877,39 @@ mod tests {
             assert!(store.fts_ranked("\"facture", scope).is_err(), "a malformed expression must fail");
         }
         assert_eq!(store.fts_ranked("\"facture\"", Scope::All).expect("valid").len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The other reads of the index dropped failing rows too: references,
+    /// vocabulary, vectors and messages came back short instead of failing.
+    #[test]
+    fn failing_index_rows_are_errors_not_missing_results() {
+        let (store, dir) = store_with(
+            "row-errors",
+            &[("c1", &[("user", "la facture Revolut, voir https://example.com/factures"), ("assistant", "la facture Revolut est rangée")])],
+        );
+        assert!(!store.by_reference("url", "example.com", 5).expect("references").is_empty());
+        // Every row read through these views fails while the statement runs.
+        store
+            .conn
+            .execute_batch(
+                "ALTER TABLE refs RENAME TO refs_kept;
+                 CREATE VIEW refs AS SELECT * FROM refs_kept WHERE json(value || '{') IS NOT NULL;
+                 DROP TABLE segments_vocab;
+                 CREATE VIEW segments_vocab AS SELECT 'facture' AS term, 2 AS doc WHERE json('{') IS NOT NULL;",
+            )
+            .expect("failing views");
+        assert!(store.by_reference("url", "example.com", 5).is_err(), "references");
+        assert!(store.vocabulary().is_err(), "vocabulary");
+        store
+            .conn
+            .execute_batch(
+                "UPDATE segments SET embed_state = 2, embedding = x'00000000';
+                 ALTER TABLE segments RENAME TO segments_kept;
+                 CREATE VIEW segments AS SELECT * FROM segments_kept WHERE json(text || '{') IS NOT NULL;",
+            )
+            .expect("failing segments");
+        assert!(store.vector_ranked(&[0.0; 4], Scope::All).is_err(), "vectors");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
