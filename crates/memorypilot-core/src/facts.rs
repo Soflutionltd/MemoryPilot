@@ -601,6 +601,11 @@ fn remove_trailing_commas(text: &str) -> String {
     out
 }
 
+/// Names of the cf-orchestrator projects deployed from this repository.
+pub fn deploy_target_names(repo: &Path) -> Vec<String> {
+    orchestrator_targets(repo).iter().filter_map(|target| target["name"].as_str().map(String::from)).collect()
+}
+
 /// cf-orchestrator projects deployed from this repository. Only names and
 /// targets: the file also holds account identifiers.
 fn orchestrator_targets(repo: &Path) -> Vec<Value> {

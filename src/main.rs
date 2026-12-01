@@ -5,6 +5,7 @@
 mod active_session;
 mod agent_skills;
 mod agents;
+mod caller;
 mod catalog;
 mod conversations_cli;
 mod hooks;
@@ -13,6 +14,7 @@ mod http;
 mod migrate_layout;
 mod plugins;
 mod protocol;
+mod relay;
 mod service;
 mod tools;
 mod auto_update;
@@ -507,7 +509,9 @@ fn write_message(out: &mut impl Write, response: &JsonRpcResponse) {
 
 fn handle_request(db: &db::Database, req: &JsonRpcRequest) -> JsonRpcResponse {
     match req.method.as_str() {
-        "initialize" => JsonRpcResponse::success(
+        "initialize" => {
+            caller::connected(&req.params);
+            JsonRpcResponse::success(
             req.id.clone(),
             json!({
                 "protocolVersion": "2024-11-05",
@@ -515,7 +519,8 @@ fn handle_request(db: &db::Database, req: &JsonRpcRequest) -> JsonRpcResponse {
                 "serverInfo": { "name": SERVER_NAME, "version": VERSION },
                 "instructions": tools::server_instructions()
             }),
-        ),
+        )
+        }
         "notifications/initialized" => JsonRpcResponse::success(req.id.clone(), json!({})),
         "tools/list" => JsonRpcResponse::success(req.id.clone(), tools::tool_definitions()),
         "tools/call" => {
@@ -525,7 +530,8 @@ fn handle_request(db: &db::Database, req: &JsonRpcRequest) -> JsonRpcResponse {
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             let args = req.params.get("arguments").cloned().unwrap_or(json!({}));
-            JsonRpcResponse::success(req.id.clone(), tools::handle_tool_call(db, name, &args))
+            let result = caller::calling(&req.params, || relay::call(name, &args, &req.params, || tools::handle_tool_call(db, name, &args)));
+            JsonRpcResponse::success(req.id.clone(), result)
         }
         "ping" => JsonRpcResponse::success(req.id.clone(), json!({})),
         _ => JsonRpcResponse::error(req.id.clone(), -32601, format!("Unknown: {}", req.method)),

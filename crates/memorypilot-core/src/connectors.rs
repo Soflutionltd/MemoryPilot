@@ -18,7 +18,7 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use serde_json::{json, Map, Value};
 
 use crate::facts;
@@ -295,6 +295,55 @@ fn orchestrator_jobs() -> Vec<Value> {
         .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
         .filter_map(|text| serde_json::from_str::<Value>(&text).ok())
         .filter(|job| job["kind"] == "deploy")
+        .collect()
+}
+
+/// Deploys cf-orchestrator started after `since`, oldest first: project,
+/// status and times. `names` keeps those of some projects only.
+pub fn deploys_since(since: DateTime<Utc>, names: Option<&[String]>) -> Vec<Value> {
+    let mut jobs: Vec<(DateTime<FixedOffset>, Value)> = orchestrator_jobs()
+        .into_iter()
+        .filter(|job| names.is_none_or(|names| names.iter().any(|name| job["project"] == name.as_str())))
+        .filter_map(|job| Some((job_time(&job, "created_at")?, job)))
+        .filter(|(created, _)| *created > since)
+        .collect();
+    jobs.sort_by_key(|(created, _)| *created);
+    jobs.into_iter()
+        .map(|(created, job)| {
+            json!({
+                "project": job["project"],
+                "status": job["status"],
+                "at": created.to_rfc3339(),
+                "ended_at": job["ended_at"],
+            })
+        })
+        .collect()
+}
+
+/// Commits of the repository at `repo` made after `since`, newest first,
+/// at most `limit`: short hash, date, author and subject.
+pub fn commits_since(repo: &Path, since: DateTime<Utc>, limit: usize) -> Vec<Value> {
+    let mut command = Command::new("git");
+    command.arg("-C").arg(repo).args([
+        "log",
+        "--no-merges",
+        &format!("--since={}", since.to_rfc3339()),
+        &format!("--max-count={}", limit),
+        "--format=%h%x09%aI%x09%an%x09%s",
+    ]);
+    let Some(log) = run_with_timeout(command, None, COMMAND_TIMEOUT) else {
+        return Vec::new();
+    };
+    log.lines()
+        .filter_map(|line| {
+            let mut fields = line.splitn(4, '\t');
+            Some(json!({
+                "commit": fields.next()?,
+                "at": fields.next()?,
+                "author": fields.next()?,
+                "subject": fields.next()?,
+            }))
+        })
         .collect()
 }
 

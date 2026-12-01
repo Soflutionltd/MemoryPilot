@@ -112,6 +112,11 @@ pub fn current(
 /// The conversation of the agent calling this server, from the trace its
 /// hooks leave. `None` when no hook ran (an agent without hooks).
 pub fn calling_conversation() -> Option<String> {
+    // A call relayed by a stdio process comes with the conversation that
+    // process found for itself.
+    if let Some(relayed) = crate::caller::conversation() {
+        return Some(relayed);
+    }
     // Over HTTP the caller is another machine or another process tree:
     // nothing here says which conversation it is in.
     if REMOTE.load(std::sync::atomic::Ordering::Relaxed) {

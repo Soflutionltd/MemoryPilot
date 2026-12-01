@@ -27,6 +27,7 @@ const CORE_TOOLS: &[&str] = &[
     "remember_working",
     "recall_working",
     "recall_episode",
+    "changes_since",
     "find_conversation",
     "read_conversation",
     "search_in_conversation",
@@ -150,6 +151,11 @@ enum Effect {
     Changes,
 }
 
+/// Whether `name` is a tool that changes nothing the user stored.
+pub(crate) fn only_reads(name: &str) -> bool {
+    TOOL_ANNOTATIONS.iter().any(|(known, _, effect)| *known == name && *effect == Effect::Reads)
+}
+
 /// The title and effect of every tool. Clients show the title and decide
 /// from the effect whether to ask before a call (a directory listing
 /// requires both on each tool).
@@ -211,6 +217,7 @@ const TOOL_ANNOTATIONS: &[(&str, &str, Effect)] = &[
     ("recall_episode", "Recall an episode", Effect::Reads),
     ("get_episode", "Get an episode", Effect::Reads),
     ("list_episodes", "List episodes", Effect::Reads),
+    ("changes_since", "List what changed since a date", Effect::Reads),
     ("rebuild_episodes", "Rebuild episode summaries", Effect::Changes),
     ("archive_transcripts", "Archive old transcripts", Effect::Changes),
     ("get_user_profile", "Get the user profile", Effect::Reads),
@@ -332,7 +339,7 @@ fn bare_tool_definitions() -> Value {
                     "kind": { "type": "string", "enum": VALID_KINDS, "default": "fact" },
                     "project": { "type": ["string","null"], "description": "Project name or null for global" },
                     "tags": { "type": "array", "items": { "type": "string" }, "default": [] },
-                    "source": { "type": "string", "default": "cursor" },
+                    "source": { "type": "string", "description": "Who writes it. Leave it out: the calling agent (claude-code, cursor…) is recorded." },
                     "importance": { "type": "integer", "minimum": 1, "maximum": 5, "default": 3, "description": "1=trivial, 3=normal, 5=critical" },
                     "expires_at": { "type": ["string","null"], "description": "ISO date after which memory auto-deletes (e.g. 2025-06-01T00:00:00Z)" },
                     "metadata": { "type": ["object","null"] },
@@ -355,7 +362,7 @@ fn bare_tool_definitions() -> Value {
                             "kind": { "type": "string", "default": "fact" },
                             "project": { "type": ["string","null"] },
                             "tags": { "type": ["array","null"], "items": { "type": "string" } },
-                            "source": { "type": "string", "default": "cursor" },
+                            "source": { "type": "string", "description": "Who writes it. Leave it out: the calling agent (claude-code, cursor…) is recorded." },
                             "importance": { "type": ["integer","null"] },
                             "expires_at": { "type": ["string","null"] },
                             "metadata": { "type": ["object","null"] },
@@ -378,7 +385,7 @@ fn bare_tool_definitions() -> Value {
                     "content": { "type": "string", "description": "The full transcript text to chunk and store" },
                     "project": { "type": ["string","null"], "description": "Project name or null for global" },
                     "tags": { "type": "array", "items": { "type": "string" }, "default": [] },
-                    "source": { "type": "string", "default": "cursor" },
+                    "source": { "type": "string", "description": "Who writes it. Leave it out: the calling agent (claude-code, cursor…) is recorded." },
                     "distill": { "type": ["boolean","null"], "description": "When true (default), extract a few high-value structured memories from the transcript." },
                     "session_id": { "type": ["string","null"] },
                     "thread_id": { "type": ["string","null"] },
@@ -419,6 +426,7 @@ fn bare_tool_definitions() -> Value {
                     "project": { "type": ["string","null"] },
                     "kind": { "type": ["string","null"] },
                     "tags": { "type": ["array","null"], "items": { "type": "string" } },
+                    "source": { "type": ["string","array","null"], "items": { "type": "string" }, "description": "Keep only the memories written by this agent or these agents (claude-code, cursor…), among the 100 best ranked. Each result names its author in `source`; `sources` is how the search found it." },
                     "answer": { "type": "boolean", "default": false, "description": "Run the extractive reader on the top-5 passages." },
                     "compact": { "type": "boolean", "default": false, "description": "For building a context out of many results (limit 30 to 50): the reranker rescores the first 64 candidates, memories tagged `role:assistant` ranked after the third (the tenth when the query asks what the assistant said) are cut to 150 characters (`cut: true`, full text with get_memory), a query asking for a total or an order (\"in total\", \"order of\", \"dans quel ordre\") gets two fifths more results than `limit` (50 becomes 70), and each result carries only id, content, kind, project and tags. Slower than a plain search." }
                 },
@@ -932,6 +940,20 @@ fn bare_tool_definitions() -> Value {
             }
         },
         {
+            "name": "changes_since",
+            "description": "What changed since a date, by every agent: memories added, updated, superseded, archived (folded into another) or deleted, each with the agent that wrote it and its conversation when known; plus, for the projects concerned, the git commits and the cf-orchestrator deploys of the period, read live. Use it to catch up after another agent or session worked.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "since": { "type": "string", "description": "A date (2026-12-01), a date and time (RFC 3339), or an age: 90m, 6h, 2d, 1w." },
+                    "project": { "type": ["string","null"], "description": "Limit to a project" },
+                    "agents": { "type": ["array","null"], "items": { "type": "string" }, "description": "Keep only the memories written by these agents (claude-code, cursor…)" },
+                    "limit": { "type": "integer", "default": 100, "description": "Max memory changes, the latest ones (1-500)" }
+                },
+                "required": ["since"]
+            }
+        },
+        {
             "name": "list_episodes",
             "description": "List episodes for inspection: filter by project and/or level (interval, daily, longterm), most recent first.",
             "inputSchema": {
@@ -1213,6 +1235,7 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value) -> Value {
         "recall_episode" => handle_recall_episode(db, args),
         "get_episode" => handle_get_episode(db, args),
         "list_episodes" => handle_list_episodes(db, args),
+        "changes_since" => handle_changes_since(db, args),
         "rebuild_episodes" => handle_rebuild_episodes(db),
         "get_user_profile" => handle_get_user_profile(db, args),
         "archive_transcripts" => handle_archive_transcripts(db, args),
@@ -1523,10 +1546,8 @@ fn handle_add(db: &Database, args: &Value) -> Value {
                 .collect()
         })
         .unwrap_or_default();
-    let source = args
-        .get("source")
-        .and_then(|v| v.as_str())
-        .unwrap_or("cursor");
+    let source = crate::caller::source(args);
+    let source = source.as_str();
     let importance = args
         .get("importance")
         .and_then(|v| v.as_i64())
@@ -1667,11 +1688,7 @@ fn handle_add_transcript(db: &Database, args: &Value) -> Value {
                 .collect()
         })
         .unwrap_or_default();
-    let source = args
-        .get("source")
-        .and_then(|v| v.as_str())
-        .unwrap_or("cursor")
-        .to_string();
+    let source = crate::caller::source(args);
     let distill = args
         .get("distill")
         .and_then(|v| v.as_bool())
@@ -1838,6 +1855,21 @@ fn read_session_file(path: &str, max_bytes: usize) -> Result<(String, String), S
     Ok((path.to_string(), content))
 }
 
+/// Candidates ranked when a search keeps only some authors.
+const SOURCE_FILTER_FETCH: usize = 100;
+
+/// The `source` filter of a search: one author or a list, empty for none.
+fn source_filter(args: &Value) -> Vec<String> {
+    match args.get("source") {
+        Some(Value::String(one)) => vec![one.trim().to_string()],
+        Some(Value::Array(many)) => many.iter().filter_map(|v| v.as_str()).map(|v| v.trim().to_string()).collect(),
+        _ => Vec::new(),
+    }
+    .into_iter()
+    .filter(|source| !source.is_empty())
+    .collect()
+}
+
 fn handle_search(db: &Database, args: &Value) -> Value {
     let query = match args.get("query").and_then(|v| v.as_str()) {
         Some(q) if !q.trim().is_empty() => q,
@@ -1868,15 +1900,24 @@ fn handle_search(db: &Database, args: &Value) -> Value {
     let want_answer = args.get("answer").and_then(|v| v.as_bool()).unwrap_or(false);
     let compact = args.get("compact").and_then(|v| v.as_bool()).unwrap_or(false);
 
+    let sources = source_filter(args);
+    // The ranking knows nothing of the author: with a `source` filter, more
+    // candidates are ranked and the ones of other authors dropped.
+    let fetched = if sources.is_empty() { limit } else { SOURCE_FILTER_FETCH.max(limit) };
+
     let now = chrono::Utc::now();
     let found = if compact {
-        let limit = crate::db::compact_limit(query, limit);
+        let limit = crate::db::compact_limit(query, fetched);
         db.search_wide_at(now, query, limit, project, kind, tags.as_deref(), wk_ref)
     } else {
-        db.search_at(now, query, limit, project, kind, tags.as_deref(), wk_ref)
+        db.search_at(now, query, fetched, project, kind, tags.as_deref(), wk_ref)
     };
     match found {
-        Ok((results, confidence)) => {
+        Ok((mut results, confidence)) => {
+            if !sources.is_empty() {
+                results.retain(|r| sources.iter().any(|source| source.eq_ignore_ascii_case(&r.memory.source)));
+                results.truncate(limit);
+            }
             let listed: Vec<Value> = if compact {
                 compact_results(query, &results)
             } else {
@@ -1884,7 +1925,7 @@ fn handle_search(db: &Database, args: &Value) -> Value {
                     let mut entry = json!({
                         "id": r.memory.id, "content": r.memory.content, "kind": r.memory.kind,
                         "project": r.memory.project, "tags": r.memory.tags, "score": r.score, "importance": r.memory.importance,
-                        "sources": r.sources,
+                        "source": r.memory.source, "sources": r.sources,
                     });
                     if crate::db::is_unverified(&r.memory) {
                         entry["status"] = json!(crate::db::UNVERIFIED);
@@ -2822,6 +2863,106 @@ fn handle_list_episodes(db: &Database, args: &Value) -> Value {
     }
 }
 
+/// Projects whose commits and deploys one `changes_since` reads.
+const CHANGES_MAX_PROJECTS: usize = 8;
+const CHANGES_MAX_COMMITS: usize = 30;
+
+/// `since` as a moment: a date, an RFC 3339 date and time, or an age
+/// (`90m`, `6h`, `2d`, `1w`) counted back from `now`.
+fn parse_since(raw: &str, now: chrono::DateTime<chrono::Utc>) -> Result<chrono::DateTime<chrono::Utc>, String> {
+    let raw = raw.trim();
+    if let Ok(moment) = chrono::DateTime::parse_from_rfc3339(raw) {
+        return Ok(moment.with_timezone(&chrono::Utc));
+    }
+    if let Ok(day) = chrono::NaiveDate::parse_from_str(raw, "%Y-%m-%d") {
+        return Ok(day.and_time(chrono::NaiveTime::MIN).and_utc());
+    }
+    let age = raw.char_indices().last().and_then(|(at, unit)| {
+        let count: i64 = raw[..at].trim().parse().ok().filter(|count| (1..=100_000).contains(count))?;
+        match unit {
+            'm' => Some(chrono::Duration::minutes(count)),
+            'h' => Some(chrono::Duration::hours(count)),
+            'd' => Some(chrono::Duration::days(count)),
+            'w' => Some(chrono::Duration::weeks(count)),
+            _ => None,
+        }
+    });
+    age.map(|age| now - age)
+        .ok_or_else(|| format!("since '{}' is not a date (2026-12-01), a date and time (RFC 3339) or an age (90m, 6h, 2d, 1w)", raw))
+}
+
+fn handle_changes_since(db: &Database, args: &Value) -> Value {
+    let now = chrono::Utc::now();
+    let since = match args.get("since").and_then(|v| v.as_str()).map(|raw| parse_since(raw, now)) {
+        Some(Ok(since)) => since,
+        Some(Err(error)) => return tool_error(&error),
+        None => return tool_error("since is required"),
+    };
+    let project = args.get("project").and_then(|v| v.as_str()).filter(|p| !p.trim().is_empty());
+    let agents: Vec<String> = args
+        .get("agents")
+        .and_then(|v| v.as_array())
+        .map(|agents| agents.iter().filter_map(|v| v.as_str()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect())
+        .unwrap_or_default();
+    let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(100).clamp(1, 500) as usize;
+
+    let (changes, total) = match db.changes_since(since, project, &agents, limit) {
+        Ok(found) => found,
+        Err(error) => return tool_error(&error),
+    };
+    let mut counts = serde_json::Map::new();
+    for change in &changes {
+        let count = counts.entry(change.action.clone()).or_insert(json!(0));
+        *count = json!(count.as_u64().unwrap_or(0) + 1);
+    }
+
+    // Commits and deploys: of the project asked for, else of the projects
+    // whose memories changed, most changed first.
+    let mut touched: Vec<(String, usize)> = Vec::new();
+    match project {
+        Some(project) => touched.push((project.to_string(), 0)),
+        None => {
+            for name in changes.iter().filter_map(|change| change.project.as_deref()) {
+                match touched.iter_mut().find(|(known, _)| known == name) {
+                    Some((_, count)) => *count += 1,
+                    None => touched.push((name.to_string(), 1)),
+                }
+            }
+            touched.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+            touched.truncate(CHANGES_MAX_PROJECTS);
+        }
+    }
+    let known = db.list_projects().unwrap_or_default();
+    let mut commits = Vec::new();
+    let mut deploys = Vec::new();
+    for (name, _) in &touched {
+        let Some(path) = known.iter().find(|known| &known.name == name).map(|known| known.path.as_str()).filter(|path| !path.is_empty()) else {
+            continue;
+        };
+        let repo = std::path::Path::new(path);
+        for mut commit in memorypilot_core::connectors::commits_since(repo, since, CHANGES_MAX_COMMITS) {
+            commit["project"] = json!(name);
+            commits.push(commit);
+        }
+        let targets = memorypilot_core::facts::deploy_target_names(repo);
+        if !targets.is_empty() {
+            deploys.extend(memorypilot_core::connectors::deploys_since(since, Some(&targets)));
+        }
+    }
+
+    let mut output = json!({
+        "since": since.to_rfc3339(),
+        "until": now.to_rfc3339(),
+        "memory_changes": { "count": changes.len(), "by_action": counts, "changes": changes },
+        "commits": commits,
+        "deploys": deploys,
+    });
+    if total > changes.len() {
+        output["memory_changes"]["older_not_shown"] = json!(total - changes.len());
+    }
+    tool_result(&serde_json::to_string_pretty(&output).unwrap())
+}
+
 fn handle_rebuild_episodes(db: &Database) -> Value {
     match db.roll_up_episodes() {
         Ok(report) => tool_result(&serde_json::to_string_pretty(&report).unwrap()),
@@ -3065,6 +3206,45 @@ fn handle_project_facts(db: &Database, args: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn since_is_a_date_a_moment_or_an_age() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-01T12:00:00Z").unwrap().with_timezone(&chrono::Utc);
+        let at = |raw: &str| parse_since(raw, now).map(|moment| moment.to_rfc3339());
+        assert_eq!(at("2026-11-30").unwrap(), "2026-11-30T00:00:00+00:00");
+        assert_eq!(at("2026-12-01T10:30:00+02:00").unwrap(), "2026-12-01T08:30:00+00:00");
+        assert_eq!(at(" 90m ").unwrap(), "2026-12-01T10:30:00+00:00");
+        assert_eq!(at("6h").unwrap(), "2026-12-01T06:00:00+00:00");
+        assert_eq!(at("2d").unwrap(), "2026-11-29T12:00:00+00:00");
+        assert_eq!(at("1w").unwrap(), "2026-11-24T12:00:00+00:00");
+        for wrong in ["", "soon", "0h", "-3d", "5y", "h"] {
+            assert!(at(wrong).is_err(), "{:?}", wrong);
+        }
+    }
+
+    #[test]
+    fn a_search_names_the_author_and_can_keep_only_some() {
+        let dir = std::env::temp_dir().join(format!("mp-tools-author-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = Database::open_at(&dir.join("memory.db")).expect("db");
+        for (content, source) in [
+            ("The billing exporter writes invoices as PDF files.", "claude-code"),
+            ("The billing exporter numbers invoices per fiscal year.", "cursor"),
+        ] {
+            handle_tool_call(&db, "add_memory", &json!({ "content": content, "kind": "fact", "project": "billing", "source": source }));
+        }
+        let search = |arguments: Value| -> Vec<String> {
+            let text = handle_tool_call(&db, "search_memory", &arguments)["content"][0]["text"].as_str().expect("text").to_string();
+            let output: Value = serde_json::from_str(&text).expect("json");
+            output["results"].as_array().expect("results").iter().map(|result| result["source"].as_str().expect("source").to_string()).collect()
+        };
+        let mut all = search(json!({ "query": "billing exporter invoices" }));
+        all.sort();
+        assert_eq!(all, ["claude-code", "cursor"]);
+        assert_eq!(search(json!({ "query": "billing exporter invoices", "source": "Cursor" })), ["cursor"]);
+        assert_eq!(search(json!({ "query": "billing exporter invoices", "source": ["claude-code", "desktop"] })), ["claude-code"]);
+    }
 
     #[test]
     fn only_the_name_of_a_tool_that_exists_goes_to_the_log() {

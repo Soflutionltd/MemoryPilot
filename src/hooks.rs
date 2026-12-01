@@ -470,20 +470,28 @@ fn ask_running_server(payload: &Value) -> ServerAnswer {
     if std::env::var("MEMORYPILOT_DB").is_ok_and(|path| !path.trim().is_empty()) {
         return ServerAnswer::Unreachable;
     }
+    match running_server() {
+        Some((port, token)) => ask_server_at(port, &token, payload),
+        None => ServerAnswer::Unreachable,
+    }
+}
+
+/// The HTTP server of this installation, when one runs: its port and the
+/// token it expects. None on another database (`MEMORYPILOT_DB`).
+pub(crate) fn running_server() -> Option<(u16, String)> {
+    if std::env::var("MEMORYPILOT_DB").is_ok_and(|path| !path.trim().is_empty()) {
+        return None;
+    }
     let read = |area, name| memorypilot_core::layout::path(area, name).and_then(|path| std::fs::read_to_string(path).ok());
-    let Some((pid, port)) = read(memorypilot_core::layout::Area::State, SERVER_PORT_FILE).and_then(|raw| server_address(&raw)) else {
-        return ServerAnswer::Unreachable;
-    };
+    let (pid, port) = read(memorypilot_core::layout::Area::State, SERVER_PORT_FILE).and_then(|raw| server_address(&raw))?;
     // The file outlives a server that stopped, and its port may then belong
-    // to any program: the token and the prompt go to a MemoryPilot server
+    // to any program: the token and the call go to a MemoryPilot server
     // that is still running, or nowhere.
     if !is_running_server(pid) {
-        return ServerAnswer::Unreachable;
+        return None;
     }
-    let Some(token) = read(memorypilot_core::layout::Area::Config, "http.token").map(|raw| raw.trim().to_string()).filter(|token| !token.is_empty()) else {
-        return ServerAnswer::Unreachable;
-    };
-    ask_server_at(port, &token, payload)
+    let token = read(memorypilot_core::layout::Area::Config, "http.token").map(|raw| raw.trim().to_string()).filter(|token| !token.is_empty())?;
+    Some((port, token))
 }
 
 /// What the running server wrote in its port file: its process and its port.

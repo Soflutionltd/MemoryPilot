@@ -77,6 +77,9 @@ pub(crate) use vault::{credential_clear_texts, credentials_signature};
 mod transcript;
 #[path = "db/lifecycle.rs"]
 mod lifecycle;
+#[path = "db/changes.rs"]
+mod changes;
+pub use changes::{journal_time, MemoryChange};
 #[path = "db/git_identity.rs"]
 mod git_identity;
 #[path = "db/migrations.rs"]

@@ -39,6 +39,11 @@ pub struct WorkingMemoryClearReport {
     pub remaining: usize,
 }
 
+/// True when this process holds no working memory at all.
+pub fn is_empty() -> bool {
+    WORKING_MEMORY.lock().map(|items| items.is_empty()).unwrap_or(true)
+}
+
 pub fn remember(
     content: &str,
     project: Option<String>,

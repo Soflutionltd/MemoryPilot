@@ -669,3 +669,45 @@ fn links_from_a_database_older_than_v4_gain_the_columns_superseding_writes() {
     drop(db);
     workspace.open();
 }
+
+#[test]
+fn the_journal_records_each_change_and_never_the_text_of_a_deleted_memory() {
+    let workspace = Workspace::new("changes");
+    let db = workspace.open();
+    let before = chrono::Utc::now() - chrono::Duration::seconds(5);
+
+    let kept = add(&db, "The widget exporter writes one CSV file per account.", "fact", "widget");
+    let folded = add(&db, "Reminder about the widget colours of the splash screen.", "note", "widget");
+    let removed = add(&db, "The gadget service listens on port 9090 in development.", "fact", "gadget");
+    let edit = crate::db::MemoryEdit { content: Some("The widget exporter writes one CSV file per month."), kind: None, tags: None, importance: None, expires_at: None, metadata: None };
+    db.update_memory_full(&kept, &edit).expect("update").expect("found");
+    db.get_memory(&kept).expect("a read is not a change");
+    db.archive_and_delete(&folded, "test", Some(&kept)).expect("archive");
+    db.delete_memory(&removed).expect("delete");
+
+    let (changes, total) = db.changes_since(before, None, &[], 100).expect("changes");
+    assert_eq!(total, changes.len());
+    let seen: Vec<(&str, &str)> = changes.iter().map(|change| (change.action.as_str(), change.memory_id.as_str())).collect();
+    assert_eq!(
+        seen,
+        [("added", kept.as_str()), ("added", folded.as_str()), ("added", removed.as_str()), ("updated", kept.as_str()), ("archived", folded.as_str()), ("deleted", removed.as_str())]
+    );
+    assert!(changes.iter().all(|change| change.source.as_deref() == Some("test")));
+    assert_eq!(changes[4].replaced_by.as_deref(), Some(kept.as_str()));
+    assert!(changes[0].content.as_deref().is_some_and(|content| content.contains("per month")), "a live memory shows as it reads now");
+    assert_eq!((changes[4].content.as_deref(), changes[5].content.as_deref()), (None, None));
+    let journal: String = db
+        .conn
+        .query_row("SELECT group_concat(memory_id || coalesce(kind, '') || coalesce(project, '') || coalesce(source, ''), ' ') FROM memory_changes", [], |row| row.get(0))
+        .expect("journal");
+    assert!(!journal.contains("9090"), "the journal keeps no text");
+
+    let (gadget, _) = db.changes_since(before, Some("gadget"), &[], 100).expect("by project");
+    assert_eq!(gadget.len(), 2);
+    let (other_author, _) = db.changes_since(before, None, &["cursor".to_string()], 100).expect("by author");
+    assert!(other_author.is_empty());
+    let (latest, total) = db.changes_since(before, None, &["TEST".to_string()], 2).expect("limit");
+    assert_eq!((latest.len(), total, latest[1].action.as_str()), (2, 6, "deleted"));
+    let (none, _) = db.changes_since(chrono::Utc::now() + chrono::Duration::seconds(5), None, &[], 100).expect("later");
+    assert!(none.is_empty());
+}

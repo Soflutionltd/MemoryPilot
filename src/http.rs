@@ -478,10 +478,8 @@ fn handle_mcp_request(
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             let args = req.params.get("arguments").cloned().unwrap_or(json!({}));
-            crate::protocol::JsonRpcResponse::success(
-                req.id.clone(),
-                crate::tools::handle_tool_call(db, name, &args),
-            )
+            let result = crate::caller::calling(&req.params, || crate::tools::handle_tool_call(db, name, &args));
+            crate::protocol::JsonRpcResponse::success(req.id.clone(), result)
         }
         "ping" => crate::protocol::JsonRpcResponse::success(req.id.clone(), json!({})),
         _ => crate::protocol::JsonRpcResponse::error(
