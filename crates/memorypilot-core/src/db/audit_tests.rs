@@ -185,6 +185,29 @@ fn dedup_keeps_the_correction_and_the_previous_version() {
     cleanup(&path);
 }
 
+/// A correction that only removes words ("n'est pas activée" -> "est
+/// activée") used to be judged a repeat: the old, now false statement stayed
+/// and the correction was dropped without a trace.
+#[test]
+fn dedup_keeps_a_correction_that_only_removes_words() {
+    let path = temp_db_path("dedup-negation");
+    {
+        let db = Database::open_at(&path).expect("db");
+        let old = "La fonction de sauvegarde automatique du service de production n'est pas activée par défaut.";
+        let new = "La fonction de sauvegarde automatique du service de production est activée par défaut.";
+        let (first, _) = add(&db, old, "fact", "proj");
+        let (second, merged) = add(&db, new, "fact", "proj");
+        assert!(merged, "still one memory");
+        assert_eq!(second.id, first.id);
+        let stored = db.get_memory(&first.id).unwrap().unwrap();
+        assert_eq!(stored.content, new, "the latest statement wins");
+        let versions = stored.metadata.as_ref().and_then(|m| m.get("previous_versions")).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        assert_eq!(versions.len(), 1);
+        assert_eq!(versions[0]["content"].as_str(), Some(old), "the replaced statement is kept");
+    }
+    cleanup(&path);
+}
+
 fn seed_old(db: &Database, id: &str, content: &str, kind: &str, importance: i32, tags: &str) {
     let stale = (chrono::Utc::now() - chrono::Duration::days(60)).to_rfc3339();
     db.conn
