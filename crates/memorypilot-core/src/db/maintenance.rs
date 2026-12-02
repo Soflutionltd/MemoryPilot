@@ -435,7 +435,7 @@ impl Database {
         let pinned: i64 = self
             .conn
             .query_row(
-                "SELECT COUNT(*) FROM memories WHERE tags LIKE '%pinned%'",
+                "SELECT COUNT(*) FROM memories WHERE tags LIKE '%\"pinned\"%'",
                 [],
                 |r| r.get(0),
             )
@@ -484,7 +484,7 @@ impl Database {
         let capsules: i64 = self
             .conn
             .query_row(
-                "SELECT COUNT(*) FROM memories WHERE tags LIKE '%capsule%'",
+                "SELECT COUNT(*) FROM memories WHERE tags LIKE '%\"capsule\"%'",
                 [],
                 |r| r.get(0),
             )

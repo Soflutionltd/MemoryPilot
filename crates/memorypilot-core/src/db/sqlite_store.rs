@@ -775,8 +775,10 @@ impl RecallStore for Database {
     }
 
     fn pinned_memories(&self) -> Result<Vec<Memory>, String> {
+        // Tags are a JSON array of strings: match the whole tag, quotes
+        // included, so `unpinned` is not taken for `pinned`.
         let sql = format!(
-            "SELECT {} FROM memories WHERE tags LIKE '%pinned%' ORDER BY importance DESC, updated_at DESC",
+            "SELECT {} FROM memories WHERE tags LIKE '%\"pinned\"%' ORDER BY importance DESC, updated_at DESC",
             MEMORY_COLUMNS
         );
         let mut stmt = self.conn.prepare(&sql).map_err(|e| format!("Recall pinned: {}", e))?;

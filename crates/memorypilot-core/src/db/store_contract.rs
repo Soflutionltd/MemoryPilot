@@ -86,7 +86,9 @@ pub fn assert_recall_store_contract<S: MemoryStore + RecallStore>(store: &S) {
     pinned.importance = 2;
     let mut critical = contract_memory("r-critical", "Never deploy on Friday evenings", "decision", Some("acme"), "2026-02-02T00:00:00+00:00");
     critical.importance = 5;
-    let other = contract_memory("r-other", "Staging database lives in Frankfurt", "fact", Some("globex"), "2026-02-03T00:00:00+00:00");
+    let mut other = contract_memory("r-other", "Staging database lives in Frankfurt", "fact", Some("globex"), "2026-02-03T00:00:00+00:00");
+    // A tag that only contains the word is not the pinned tag.
+    other.tags = vec!["unpinned".into()];
     for memory in [&pinned, &critical, &other] {
         store.insert_memory(memory, &content_hash(&memory.content)).expect("insert");
     }
