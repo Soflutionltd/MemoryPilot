@@ -208,6 +208,26 @@ fn dedup_keeps_a_correction_that_only_removes_words() {
     cleanup(&path);
 }
 
+/// Each HTTP worker opens the database for itself. Every handle used to
+/// load its own ANN index while the embedding worker fed the last one opened
+/// only: past the ANN threshold, a new memory was missing from the semantic
+/// candidates of the other workers until the server restarted.
+#[test]
+fn handles_on_the_same_database_share_one_ann_index() {
+    let path = temp_db_path("shared-ann");
+    {
+        let first = Database::open_at(&path).expect("db");
+        let second = Database::open_at(&path).expect("db");
+        let (ann_first, ann_second) = (first.ann_index().expect("ann"), second.ann_index().expect("ann"));
+        assert!(std::sync::Arc::ptr_eq(&ann_first, &ann_second), "one index for both handles");
+        let mut vector = vec![0.0f32; crate::embedding::vector_dim()];
+        vector[0] = 1.0;
+        ann_second.add("written-through-the-second", &vector).expect("add");
+        assert_eq!(ann_first.search(&vector, 1).first().map(|hit| hit.0.as_str()), Some("written-through-the-second"));
+    }
+    cleanup(&path);
+}
+
 fn seed_old(db: &Database, id: &str, content: &str, kind: &str, importance: i32, tags: &str) {
     let stale = (chrono::Utc::now() - chrono::Duration::days(60)).to_rfc3339();
     db.conn
