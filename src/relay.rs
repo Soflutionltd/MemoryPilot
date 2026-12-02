@@ -280,13 +280,23 @@ mod tests {
 
     #[test]
     fn a_failure_says_whether_the_server_was_handed_the_call() {
-        let (port, served) = answer_once(r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Unknown tool"}}"#, Duration::ZERO);
-        let answered = send(port, "t", &json!({ "name": "add_memory" }), READ_TIMEOUT);
-        assert_eq!(answered, Err(Failure { reached: true, message: "Unknown tool".to_string() }), "it answered: it may have acted");
-        served.join().expect("server");
-        // Nothing listens there any more: the call went nowhere.
-        let refused = send(port, "t", &json!({ "name": "add_memory" }), READ_TIMEOUT).expect_err("refused");
-        assert!(!refused.reached, "{:?}", refused);
+        // Nothing listens on a port once its server is gone: the call went
+        // nowhere. A test running at the same time may be handed the port
+        // just freed and answer in its place, so a fresh port is tried again.
+        let mut refusals = Vec::new();
+        for _ in 0..5 {
+            let (port, served) = answer_once(r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"Unknown tool"}}"#, Duration::ZERO);
+            let answered = send(port, "t", &json!({ "name": "add_memory" }), READ_TIMEOUT);
+            assert_eq!(answered, Err(Failure { reached: true, message: "Unknown tool".to_string() }), "it answered: it may have acted");
+            served.join().expect("server");
+            let refused = send(port, "t", &json!({ "name": "add_memory" }), READ_TIMEOUT).expect_err("refused");
+            let went_nowhere = !refused.reached;
+            refusals.push(refused);
+            if went_nowhere {
+                break;
+            }
+        }
+        assert!(refusals.last().is_some_and(|refused| !refused.reached), "{:?}", refusals);
         // It took the call and did not answer in time: it may have acted.
         let (port, served) = answer_once("{}", Duration::from_millis(600));
         let late = send(port, "t", &json!({ "name": "add_memory" }), Duration::from_millis(200)).expect_err("timeout");
