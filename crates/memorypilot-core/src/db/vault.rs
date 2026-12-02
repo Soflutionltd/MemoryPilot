@@ -79,18 +79,45 @@ fn load_or_create_key() -> Option<[u8; 32]> {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if path.exists() {
-        // Never replace an existing key file, even an unreadable one.
-        return decode_key(&std::fs::read_to_string(&path).ok()?);
-    }
-    let key = XChaCha20Poly1305::generate_key(&mut OsRng);
-    std::fs::write(&path, B64.encode(key)).ok()?;
+    load_or_create_key_file(&path)
+}
+
+/// A new file for this user only (0600 from its creation on Unix), holding
+/// `text`. Fails when `path` exists.
+#[cfg(any(not(target_os = "macos"), test))]
+fn write_new_private_file(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    decode_key(&std::fs::read_to_string(&path).ok()?)
+    let mut file = options.open(path)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()
+}
+
+/// The key of the key file at `path`, created when missing. Several
+/// processes may start at once: the key is written whole to a private draft,
+/// then linked under the final name, which fails when another process got
+/// there first. Every one of them then reads the same file, so none seals
+/// with a key the others replaced. An existing file is never replaced, even
+/// an unreadable one.
+#[cfg(any(not(target_os = "macos"), test))]
+fn load_or_create_key_file(path: &Path) -> Option<[u8; 32]> {
+    if !path.exists() {
+        let encoded = B64.encode(XChaCha20Poly1305::generate_key(&mut OsRng));
+        let draft = path.with_extension(format!("{}.draft", uuid::Uuid::new_v4()));
+        let linked = write_new_private_file(&draft, &encoded).and_then(|_| std::fs::hard_link(&draft, path));
+        let _ = std::fs::remove_file(&draft);
+        // A file system without hard links: exclusive creation of the file itself.
+        if linked.is_err() && !path.exists() {
+            let _ = write_new_private_file(path, &encoded);
+        }
+    }
+    decode_key(&std::fs::read_to_string(path).ok()?)
 }
 
 fn key() -> Option<&'static [u8; 32]> {
@@ -1802,6 +1829,39 @@ pub(crate) fn seal_file(path: &std::path::Path) -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn processes_starting_together_end_up_with_one_vault_key() {
+        let dir = std::env::temp_dir().join(format!("memory-pilot-vault-key-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("test folder");
+        let path = dir.join("credentials.key");
+        let start = std::sync::Arc::new(std::sync::Barrier::new(16));
+        let racers: Vec<_> = (0..16)
+            .map(|_| {
+                let (path, start) = (path.clone(), start.clone());
+                std::thread::spawn(move || {
+                    start.wait();
+                    load_or_create_key_file(&path)
+                })
+            })
+            .collect();
+        let keys: Vec<[u8; 32]> = racers.into_iter().map(|racer| racer.join().expect("thread").expect("a key")).collect();
+        assert!(keys.iter().all(|key| key == &keys[0]), "every caller got the same key");
+        assert_eq!(decode_key(&std::fs::read_to_string(&path).expect("key file")), Some(keys[0]), "the one on disk");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&path).expect("metadata").permissions().mode() & 0o777, 0o600);
+        }
+        let left: Vec<String> = std::fs::read_dir(&dir).expect("folder").flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(left, vec!["credentials.key".to_string()], "no draft left behind");
+
+        // An unreadable key file is never replaced: its key may have sealed data.
+        std::fs::write(&path, "not a key").expect("write");
+        assert_eq!(load_or_create_key_file(&path), None);
+        assert_eq!(std::fs::read_to_string(&path).expect("key file"), "not a key");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn dialog_is_english_unless_the_locale_is_translated() {
