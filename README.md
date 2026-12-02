@@ -118,7 +118,7 @@ Not updated automatically: Homebrew installs (`brew upgrade memorypilot`), binar
 ```bash
 # Via Cargo, pinned to a release tag — works anywhere Rust runs
 # (unsigned on macOS: Keychain prompt after each update if you store credentials):
-cargo install --git https://github.com/Soflutionltd/MemoryPilot --tag v4.19.0 --bin MemoryPilot
+cargo install --git https://github.com/Soflutionltd/MemoryPilot --tag v4.20.0 --bin MemoryPilot
 
 # Local clone + auto-config (same installer, run from inside the repo):
 git clone https://github.com/Soflutionltd/MemoryPilot.git && cd MemoryPilot && ./install.sh
@@ -320,7 +320,7 @@ Limits of this measure: a single run; the settings (50 turns, cut at 150 charact
 
 Quality is one axis. The others decide what a memory costs on every conversation and every write.
 
-| Measure | MemoryPilot v4.19 | How to reproduce |
+| Measure | MemoryPilot v4.20 | How to reproduce |
 |---------|------------------:|------------------|
 | LLM calls per write | **0** | Dedup, entities, graph links and embeddings run locally |
 | LLM calls per search | **0** | Local encoder and reranker |
@@ -761,7 +761,7 @@ config             — key/value store
 
 | Metric | Value |
 |--------|-------|
-| Binary size | 44 MB (macOS, Apple Silicon, v4.19.0) |
+| Binary size | 43 MB (macOS, Apple Silicon, v4.20.0) |
 | Startup (`open_at`) | 1-2 ms (ANN warm-up runs in background) |
 | Startup (`open_at_warm`) | 50-200 ms on 10 k memories (ANN hydrated synchronously, deterministic search from query #1) |
 | Search with rerank off (BM25 + RRF) | ~28 ms avg on LongMemEval-S (v4.2, search call only) |

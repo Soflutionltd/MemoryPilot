@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "MemoryPilot"
-version = "4.19.0"
+version = "4.20.0"
 dependencies = [
  "chacha20poly1305",
  "chrono",
@@ -1596,7 +1596,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "memorypilot-core"
-version = "4.19.0"
+version = "4.20.0"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
@@ -1632,7 +1632,7 @@ dependencies = [
 
 [[package]]
 name = "memorypilot-server"
-version = "4.19.0"
+version = "4.20.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2429,9 +2429,9 @@ dependencies = [
 
 [[package]]
 name = "rustls"
-version = "0.23.46"
+version = "0.23.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
+checksum = "4ac0e747c10d93d873fd4c50b26ef47ad92d1bfb48f6922003bb514070f6e88c"
 dependencies = [
  "log",
  "once_cell",

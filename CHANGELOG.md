@@ -2,7 +2,7 @@
 
 What changed for users, newest first. Versions before 4.9 are on the [releases page](https://github.com/Soflutionltd/MemoryPilot/releases).
 
-## Unreleased
+## 4.20.0 (2026-12-02)
 - **Rules, skills and plugins moved to McpHub**: MemoryPilot no longer creates, wires or updates `~/.MemoryPilot/agents`. Gone: `--setup-agents`, `--sync-agents`, `--uninstall-agents`, `--update-plugins`, `--add-skill`, `--update-skills`, `--auto-update`, `--rollback-update` (each now says so and exits), the background sync at session start, the MCP tools `list_agent_skills` and `get_agent_skill`, and the rules and skills step of `install.sh`. Your folder and the links already placed in your tools are left as they are; [McpHub](https://github.com/Soflutionltd/McpHub) takes the folder over with `McpHub agents move` and unwires it with `McpHub agents uninstall`. Learned skills (`list_skills`, `get_skill`, `rate_skill`) are memories and stay.
 - **Fix**: a correction that only removed words from a near-duplicate ("is not enabled" then "is enabled") was taken for a repeat: the old statement stayed and the correction was lost. Only the same text, case and punctuation aside, is a repeat now; anything else replaces the stored text, kept in `previous_versions`.
 - **Fix**: a memory tagged `unpinned`, or any tag containing the word, was recalled at every session start as if pinned.
