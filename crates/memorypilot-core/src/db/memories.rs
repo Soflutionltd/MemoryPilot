@@ -574,8 +574,8 @@ fn report_link_failure(rebuilt: Result<(), String>, memory_id: &str) {
 }
 
 /// Adds a memory to any store: a secret value forces the credential kind,
-/// a near-duplicate is merged into instead (latest content unless it adds
-/// nothing, highest importance, union of tags), a new memory gets its project, entities and
+/// a near-duplicate is merged into instead (latest content unless it is the
+/// same statement, highest importance, union of tags), a new memory gets its project, entities and
 /// links. Embedding and sealing are left to the caller ([`WriteOutcome`]).
 #[allow(clippy::too_many_arguments)]
 pub fn add_memory_to<S: MemoryStore + GraphStore + ?Sized>(
@@ -617,19 +617,16 @@ pub fn add_memory_to<S: MemoryStore + GraphStore + ?Sized>(
         }
     }
     if let Some(existing) = find_duplicate(store, content, canonical_project.as_deref())? {
-        // Merge. The new text replaces the old one unless it adds nothing to
-        // it (all its words already there): a near-duplicate that changes a
-        // figure, a date or a name ("30 jours" -> "60 jours") is a correction,
-        // and the latest statement wins. The replaced text is kept in
-        // `metadata.previous_versions`, so nothing is lost.
+        // Merge. The new text replaces the old one unless it is the same
+        // statement (same words in the same order, case and punctuation
+        // aside): a near-duplicate that changes a figure, a date or a name
+        // ("30 jours" -> "60 jours") or drops a word ("n'est pas activée" ->
+        // "est activée") is a correction, and the latest statement wins. The
+        // replaced text is kept in `metadata.previous_versions`, so nothing
+        // is lost.
         // A credential is read masked: keeping it means not rewriting it.
-        let new_norm = Database::normalize(content);
-        let old_norm = Database::normalize(&existing.content);
-        let adds_nothing = {
-            let old_words: std::collections::HashSet<&str> = old_norm.split_whitespace().collect();
-            new_norm.split_whitespace().all(|w| old_words.contains(w))
-        };
-        let replaces = existing.kind != "credential" && content != existing.content && !adds_nothing;
+        let same_statement = Database::normalize(content) == Database::normalize(&existing.content);
+        let replaces = existing.kind != "credential" && content != existing.content && !same_statement;
         let new_content = if replaces {
             Some(content)
         } else if existing.kind == "credential" {

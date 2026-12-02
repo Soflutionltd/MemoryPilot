@@ -369,8 +369,21 @@ impl Database {
             .map(|name| format!("{}.ann.usearch", name))
             .unwrap_or_else(|| "memorypilot.ann.usearch".to_string());
         ann_path.set_file_name(file_name);
-        match crate::ann::AnnIndex::open(Some(ann_path)) {
-            Ok(index) => Some(Arc::new(index)),
+        // One index per database file in this process: the HTTP workers each
+        // open the database, and all of them must see the vectors the
+        // embedding worker adds and the ones a delete removes.
+        static OPEN_INDEXES: OnceLock<Mutex<std::collections::HashMap<PathBuf, std::sync::Weak<crate::ann::AnnIndex>>>> = OnceLock::new();
+        let mut open_indexes = OPEN_INDEXES.get_or_init(Default::default).lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(shared) = open_indexes.get(&ann_path).and_then(std::sync::Weak::upgrade) {
+            return Some(shared);
+        }
+        match crate::ann::AnnIndex::open(Some(ann_path.clone())) {
+            Ok(index) => {
+                let index = Arc::new(index);
+                open_indexes.retain(|_, known| known.strong_count() > 0);
+                open_indexes.insert(ann_path, Arc::downgrade(&index));
+                Some(index)
+            }
             Err(error) => {
                 eprintln!("[MemoryPilot] ANN index disabled: {}", error);
                 None
