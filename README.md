@@ -95,7 +95,6 @@ What this does:
 5. Auto-configures every supported IDE / agent it finds — Cursor, Claude Desktop, Claude Code, Codex CLI, Gemini CLI, Windsurf, VS Code, OpenCode, Cline, Roo Code — in a single pass.
 
 6. Installs session hooks: in `~/.cursor/hooks.json` (created even when Cursor is not installed), and in `~/.claude/settings.json` and `~/.codex/hooks.json` when those tools are there. They recall memories when a conversation starts and bring the conversation index up to date. On macOS it also installs a local service that loads the models once for every agent (`MEMORYPILOT_NO_SERVICE=1` skips it).
-7. Offers to wire your own rules and skills (`~/.MemoryPilot/agents`, empty to start) into your tools; this is the step that adds a line to `~/.claude/CLAUDE.md`.
 
 Read [`install.sh`](install.sh) before you run it if you want to see each change; it is idempotent, and [Uninstall](#uninstall) says how to undo each of them.
 
@@ -228,7 +227,6 @@ MemoryPilot --backfill-force
 
 ```bash
 MemoryPilot --service remove        # macOS: the local service, when installed
-MemoryPilot --uninstall-agents      # the rules and skills it wired into your tools
 claude mcp remove MemoryPilot       # Claude Code
 codex mcp remove MemoryPilot        # Codex CLI
 rm ~/.local/bin/MemoryPilot         # or: brew uninstall memorypilot
@@ -326,11 +324,11 @@ Quality is one axis. The others decide what a memory costs on every conversation
 |---------|------------------:|------------------|
 | LLM calls per write | **0** | Dedup, entities, graph links and embeddings run locally |
 | LLM calls per search | **0** | Local encoder and reranker |
-| Tools exposed, default profile | 26 | `--footprint` |
-| Tool list, default profile | 25,427 characters, about 6,350 tokens | `--footprint` (tokens estimated at 4 characters each) |
-| Tools exposed, full profile | 75 | `MEMORYPILOT_TOOLS=full` |
-| Tool list, full profile | 47,397 characters, about 11,850 tokens | `--footprint` |
-| Server instructions | 2,755 characters, about 690 tokens | `--footprint` |
+| Tools exposed, default profile | 24 | `--footprint` |
+| Tool list, default profile | 24,429 characters, about 6,100 tokens | `--footprint` (tokens estimated at 4 characters each) |
+| Tools exposed, full profile | 73 | `MEMORYPILOT_TOOLS=full` |
+| Tool list, full profile | 46,399 characters, about 11,600 tokens | `--footprint` |
+| Server instructions | 907 characters, about 230 tokens | `--footprint` |
 | Runtime dependencies | none | One binary; no database server, no API key |
 
 For scale, as published by each project and read on 2026-11-16: Mem0, Zep, Graphiti, Letta, Supermemory and Hindsight call an LLM on every write; MemPalace does not. Tool counts: Cognee 6 by default, Mem0 11, Zep 12, ICM 32, MemPalace 47. Clients that defer tool schemas (Claude Code does by default) mostly pay for tool names and server instructions, so the count matters less there than on clients that load every schema.
@@ -449,7 +447,7 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 | Deduplication | Content hash (exact) + Jaccard 85% (fuzzy) | Basic hash | Confidence scoring | Embedding similarity | LLM-based merge |
 | HTTP API | Multi-threaded REST server (optional) | No | REST + MCP + leases + signals | Cloud hosted | REST + GraphQL |
 | Memory types | 15 types, importance 1-5 | Wings/Rooms hierarchy | Tier-based (working / short / long / archival) | 1 type | Episodic / semantic |
-| MCP tools | 75 tools, 26 exposed by default (the rest behind `memory_admin`) | 47 tools | **65 tools** | N/A | Limited MCP server |
+| MCP tools | 73 tools, 24 exposed by default (the rest behind `memory_admin`) | 47 tools | **65 tools** | N/A | Limited MCP server |
 | Hooks / event capture | SessionStart auto-recall for **Cursor, Claude Code and Codex**, per-prompt recall (Claude Code), conversation index at session end, opt-in Stop auto-ingest (incremental, distilled, agent narration filtered, secrets redacted) + file watcher | No | **12 named hooks** (Claude Code, Cursor, Codex, Copilot CLI…) | No | No |
 | Privacy | 100% local, zero API calls | 100% local | 100% local (SQLite) | Cloud dependent | Cloud or self-host (LLM required) |
 | Language | Rust (single binary, zero deps) | Python (pip install) | TypeScript / Node (npm install) | SaaS | Python + Neo4j |
@@ -548,7 +546,7 @@ One tool call returns a dense JSON snapshot of a project under 1500 tokens: tech
 
 Every release is described in the [changelog](CHANGELOG.md), newest first.
 
-## MCP Tools (26 by default, 75 in the full profile)
+## MCP Tools (24 by default, 73 in the full profile)
 
 ### Core
 
@@ -592,8 +590,7 @@ Installs the hooks in every agent found (`./install.sh` runs it for you) (existi
 | Claude Code | `~/.claude/settings.json` | session start, user prompt, session end | `hookSpecificOutput.additionalContext` |
 | Codex | `~/.codex/hooks.json` | session start | `hookSpecificOutput.additionalContext` |
 
-- **Session start** runs `MemoryPilot --hook session-start --agent <agent>` and injects the compact recall of the opened project.
-- **Session start** also runs `MemoryPilot --sync-agents` in the background (see below). When Cursor runs both its own hook and the Claude Code one, a session is served once.
+- **Session start** runs `MemoryPilot --hook session-start --agent <agent>` and injects the compact recall of the opened project. When Cursor runs both its own hook and the Claude Code one, a session is served once.
 - **User prompt** (Claude Code `UserPromptSubmit`) runs `MemoryPilot --hook user-prompt --agent claude`: the prompt the user just sent is searched in the store, and up to 3 memories that answer it are injected in full (4,000 characters at most). Only hits scoring at least 60% of the top hit are kept. Nothing is injected when the ranker abstains (`confidence.abstain`), for a slash command or a prompt of fewer than 4 words, for memories of another project, for credentials and raw transcripts, or for a memory already injected in the session. A session gets 10 memories at most, all prompts together: past that the hook returns at once, without searching. The search is the default one, cross-encoder rerank included: about 1 to 1.6 s per searched prompt on an M-series Mac (the models load in each hook process), nothing for a prompt that is not searched.
 - **Session end** (`SessionEnd`, Cursor `sessionEnd`) runs `MemoryPilot --hook session-index --agent <agent>`: the conversation index is brought up to date in a detached process, so `find_conversation` sees the session that just ended. Nothing is distilled into memories.
 
@@ -612,76 +609,7 @@ State: `~/.MemoryPilot/state/cursor-hooks-state.json`, `~/.MemoryPilot/state/pro
 
 #### Rules and skills for your agents
 
-`./install.sh` creates an empty `~/.MemoryPilot/agents/` and wires it into your tools. MemoryPilot ships no rules and no skills: write your own, once, for every agent.
-
-```
-~/.MemoryPilot/agents/
-├── rules/AGENTS.md          your rules (starts as an example comment)
-├── skills/<name>/SKILL.md   your skills (Agent Skills format)
-├── vendor/<name>/SKILL.md   imported skills, linked like yours (yours win on a name clash)
-└── plugins/<plugin>/          whole plugins (skills read over MCP)
-```
-
-```bash
-MemoryPilot --setup-agents [--tools claude,cursor,codex,...] [--dry-run]
-MemoryPilot --sync-agents                      # run by the session-start hook
-MemoryPilot --uninstall-agents [--tools codex]  # unwire, your files stay
-```
-
-| Tool | Rules | Skills |
-|---|---|---|
-| Claude Code | `@` import line in `~/.claude/CLAUDE.md` (`CLAUDE_CONFIG_DIR`) | link per skill in `~/.claude/skills/` |
-| Codex | generated block in `~/.codex/AGENTS.md` (`CODEX_HOME`) | `~/.agents/skills/` |
-| Gemini CLI | `@` import line in `~/.gemini/GEMINI.md` (`GEMINI_CLI_HOME`) | `~/.agents/skills/` |
-| Cursor | generated `~/.cursor/rules/agents.mdc` | `~/.agents/skills/`, or none when Claude Code is wired (Cursor reads `~/.claude/skills`) |
-| VS Code Copilot | generated block in `~/.copilot/copilot-instructions.md` | `~/.agents/skills/` |
-| OpenCode | path added to `instructions` in `~/.config/opencode/opencode.json` (`OPENCODE_CONFIG_DIR`) | `~/.agents/skills/` |
-| Cline | link `~/Documents/Cline/Rules/memorypilot-agents.md` | `~/.agents/skills/` |
-| Roo Code | link `~/.roo/rules/memorypilot-agents.md` | `~/.agents/skills/` |
-| Windsurf / Devin | reads `~/.claude/CLAUDE.md` | `~/.agents/skills/` |
-
-- Only detected tools are offered. Interactive `./install.sh` asks which ones (Enter = all); without a terminal, or with `--yes`, only Claude Code is wired unless `--agents-tools=claude,codex` says otherwise. `./install.sh --uninstall-agents [--tools ...]` undoes.
-- Nothing is overwritten: an existing `agents/` folder is left as is, a skill name already taken in a tool is skipped and reported, a `CLAUDE.md` that is a symbolic link is not written (Claude Cowork ignores linked ones).
-- `agents/.manifest.json` records every link, line, block and generated file with its fingerprint. `--sync-agents` writes nothing while AGENTS.md and the skill list are unchanged, never fails (errors go to `~/.MemoryPilot/logs/agents-sync.log`), and leaves hand-edited copies alone. `--uninstall-agents` removes only what the manifest lists and is still unmodified.
-- Claude Desktop (chat) cannot be wired: its rules and skills live in your claude.ai account.
-- Plugins: a whole plugin goes in `agents/plugins/<name>/` (Claude Code format: `.claude-plugin/plugin.json`, `skills/`, `agents/`, `hooks/`). Claude Code installs it natively as `<name>@memorypilot` from a generated local marketplace (`plugins/.claude-plugin/marketplace.json`); a content change runs `claude plugin marketplace update` and `claude plugin update` at the next sync. When the folder also holds `cursor/` (`.cursor-plugin/plugin.json`), Cursor gets that variant linked into `~/.cursor/plugins/local/<name>`; otherwise the other tools get the plugin's skills in `~/.agents/skills/`. A failed `claude` call is retried at the next session.
-- `agents/catalog.json`, rewritten by every `--setup-agents` and `--sync-agents` when it changes, lists each rule, skill, plugin and McpHub MCP server: `type`, `origin` (perso, vendor, or external for a skill of `~/.claude/skills` or `~/.cursor/skills` left to the tool that installed it, with `managed_by`), `version`, `source` and `url` for vendor items, `targets` (Claude Code, Cursor, Claude app through `get_agent_skill`), `updated` and `status` (`ok`, `partial`, `not_deployed`). MCP servers are listed by name only: their arguments and environment are never copied.
-- Vendor plugins carry `plugin.source.json` (`repo`, `commit`, optional `branch`, `claude` and `cursor` folders in the repository). `MemoryPilot --update-plugins [name]` fetches the upstream head and prints the diff (full diff in `plugins/.updates/<name>.diff`); nothing changes until `--update-plugins <name> --apply`, which keeps the previous copy in `plugins/.backups/` (3 per plugin).
-- Over MCP, `list_agent_skills` returns every skill (name, description, origin: `perso`, `vendor` or `plugin:<name>`) and `get_agent_skill(name, file?)` returns its `SKILL.md` and the list of its other files, or one of them such as `references/guide.md` (never a path outside the skill folder). The server `instructions` carry the skill names, so a client that does not read the folder (Claude app, remote access) still knows they exist. Plugin skills (`agents/plugins/<plugin>/skills/<name>/SKILL.md`) are named `<plugin>:<name>`.
-
-#### Third-party skills, reviewed before they are installed
-
-```bash
-MemoryPilot --add-skill vercel-labs/skills@find-skills          # fetch for review, install nothing
-MemoryPilot --add-skill vercel-labs/skills@find-skills --apply  # install the copy you just reviewed
-MemoryPilot --update-skills                                     # what changed upstream, for every imported skill
-MemoryPilot --update-skills find-skills --apply                 # install a reviewed update
-```
-
-`--add-skill` takes `owner/repo` (GitHub), `owner/repo@skill`, or any Git URL, with `--skill NAME`, `--path DIR` and `--branch B` when the repository needs them. A repository holding several skills lists them. The first run only stages the skill in `~/.MemoryPilot/agents/vendor/.updates/<name>/` and prints its files (anything that is not plain text is flagged), or the diff with the copy you already have. Nothing a skill ships is run, and symbolic links are left out. `--apply` then moves that exact copy to `agents/vendor/<name>/`, keeps the previous one in `agents/vendor/.backups/` (3 kept), and syncs every wired tool, so the skill reaches Claude Code, Cursor and the others the same way your own skills do.
-
-`skill.source.json` next to `SKILL.md` records the repository, the commit and the folder; `--update-skills` follows it. A skill copied by hand has no such file: `--add-skill owner/repo@name` adopts it, showing the diff with upstream first. A skill of yours with the same name in `agents/skills/` always wins, and `--apply` refuses to add a vendor skill it would hide.
-
-#### Unattended updates, with a check standing in for the reader
-
-Off by default. To let the adopted skills and plugins update by themselves, write `{"auto": true}` in `~/.MemoryPilot/config/agents-updates.json` (or set `MEMORYPILOT_AGENTS_AUTO_UPDATE=1`). A session start then launches `MemoryPilot --auto-update` in the background, once a day at most; the command can also be run by hand at any time.
-
-```bash
-MemoryPilot --auto-update              # one run now
-MemoryPilot --rollback-update NAME     # put the previous copy back; that version is not installed again
-```
-
-Nobody reads a diff, so three rules do:
-
-- **Only what you adopted.** A skill or plugin is followed when it has a `skill.source.json` or `plugin.source.json`. Nothing new is ever added.
-- **A delay.** An upstream version is installed once this machine has seen it unchanged for 3 days (`"delay_days"` in the same file). The delay runs from what was observed here, not from commit dates, which their author chooses. A hijacked repository is usually put right within days; the reverted version is then the one installed.
-- **A check of what the update adds.** It is held back, and the stored copy stays, when it adds or changes a script or a binary; when a JSON, YAML or TOML file changes what it makes a tool run or reach (hooks, servers, commands, their arguments, environment and URLs; JSON keys are decoded first, a file that cannot be parsed is held); when the front matter of a Markdown file changes anything other than its description (tools, hooks, model, permission mode); or when it adds a line that downloads and runs code, sends a local file to a server, reads credentials, opens a remote shell, hides characters, or tells the agent to act behind the user's back. Symbolic links of the upstream repository are never copied.
-
-The background run stages in `.updates-auto/`, apart from `.updates/`, which only ever holds a copy you asked to read. The next session start says in one line what was updated and what was held back, once; the model is given the names of your folders only, the reasons (which quote upstream file names) are shown to you. To read a held version, run `--update-skills NAME` or `--update-plugins NAME`, then `--apply` it if it is fine. Every replaced copy is kept in `.backups/`.
-
-To lift the check, not the delay, for an author you vouch for (a plugin whose every release ships scripts), name its folder: `{"auto": true, "trusted": ["name"]}`. Its updates then install after the delay with nothing read by anyone, so name only what you would run unread anyway.
-
-What the check cannot do: it reads for what can run and for known tricks, it does not understand prose. A harmful instruction written as ordinary guidance passes it, and so does a command spelled in a way it does not know. The delay is the guard for those cases, not the check. A plugin that ships scripts is held at each release that changes them, by design.
+MemoryPilot no longer manages them: this is now the job of [McpHub](https://github.com/Soflutionltd/McpHub) (`McpHub agents setup`, `sync`, `add-skill`, `update-skills`...). A folder created by an earlier version stays where it is, `~/.MemoryPilot/agents`, and the links already placed in your tools keep working; `McpHub agents move` takes it over as it is, and `McpHub agents uninstall` unwires it.
 
 ## Knowledge Graph
 
@@ -798,7 +726,7 @@ src/db/benchmark.rs — Internal recall/search quality benchmark helpers
 src/db/benchmark_fr.rs — French/multilingual deterministic benchmark (109 queries, ±1pp variance)
 src/db/benchmark_longmemeval.rs — LongMemEval-S benchmark runner + regression guard support
 src/db/transcript.rs — Transcript/session ingestion and local-only distillation
-src/tools.rs       — MCP tool definitions (26 by default, 75 in the full profile) + handlers
+src/tools.rs       — MCP tool definitions (24 by default, 73 in the full profile) + handlers
 src/protocol.rs    — JSON-RPC types
 src/embedding.rs   — jina-embeddings-v5 via ONNX Runtime (fastembed for legacy models), EmbedPool, two-tier query cache
 src/tokenizer.rs   — lean byte-level BPE (tiktoken ranks) and merge BPE tokenizers, a fraction of the memory of the `tokenizers` crate
@@ -934,7 +862,7 @@ The cross-encoder is `multilingual-reranker-small` (the figures that follow were
 ├── logs/      every log
 ├── backups/   memory/ (copies before an update, three kept) and your own
 ├── archive/   archived transcripts, v1 files, old copies
-└── agents/    rules, skills, plugins
+└── agents/    rules, skills, plugins of an earlier version (now managed by McpHub)
 ```
 
 An older layout (everything at the root) keeps working. `MemoryPilot --migrate-layout` shows the plan, `--apply` sorts the files (it refuses while another process holds a database open, copies `memory.db` to `backups/memory/memory-before-layout.db` first and leaves symbolic links at the old paths read by older binaries and McpHub).

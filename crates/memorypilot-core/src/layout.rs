@@ -7,7 +7,8 @@
 //! logs/      every log file
 //! backups/   memory/ (database copies before an update), and the user's own
 //! archive/   archived transcripts, v1 files, old copies kept out of the way
-//! agents/    rules, skills and plugins (see agents.rs)
+//! agents/    rules, skills and plugins of an earlier version (now managed
+//!            by McpHub), left in place
 //! ```
 //!
 //! Until `MemoryPilot --migrate-layout --apply` has run, files are still at

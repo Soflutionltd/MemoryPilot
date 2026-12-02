@@ -3,23 +3,17 @@
 /// Hybrid search (BM25 + fastembed RRF), Temporal Knowledge Graph, GC, Project Brain, File Watcher, HTTP server.
 /// (c) SOFLUTION LTD — Apache 2.0 License
 mod active_session;
-mod agent_skills;
-mod agents;
 mod caller;
-mod catalog;
 mod conversations_cli;
 mod hooks;
 #[cfg(feature = "http")]
 mod http;
 mod migrate_layout;
-mod plugins;
 mod protocol;
 mod relay;
 mod service;
 mod tools;
-mod auto_update;
 mod update;
-mod vendor_skills;
 mod watcher;
 
 use memorypilot_core::{
@@ -35,6 +29,19 @@ pub static WATCHER_STATE: OnceLock<Arc<Mutex<watcher::FileWatcherState>>> = Once
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const SERVER_NAME: &str = "MemoryPilot";
+
+/// Flags of the agents management that moved to McpHub. Without this, an old
+/// script calling one of them would start a stdio server and wait on stdin.
+const REMOVED_AGENTS_FLAGS: [&str; 8] = [
+    "--setup-agents",
+    "--sync-agents",
+    "--uninstall-agents",
+    "--update-plugins",
+    "--add-skill",
+    "--update-skills",
+    "--auto-update",
+    "--rollback-update",
+];
 
 fn main() {
     protocol::install_panic_hook();
@@ -87,33 +94,15 @@ fn main() {
     if args.iter().any(|a| a == "--service") {
         std::process::exit(service::run_cli(&args));
     }
-    if args.iter().any(|a| a == "--setup-agents") {
-        std::process::exit(agents::setup_agents(&args));
-    }
-    if args.iter().any(|a| a == "--sync-agents") {
-        agents::sync_agents();
-        return;
-    }
-    if args.iter().any(|a| a == "--uninstall-agents") {
-        std::process::exit(agents::uninstall_agents(&args));
-    }
     if args.iter().any(|a| a == "--migrate-layout") {
         std::process::exit(migrate_layout::run(&args));
     }
-    if args.iter().any(|a| a == "--update-plugins") {
-        std::process::exit(plugins::update_plugins(&args));
-    }
-    if args.iter().any(|a| a == "--add-skill") {
-        std::process::exit(vendor_skills::add_skill(&args));
-    }
-    if args.iter().any(|a| a == "--update-skills") {
-        std::process::exit(vendor_skills::update_skills(&args));
-    }
-    if args.iter().any(|a| a == "--auto-update") {
-        std::process::exit(hooks::alone_on_agents_updates(auto_update::run_once));
-    }
-    if args.iter().any(|a| a == "--rollback-update") {
-        std::process::exit(hooks::alone_on_agents_updates(|| auto_update::rollback_cli(&args)));
+    if let Some(flag) = args.iter().find(|a| REMOVED_AGENTS_FLAGS.contains(&a.as_str())) {
+        eprintln!(
+            "{} was removed in this version: rules, skills and plugins are now managed by McpHub (McpHub agents ...). Your files in ~/.MemoryPilot/agents are untouched.",
+            flag
+        );
+        std::process::exit(2);
     }
     // A command run by hand that embeds waits for the model, a first
     // download included: a server answers by words meanwhile, a command
@@ -1421,15 +1410,7 @@ fn print_help() {
     println!("  MemoryPilot --install-hooks --with-ingest  Also distill each turn into memories (stop/session-end auto-ingest)");
     println!("  MemoryPilot --hook session-start|stop|session-end  (called by the agents, JSON on stdin)");
     println!("  MemoryPilot --service install [PORT] | remove | status  The local server every agent on this Mac shares: models loaded once (127.0.0.1 only, macOS)");
-    println!("  MemoryPilot --setup-agents [--tools claude,cursor,...] [--dry-run]  Create ~/.MemoryPilot/agents (your rules and skills) and wire it into your tools");
-    println!("  MemoryPilot --sync-agents    Wire new skills, regenerate rule copies (no write when nothing changed, never fails)");
-    println!("  MemoryPilot --uninstall-agents [--tools ...]  Unwire what --setup-agents added; your rules and skills stay");
     println!("  MemoryPilot --migrate-layout [--apply]  Sort ~/.MemoryPilot into data/, state/, config/, logs/, backups/, archive/ (links left at the old paths; refuses while a database is open)");
-    println!("  MemoryPilot --update-plugins [NAME] [--apply]  Show the upstream diff of vendor plugins (agents/plugins/*/plugin.source.json); --apply installs the reviewed copy, previous one kept in plugins/.backups");
-    println!("  MemoryPilot --add-skill <owner/repo[@skill]> [--apply]  Fetch a third-party skill into agents/vendor for review (nothing installed); --apply installs the copy just reviewed, for every wired tool");
-    println!("  MemoryPilot --update-skills [NAME] [--apply]  Show the upstream diff of vendor skills (agents/vendor/*/skill.source.json); --apply installs the reviewed copies, previous ones kept");
-    println!("  MemoryPilot --auto-update    Update the adopted third-party skills and plugins without review: a version is installed once seen unchanged for 3 days and when a check finds nothing to run in it, else it is held back. Session starts launch it daily when config/agents-updates.json holds {{\"auto\": true}}");
-    println!("  MemoryPilot --rollback-update NAME  Put back the previous copy of a vendor skill or plugin; the version undone is not installed again");
     println!("  MemoryPilot --benchmark-recall [--scenario-limit N]");
     println!("  MemoryPilot --benchmark-search [--scenario-limit N]   Search quality: R@5, R@10, NDCG@10, cluster coherence");
     println!("  MemoryPilot --benchmark-longmemeval [PATH] [--limit N] [--min-r5 PCT] [--reader] [--e2e] [--coverage 10,20,30] [--every N]  LongMemEval retrieval benchmark (--coverage: every gold session within the first N turns, no LLM; --every: one question in N per type; with --e2e: --cot, --answer-max-tokens N, --context-turns N, --neighbors K, --assistant-full-top M [--assistant-chars K] (assistant turns ranked after the first M cut to K characters, left out without K); --rejudge FILE: grade again the answers saved by an --e2e run with --judge-model, no search and no reader call)");
