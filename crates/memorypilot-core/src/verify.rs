@@ -281,6 +281,91 @@ pub fn snapshot(repo: &Path) -> Option<Arc<RepoSnapshot>> {
     Some(loaded)
 }
 
+/// Branches tried, in order, as the line a commit has to reach to be shipped.
+const MAINLINE_REFS: &[&str] = &["origin/main", "main", "origin/master", "master"];
+/// A commit cited by its hash: 7 to 40 hexadecimal characters, digits and
+/// letters both (a word or a number alone is not a hash).
+const MIN_SHA_LEN: usize = 7;
+const MAX_CITED_COMMITS: usize = 8;
+
+/// The recent history of the main branch, as this clone knows it (nothing
+/// is fetched): which commits reached it.
+pub struct Mainline {
+    /// `origin/main`, `main`… whichever exists first.
+    pub reference: String,
+    tip: String,
+    /// Full hashes, newest first.
+    shas: Vec<String>,
+}
+
+impl Mainline {
+    /// The full hash of the commit `prefix` names, when it is on this line.
+    pub fn find(&self, prefix: &str) -> Option<&str> {
+        self.shas.iter().find(|sha| sha.starts_with(prefix)).map(String::as_str)
+    }
+}
+
+type MainlineCache = HashMap<PathBuf, (Instant, Arc<Mainline>)>;
+
+fn mainline_cache() -> &'static Mutex<MainlineCache> {
+    static CACHE: OnceLock<Mutex<MainlineCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The main branch of `repo`, re-read only when its tip moved.
+pub fn mainline(repo: &Path) -> Option<Arc<Mainline>> {
+    if let Ok(guard) = mainline_cache().lock() {
+        if let Some((checked, line)) = guard.get(repo) {
+            if checked.elapsed() < HEAD_RECHECK {
+                return Some(Arc::clone(line));
+            }
+        }
+    }
+    let (reference, tip) = MAINLINE_REFS.iter().find_map(|reference| {
+        let tip = git(repo, &["rev-parse", "--verify", "--quiet", &format!("{reference}^{{commit}}")])?;
+        Some((reference.to_string(), tip.trim().to_string()))
+    })?;
+    if let Ok(mut guard) = mainline_cache().lock() {
+        if let Some((checked, line)) = guard.get_mut(repo) {
+            if line.reference == reference && line.tip == tip {
+                *checked = Instant::now();
+                return Some(Arc::clone(line));
+            }
+        }
+    }
+    let max_count = format!("--max-count={}", MAX_COMMITS);
+    let shas = git(repo, &["rev-list", &max_count, &tip])?
+        .lines()
+        .map(str::trim)
+        .filter(|sha| !sha.is_empty())
+        .map(str::to_string)
+        .collect();
+    let line = Arc::new(Mainline { reference, tip, shas });
+    if let Ok(mut guard) = mainline_cache().lock() {
+        guard.insert(repo.to_path_buf(), (Instant::now(), Arc::clone(&line)));
+    }
+    Some(line)
+}
+
+/// Commit hashes cited in `content`, lower case, at most a few.
+pub fn cited_commits(content: &str) -> Vec<String> {
+    let mut cited: Vec<String> = Vec::new();
+    for token in content.split(|c: char| !c.is_ascii_alphanumeric()) {
+        let is_hash = (MIN_SHA_LEN..=40).contains(&token.len())
+            && token.chars().all(|c| c.is_ascii_hexdigit())
+            && token.chars().any(|c| c.is_ascii_digit())
+            && token.chars().any(|c| c.is_ascii_alphabetic());
+        let token = token.to_ascii_lowercase();
+        if is_hash && !cited.contains(&token) {
+            cited.push(token);
+            if cited.len() == MAX_CITED_COMMITS {
+                break;
+            }
+        }
+    }
+    cited
+}
+
 fn load(repo: &Path, head: String) -> Option<RepoSnapshot> {
     let listing = git(repo, &["ls-files", "-z"])?;
     let files = listing
@@ -591,6 +676,16 @@ pub fn fix_matches<'a>(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_hashes_count_as_cited_commits() {
+        assert_eq!(
+            super::cited_commits("Déployé ? Non : main 4cb93a76, puis 4CB93A76 et 1092b8d1f2."),
+            vec!["4cb93a76".to_string(), "1092b8d1f2".to_string()]
+        );
+        // A word in hexadecimal letters, a number, a too short hash: none of them.
+        assert!(super::cited_commits("decade facade 20261202 abc1234567890123456789012345678901234567890 ab12").is_empty());
+    }
+
     use super::*;
 
     fn commit(subject: &str, date: &str, files: &[&str]) -> Commit {

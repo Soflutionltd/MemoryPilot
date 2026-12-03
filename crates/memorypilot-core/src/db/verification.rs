@@ -54,6 +54,32 @@ const RESOLVED_MARKERS: &[&str] = &[
     "resolved",
     "patched",
 ];
+/// A memory that says its work has not shipped yet. Once the commit it cites
+/// is on the main branch, the statement may be out of date.
+const NOT_SHIPPED_MARKERS: &[&str] = &[
+    "non déployé",
+    "pas déployé",
+    "pas encore déployé",
+    "non publié",
+    "pas publié",
+    "pas encore publié",
+    "non installé",
+    "pas installé",
+    "pas encore installé",
+    "non livré",
+    "pas livré",
+    "non fusionné",
+    "pas fusionné",
+    "pas encore en production",
+    "not deployed",
+    "not yet deployed",
+    "not released",
+    "not yet released",
+    "not published",
+    "not installed",
+    "not merged",
+    "not shipped",
+];
 pub(crate) const STATUSES: &[&str] = &["open", "resolved", "verified", super::unverified::UNVERIFIED];
 const CLOSED_STATUSES: &[&str] = &["resolved", "verified"];
 const REPO_CACHE_TTL: Duration = Duration::from_secs(60);
@@ -280,6 +306,9 @@ impl Database {
                 ));
             }
         }
+        if let Some(outdated) = not_shipped_report(memory, &repo) {
+            return Some(outdated);
+        }
         if CURRENT_STATE_KINDS.contains(&memory.kind.as_str()) {
             if let Some(contradicted) = contradiction_report(memory, &repo) {
                 return Some(contradicted);
@@ -477,6 +506,41 @@ fn merge_connectors(full: &mut Value, data: &Value) {
     if let Some(at) = data.get("fetched_at") {
         target.insert("connectors_fetched_at".into(), at.clone());
     }
+}
+
+/// A memory that says something is not deployed, installed or published, and
+/// cites a commit that is now on the main branch. Only a signal: a commit on
+/// main is not always in production, and the memory may have been written
+/// once it was already there. Checked by hand, the memory is updated, or its
+/// status recorded as verified (which ends the signal).
+fn not_shipped_report(memory: &Memory, repo: &std::path::Path) -> Option<Value> {
+    let lower = memory.content.to_lowercase();
+    if !NOT_SHIPPED_MARKERS.iter().any(|marker| lower.contains(marker)) {
+        return None;
+    }
+    let cited = verify::cited_commits(&memory.content);
+    if cited.is_empty() {
+        return None;
+    }
+    let line = verify::mainline(repo)?;
+    let reached: Vec<Value> = cited
+        .iter()
+        .filter_map(|prefix| line.find(prefix))
+        .map(|sha| json!({ "sha": &sha[..sha.len().min(7)] }))
+        .collect();
+    if reached.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "status": "possibly_outdated",
+        "since": memory.created_at,
+        "reached": line.reference,
+        "commits": reached,
+        "hint": format!(
+            "This memory says something is not deployed, installed or published, and the commit it cites is now on {}: check whether that is still true, then update the memory, or record it as verified with resolve_memory.",
+            line.reference
+        ),
+    }))
 }
 
 fn contradiction_report(memory: &Memory, repo: &std::path::Path) -> Option<Value> {
@@ -684,6 +748,61 @@ mod tests {
             "likely_resolved"
         );
         assert!(memory.metadata.unwrap().get("resolved_by").is_none());
+    }
+
+    #[test]
+    fn a_memory_that_says_not_deployed_is_flagged_once_its_commit_is_on_main() {
+        let (fixture, db, project) = fixture("shipped");
+        git(&fixture.repo, &["checkout", "-q", "-b", "wip/feature"], "2026-10-02T08:00:00+00:00");
+        commit_file(
+            &fixture.repo,
+            "src/lib/match.ts",
+            "export const match = v2();\n",
+            "feat(match): verifyMatch v2",
+            "2026-10-02T08:30:00+00:00",
+        );
+        let sha = String::from_utf8(
+            Command::new("git").arg("-C").arg(&fixture.repo).args(["rev-parse", "HEAD"]).output().unwrap().stdout,
+        )
+        .unwrap()
+        .trim()
+        .to_string();
+        let short = &sha[..8];
+        let pending = add(
+            &db,
+            &project,
+            &format!("verifyMatch v2 sur wip/feature, commit {short}, non déployé."),
+            "decision",
+            "2026-10-02T09:00:00+00:00",
+        );
+        let shipped = add(
+            &db,
+            &project,
+            &format!("verifyMatch v2 déployé, commit {short}."),
+            "decision",
+            "2026-10-02T09:00:00+00:00",
+        );
+
+        // Still on its branch only: nothing to say.
+        let memory = db.get_memory(&pending).unwrap().unwrap();
+        assert!(db.verification(&memory, false).is_none());
+
+        git(&fixture.repo, &["checkout", "-q", "main"], "2026-10-03T08:00:00+00:00");
+        git(&fixture.repo, &["merge", "-q", "--ff-only", "wip/feature"], "2026-10-03T08:00:00+00:00");
+        // The main branch is read again at most every two seconds.
+        std::thread::sleep(std::time::Duration::from_millis(2_100));
+        let verification = db.verification(&memory, false).expect("reported");
+        assert_eq!(verification["status"], "possibly_outdated");
+        assert_eq!(verification["reached"], "main");
+        assert_eq!(verification["commits"][0]["sha"], &sha[..7]);
+        // A memory that does not say it is pending is left alone.
+        let shipped = db.get_memory(&shipped).unwrap().unwrap();
+        assert!(db.verification(&shipped, false).is_none());
+
+        // Checked by hand and recorded: the signal ends.
+        db.set_memory_status(&pending, "verified", None, Some("deployed since")).unwrap();
+        let memory = db.get_memory(&pending).unwrap().unwrap();
+        assert_eq!(db.verification(&memory, false).unwrap()["status"], "verified");
     }
 
     #[test]
