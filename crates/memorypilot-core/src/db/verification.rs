@@ -306,13 +306,14 @@ impl Database {
                 ));
             }
         }
-        if let Some(outdated) = not_shipped_report(memory, &repo) {
-            return Some(outdated);
-        }
         if CURRENT_STATE_KINDS.contains(&memory.kind.as_str()) {
             if let Some(contradicted) = contradiction_report(memory, &repo) {
                 return Some(contradicted);
             }
+        }
+        // After a contradiction, which the repository proves; this is a guess.
+        if let Some(outdated) = not_shipped_report(memory, &repo) {
+            return Some(outdated);
         }
         if !touching.is_empty() {
             return Some(report(
