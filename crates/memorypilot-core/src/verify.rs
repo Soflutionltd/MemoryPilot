@@ -284,7 +284,8 @@ pub fn snapshot(repo: &Path) -> Option<Arc<RepoSnapshot>> {
 /// Branches tried, in order, as the line a commit has to reach to be shipped.
 const MAINLINE_REFS: &[&str] = &["origin/main", "main", "origin/master", "master"];
 /// A commit cited by its hash: 7 to 40 hexadecimal characters, digits and
-/// letters both (a word or a number alone is not a hash).
+/// letters both (a word or a number alone is not a hash, so a hash made only
+/// of digits or only of a to f is missed: about 3 % of 7-character ones).
 const MIN_SHA_LEN: usize = 7;
 const MAX_CITED_COMMITS: usize = 8;
 
@@ -305,7 +306,9 @@ impl Mainline {
     }
 }
 
-type MainlineCache = HashMap<PathBuf, (Instant, Arc<Mainline>)>;
+/// `None`: the repository has none of [`MAINLINE_REFS`], remembered as well
+/// so that it is not asked again for every memory.
+type MainlineCache = HashMap<PathBuf, (Instant, Option<Arc<Mainline>>)>;
 
 fn mainline_cache() -> &'static Mutex<MainlineCache> {
     static CACHE: OnceLock<Mutex<MainlineCache>> = OnceLock::new();
@@ -317,16 +320,22 @@ pub fn mainline(repo: &Path) -> Option<Arc<Mainline>> {
     if let Ok(guard) = mainline_cache().lock() {
         if let Some((checked, line)) = guard.get(repo) {
             if checked.elapsed() < HEAD_RECHECK {
-                return Some(Arc::clone(line));
+                return line.clone();
             }
         }
     }
-    let (reference, tip) = MAINLINE_REFS.iter().find_map(|reference| {
+    let found = MAINLINE_REFS.iter().find_map(|reference| {
         let tip = git(repo, &["rev-parse", "--verify", "--quiet", &format!("{reference}^{{commit}}")])?;
         Some((reference.to_string(), tip.trim().to_string()))
-    })?;
+    });
+    let Some((reference, tip)) = found else {
+        if let Ok(mut guard) = mainline_cache().lock() {
+            guard.insert(repo.to_path_buf(), (Instant::now(), None));
+        }
+        return None;
+    };
     if let Ok(mut guard) = mainline_cache().lock() {
-        if let Some((checked, line)) = guard.get_mut(repo) {
+        if let Some((checked, Some(line))) = guard.get_mut(repo) {
             if line.reference == reference && line.tip == tip {
                 *checked = Instant::now();
                 return Some(Arc::clone(line));
@@ -342,7 +351,7 @@ pub fn mainline(repo: &Path) -> Option<Arc<Mainline>> {
         .collect();
     let line = Arc::new(Mainline { reference, tip, shas });
     if let Ok(mut guard) = mainline_cache().lock() {
-        guard.insert(repo.to_path_buf(), (Instant::now(), Arc::clone(&line)));
+        guard.insert(repo.to_path_buf(), (Instant::now(), Some(Arc::clone(&line))));
     }
     Some(line)
 }
