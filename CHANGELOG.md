@@ -2,6 +2,11 @@
 
 What changed for users, newest first. Versions before 4.9 are on the [releases page](https://github.com/Soflutionltd/MemoryPilot/releases).
 
+## Unreleased
+- **A memory that says "not deployed" is flagged once its commit is on main**: a memory that says something is not deployed, installed, published or merged, and cites a commit hash, now comes back with `verification.status = possibly_outdated` when that commit has reached the main branch (`origin/main`, else `main`, as the local clone knows it: nothing is fetched). Before, only memories that cite files were checked, so "not deployed" stayed true for ever. It is a signal, not a correction: a commit on main is not always in production. Update the memory, or record it as verified with `resolve_memory`, and the signal stops.
+- **The Claude desktop app is named as the author**: its local agent sessions (Code, Cowork) reached MemoryPilot as `local-agent-mode-mcphub`, the name of a server. They are now recorded as `claude-desktop`.
+- **`recall` and `search_memory` take each other's word**: `recall` reads `hints` and `search_memory` reads `query`; each now also accepts the other name, so a call made with the wrong one no longer fails or returns nothing targeted.
+
 ## 4.20.0 (2026-12-02)
 - **Rules, skills and plugins moved to McpHub**: MemoryPilot no longer creates, wires or updates `~/.MemoryPilot/agents`. Gone: `--setup-agents`, `--sync-agents`, `--uninstall-agents`, `--update-plugins`, `--add-skill`, `--update-skills`, `--auto-update`, `--rollback-update` (each now says so and exits), the background sync at session start, the MCP tools `list_agent_skills` and `get_agent_skill`, and the rules and skills step of `install.sh`. Your folder and the links already placed in your tools are left as they are; [McpHub](https://github.com/Soflutionltd/McpHub) takes the folder over with `McpHub agents move` and unwires it with `McpHub agents uninstall`. Learned skills (`list_skills`, `get_skill`, `rate_skill`) are memories and stay.
 - **Fix**: a correction that only removed words from a near-duplicate ("is not enabled" then "is enabled") was taken for a repeat: the old statement stayed and the correction was lost. Only the same text, case and punctuation aside, is a repeat now; anything else replaces the stored text, kept in `previous_versions`.

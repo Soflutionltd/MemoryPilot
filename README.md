@@ -325,9 +325,9 @@ Quality is one axis. The others decide what a memory costs on every conversation
 | LLM calls per write | **0** | Dedup, entities, graph links and embeddings run locally |
 | LLM calls per search | **0** | Local encoder and reranker |
 | Tools exposed, default profile | 24 | `--footprint` |
-| Tool list, default profile | 24,429 characters, about 6,100 tokens | `--footprint` (tokens estimated at 4 characters each) |
+| Tool list, default profile | 24,596 characters, about 6,150 tokens | `--footprint` (tokens estimated at 4 characters each) |
 | Tools exposed, full profile | 73 | `MEMORYPILOT_TOOLS=full` |
-| Tool list, full profile | 46,399 characters, about 11,600 tokens | `--footprint` |
+| Tool list, full profile | 46,566 characters, about 11,650 tokens | `--footprint` |
 | Server instructions | 907 characters, about 230 tokens | `--footprint` |
 | Runtime dependencies | none | One binary; no database server, no API key |
 
