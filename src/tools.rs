@@ -7,7 +7,7 @@ const VALID_KINDS: &[&str] = crate::db::MEMORY_KINDS;
 
 // ─── Tool profile ────────────────────────────────────────────────────────
 // Every conversation loads the full tool list into the model's context
-// (73 tools ≈ 46 KB ≈ 11 600 tokens). The "core" profile exposes the tools
+// (73 tools ≈ 47 KB ≈ 11 650 tokens). The "core" profile exposes the tools
 // used day to day and routes everything else through `memory_admin`, so
 // nothing is lost. `MEMORYPILOT_TOOLS=full` or set_config tools_profile=full
 // restores the full list.
@@ -267,6 +267,7 @@ fn bare_tool_definitions() -> Value {
                     "project": { "type": ["string","null"], "description": "Project name (or null for auto-detect)" },
                     "working_dir": { "type": ["string","null"], "description": "Current working directory for project auto-detection" },
                     "hints": { "type": ["string","null"], "description": "Keywords about current task for targeted memory search" },
+                    "query": { "type": ["string","null"], "description": "Same as hints" },
                     "mode": { "type": ["string","null"], "enum": ["safe", "default", "full"], "description": "Recall mode. `safe` is the default and excludes credentials unless `full` is explicitly requested." },
                     "explain": { "type": ["boolean","null"], "description": "When true, include why each memory was selected: source, search score, recency, access boost, graph boost, and project match." },
                     "compact": { "type": ["boolean","null"], "description": "When true, output uses compressed shorthand (~3x fewer tokens). Default false." },
@@ -417,7 +418,8 @@ fn bare_tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "query": { "type": "string" },
+                    "query": { "type": "string", "description": "What to search for (required, or give it as hints)" },
+                    "hints": { "type": "string", "description": "Same as query" },
                     "limit": { "type": "integer", "default": 10, "minimum": 1, "maximum": 100, "description": "Results to return (1-100; larger values are capped)" },
                     "project": { "type": ["string","null"] },
                     "kind": { "type": ["string","null"] },
@@ -425,8 +427,7 @@ fn bare_tool_definitions() -> Value {
                     "source": { "type": ["string","array","null"], "items": { "type": "string" }, "description": "Keep only the memories written by this agent or these agents (claude-code, cursor…), among the 100 best ranked. Each result names its author in `source`; `sources` is how the search found it." },
                     "answer": { "type": "boolean", "default": false, "description": "Run the extractive reader on the top-5 passages." },
                     "compact": { "type": "boolean", "default": false, "description": "For building a context out of many results (limit 30 to 50): the reranker rescores the first 64 candidates, memories tagged `role:assistant` ranked after the third (the tenth when the query asks what the assistant said) are cut to 150 characters (`cut: true`, full text with get_memory), a query asking for a total or an order (\"in total\", \"order of\", \"dans quel ordre\") gets two fifths more results than `limit` (50 becomes 70), and each result carries only id, content, kind, project and tags. Slower than a plain search." }
-                },
-                "required": ["query"]
+                }
             }
         },        {
             "name": "get_memory",
@@ -1341,10 +1342,7 @@ fn handle_recall_episodes_only(db: &Database, args: &Value) -> Value {
         .recall(&crate::db::RecallRequest { project, working_dir, hints: None, mode: RecallMode::Safe, explain: false, compact: true, scope: &MemoryScope::default() })
         .map(|mut ctx| take_memory_ids(&mut ctx))
         .unwrap_or_default();
-    let episodes = args
-        .get("hints")
-        .and_then(|v| v.as_str())
-        .filter(|h| !h.trim().is_empty())
+    let episodes = search_text(args, &["hints", "query"])
         .map(|query| episode_block(db, query, detected.as_deref(), &known_ids))
         .unwrap_or_default();
     tool_result(
@@ -1357,13 +1355,19 @@ fn handle_recall_episodes_only(db: &Database, args: &Value) -> Value {
     )
 }
 
+/// The first of `keys` given as non-blank text: `recall` reads `hints` and
+/// `search_memory` reads `query`, and each takes the other's name too.
+fn search_text<'a>(args: &'a Value, keys: &[&str]) -> Option<&'a str> {
+    keys.iter().find_map(|key| args.get(*key).and_then(|v| v.as_str()).filter(|text| !text.trim().is_empty()))
+}
+
 fn handle_recall(db: &Database, args: &Value) -> Value {
     if args.get("episodes_only").and_then(|v| v.as_bool()) == Some(true) {
         return handle_recall_episodes_only(db, args);
     }
     let project = args.get("project").and_then(|v| v.as_str());
     let working_dir = args.get("working_dir").and_then(|v| v.as_str());
-    let hints = args.get("hints").and_then(|v| v.as_str());
+    let hints = search_text(args, &["hints", "query"]);
     let explain = args
         .get("explain")
         .and_then(|v| v.as_bool())
@@ -1858,9 +1862,8 @@ fn source_filter(args: &Value) -> Vec<String> {
 }
 
 fn handle_search(db: &Database, args: &Value) -> Value {
-    let query = match args.get("query").and_then(|v| v.as_str()) {
-        Some(q) if !q.trim().is_empty() => q,
-        _ => return tool_error("query is required"),
+    let Some(query) = search_text(args, &["query", "hints"]) else {
+        return tool_error("query is required");
     };
     let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
     let project = args.get("project").and_then(|v| v.as_str());
@@ -3206,6 +3209,29 @@ mod tests {
         assert_eq!(all, ["claude-code", "cursor"]);
         assert_eq!(search(json!({ "query": "billing exporter invoices", "source": "Cursor" })), ["cursor"]);
         assert_eq!(search(json!({ "query": "billing exporter invoices", "source": ["claude-code", "desktop"] })), ["claude-code"]);
+    }
+
+    #[test]
+    fn recall_and_search_take_each_other_s_name_for_the_words() {
+        let dir = std::env::temp_dir().join(format!("mp-tools-words-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = Database::open_at(&dir.join("memory.db")).expect("db");
+        handle_tool_call(&db, "add_memory", &json!({ "content": "The billing exporter writes invoices as PDF files.", "kind": "fact", "project": "billing" }));
+        let found = |arguments: Value| -> usize {
+            let response = handle_tool_call(&db, "search_memory", &arguments);
+            assert_ne!(response["isError"], true, "{response}");
+            text_of(&response)["results"].as_array().expect("results").len()
+        };
+        assert_eq!(found(json!({ "query": "billing exporter invoices" })), 1);
+        assert_eq!(found(json!({ "hints": "billing exporter invoices" })), 1);
+        let missing = handle_tool_call(&db, "search_memory", &json!({ "hints": "  " }));
+        assert_eq!(missing["isError"], true);
+
+        assert_eq!(search_text(&json!({ "query": "billing" }), &["hints", "query"]), Some("billing"));
+        assert_eq!(search_text(&json!({ "hints": "a", "query": "b" }), &["hints", "query"]), Some("a"));
+        assert_eq!(search_text(&json!({ "hints": " ", "query": "b" }), &["hints", "query"]), Some("b"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
