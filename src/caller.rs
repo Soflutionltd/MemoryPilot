@@ -13,6 +13,10 @@ const SESSION_META: &str = "com.soflution.mcphub/session";
 /// What an unnamed caller is recorded as.
 pub const UNKNOWN: &str = "unknown";
 const MAX_LEN: usize = 40;
+/// How the Claude desktop app names the client of its local agent sessions.
+const CLAUDE_DESKTOP_PREFIX: &str = "local-agent-mode";
+/// What those sessions are recorded as.
+const CLAUDE_DESKTOP: &str = "claude-desktop";
 
 /// `clientInfo.name` of the stdio client: one per process.
 static CONNECTED: Mutex<Option<String>> = Mutex::new(None);
@@ -70,7 +74,15 @@ fn normalized(name: &str) -> Option<String> {
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         .take(MAX_LEN)
         .collect();
-    (!name.is_empty() && name != "mcphub" && name != "mcphub-client").then_some(name)
+    if name.is_empty() || name == "mcphub" || name == "mcphub-client" {
+        return None;
+    }
+    // The Claude desktop app names its local agent sessions (Code, Cowork)
+    // `local-agent-mode-<server>`: the server's name, not the agent's.
+    if name.starts_with(CLAUDE_DESKTOP_PREFIX) {
+        return Some(CLAUDE_DESKTOP.to_string());
+    }
+    Some(name)
 }
 
 /// Notes the client named in the `initialize` request of a stdio connection.
@@ -146,6 +158,8 @@ mod tests {
         assert_eq!(normalized(" Claude Code "), Some("claude-code".into()));
         assert_eq!(normalized("cursor-vscode/1.2"), Some("cursor-vscode1.2".into()));
         assert_eq!(normalized("McpHub"), None);
+        assert_eq!(normalized("local-agent-mode-McpHub"), Some("claude-desktop".into()));
+        assert_eq!(normalized("local-agent-mode-MemoryPilot"), Some("claude-desktop".into()));
         assert_eq!(normalized("  "), None);
         assert_eq!(normalized(&"a".repeat(90)).map(|name| name.len()), Some(MAX_LEN));
     }
