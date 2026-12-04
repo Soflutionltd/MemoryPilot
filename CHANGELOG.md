@@ -2,6 +2,9 @@
 
 What changed for users, newest first. Versions before 4.9 are on the [releases page](https://github.com/Soflutionltd/MemoryPilot/releases).
 
+## Unreleased
+- **`recall` is compact by default**: it printed whole texts, so two long memories filled its budget. It now prints one line per memory, cut at 200 bytes with the id to fetch the rest (`get_memory`): measured on one project, 15 memories in 4,800 characters instead of 2 in 3,600. `compact: false` keeps the former JSON fields.
+
 ## 4.21.0 (2026-12-04)
 What MemoryPilot keeps, drops and shows, after an audit of the lifecycle of a memory.
 

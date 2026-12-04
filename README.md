@@ -504,7 +504,7 @@ Supports `session_id`, `thread_id`, `window_id` for multi-window memory scoping.
 
 ### 5. AAAK Compression
 
-Inspired by MemPalace's symbolic memory language. When `compact: true` is passed to `recall` or `get_project_brain`, output is compressed ~3x using a terse, pipe-separated format:
+Inspired by MemPalace's symbolic memory language. `recall` answers in this format unless it is passed `compact: false`, and `get_project_brain` when it is passed `compact: true`: output is compressed ~3x using a terse, pipe-separated format:
 
 ```
 [DEC:5] Use Clerk over Auth0 | tags:auth,stack | proj:MyApp

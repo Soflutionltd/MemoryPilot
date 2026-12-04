@@ -269,7 +269,7 @@ fn bare_tool_definitions() -> Value {
                     "hints": { "type": ["string","null"], "description": "Keywords about current task for targeted memory search" },
                     "mode": { "type": ["string","null"], "enum": ["safe", "default", "full"], "description": "Recall mode. `safe` is the default and excludes credentials unless `full` is explicitly requested." },
                     "explain": { "type": ["boolean","null"], "description": "When true, include why each memory was selected: source, search score, recency, access boost, graph boost, and project match." },
-                    "compact": { "type": ["boolean","null"], "description": "When true, output uses compressed shorthand (~3x fewer tokens). Default false." },
+                    "compact": { "type": ["boolean","null"], "description": "Default true: one line per memory, cut at 200 bytes with its id (get_memory(id) for the full text), so the recall holds several times more memories. false returns whole texts as JSON fields." },
                     "episodes_only": { "type": ["boolean","null"], "description": "When true, return only the episodes matching hints, without the facts a session-start hook already injected. Default false." },
                     "session_id": { "type": ["string","null"], "description": "Optional session scope for prioritizing same-session memories." },
                     "thread_id": { "type": ["string","null"], "description": "Optional thread scope for prioritizing the same conversation." },
@@ -1369,10 +1369,12 @@ fn handle_recall(db: &Database, args: &Value) -> Value {
         .get("explain")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
+    // One line per memory, its id when cut: the budget then holds several
+    // times more memories than whole texts would.
     let compact = args
         .get("compact")
         .and_then(|v| v.as_bool())
-        .unwrap_or(false);
+        .unwrap_or(true);
     let scope = scope_from_args(args);
     let mode = match RecallMode::parse(args.get("mode").and_then(|v| v.as_str())) {
         Ok(mode) => mode,
@@ -3279,6 +3281,24 @@ mod tests {
             "expires_at": "2030-01-01T00:00:00Z"
         })));
         assert_eq!(dated["expires_at"], "2030-01-01T00:00:00Z", "an expiry the caller gave is kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The recall an agent asked for printed whole texts: two long memories
+    /// filled its budget. Compact lines show several times more of them.
+    #[test]
+    fn a_recall_is_compact_unless_asked_otherwise() {
+        let dir = std::env::temp_dir().join(format!("mp-tools-recall-compact-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = Database::open_at(&dir.join("memory.db")).expect("db");
+        handle_tool_call(&db, "add_memory", &json!({ "content": "Les factures de MonApp sont numérotées par exercice comptable.", "kind": "decision", "project": "monapp", "importance": 5 }));
+        let compact = text_of(&handle_tool_call(&db, "recall", &json!({ "project": "monapp" })));
+        let lines = compact["compact"].as_str().unwrap_or_else(|| panic!("no compact text in {compact}"));
+        assert!(lines.contains("numérotées par exercice"), "{lines}");
+        assert!(compact.get("critical_memories").is_none());
+        let full = text_of(&handle_tool_call(&db, "recall", &json!({ "project": "monapp", "compact": false })));
+        assert!(full["critical_memories"].to_string().contains("numérotées par exercice"), "{full}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
