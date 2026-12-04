@@ -16,6 +16,7 @@
   <img src="https://img.shields.io/badge/embeddings-jina--embeddings--v5--nano_(768--dim,_int8)-blue" alt="jina-embeddings-v5-text-nano-retrieval"/>
   <img src="https://img.shields.io/badge/rerank-multilingual--reranker--small-9cf" alt="multilingual-reranker-small"/>
   <img src="https://img.shields.io/badge/license-Source_Available-orange" alt="Source Available"/>
+  <a href="https://glama.ai/mcp/servers/Soflutionltd/MemoryPilot"><img src="https://glama.ai/mcp/servers/Soflutionltd/MemoryPilot/badges/score.svg" alt="Soflutionltd/MemoryPilot MCP server on Glama"/></a>
 </p>
 
 <p align="center">
