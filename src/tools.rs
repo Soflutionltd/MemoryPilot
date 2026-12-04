@@ -2713,7 +2713,7 @@ fn handle_bulk_delete(db: &Database, args: &Value) -> Value {
     };
     match db.bulk_delete(kind, project, tag, older_than_days, importance_max, expected) {
         Ok(count) => tool_result(&format!(
-            "Deleted {} memories. They stay 90 days in the archive (list_archived, restore_memory).",
+            "Deleted {} memories. They stay 90 days in the archive (list_archived, restore_memory), credentials aside: those are gone for good.",
             count
         )),
         Err(e) => tool_error(&e),
