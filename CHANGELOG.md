@@ -5,7 +5,7 @@ What changed for users, newest first. Versions before 4.9 are on the [releases p
 ## Unreleased
 What MemoryPilot keeps, drops and shows, after an audit of the lifecycle of a memory.
 
-- **A memory expires only when its caller gives a date**: `todo`, `bug`, `problem`, `transcript` and `milestone` memories written without `expires_at` used to get 30 to 180 days by themselves, and were then deleted. Nothing is dated by its kind any more.
+- **A memory expires only when its caller gives a date**: a memory written without `kind` and classified `todo`, `bug` or `transcript` used to get 30, 90 or 180 days by itself, and was then deleted. Nothing is dated by its kind any more.
 - **An expired memory is archived, not deleted**: it leaves searches and recalls, and `restore_memory` brings it back for 90 days (a credential is still removed for good). A search or a list hides an expired memory without removing it; the removal runs on writes. `recall` lists what expires within 14 days.
 - **`bulk_delete` is safe**: the project `global` (or `none`, `null`) used to leave no filter and delete every memory of every project. It now means the memories of no project, a call without a filter is refused, and a first call only reports the count: the deletion needs `confirm` set to that count. What it deletes goes to the archive for 90 days.
 - **A note that names a tool is no longer a transcript**: a memory containing `cursor`, `conversation` or `claude code` was classified `transcript`, so kept out of recalls and of the per-message context. Only a text laid out as a conversation is one.
