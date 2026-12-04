@@ -360,11 +360,26 @@ fn session_start_context(payload: &Value) -> Option<String> {
     }
 }
 
+/// How a prompt nobody typed begins, once the blocks the harness wraps
+/// around it are taken off: a sub-agent report, an event of another
+/// session or of the CI, the summary that opens a compacted conversation.
+const MACHINE_PROMPT_OPENINGS: &[&str] = &[
+    "<task-notification",
+    "<side-sessions-event",
+    "<ci-monitor-event",
+    "This session is being continued from a previous conversation",
+];
+
 /// The search query for a prompt, or `None` when it carries no topic:
-/// a slash command, or fewer than `PROMPT_MIN_WORDS` words.
+/// a slash command, fewer than `PROMPT_MIN_WORDS` words, or a message
+/// written by a machine.
 fn prompt_query(prompt: &str) -> Option<String> {
     let prompt = prompt.trim();
     if prompt.starts_with('/') || prompt.split_whitespace().count() < PROMPT_MIN_WORDS {
+        return None;
+    }
+    let typed = memorypilot_core::conversations::text::typed_text(prompt);
+    if MACHINE_PROMPT_OPENINGS.iter().any(|opening| typed.starts_with(opening)) {
         return None;
     }
     Some(prompt.chars().take(PROMPT_QUERY_CHARS).collect())
@@ -1394,6 +1409,25 @@ mod tests {
             listener.local_addr().expect("addr").port()
         };
         assert!(matches!(ask_server_at(free_port, "secret-token", &payload), ServerAnswer::Unreachable));
+    }
+
+    /// A sub-agent report, another session's message or a compaction summary
+    /// reaches the hook as a prompt: a quarter of the injections answered one.
+    #[test]
+    fn a_prompt_written_by_a_machine_is_not_searched() {
+        for prompt in [
+            "<task-notification>\n<task-id>a1</task-id>\n<result>The build of the billing exporter passed.</result>\n</task-notification>",
+            "<side-sessions-event>The session that audits the storage layer ended its turn.</side-sessions-event>",
+            "<ci-monitor-event>The checks of the pull request failed on the lint job.</ci-monitor-event>",
+            "This session is being continued from a previous conversation that ran out of context. The summary below covers it.",
+            "<system-reminder>The date is known.</system-reminder>\n<task-notification>The export of the invoices ended.</task-notification>",
+        ] {
+            assert_eq!(prompt_query(prompt), None, "{}", prompt);
+        }
+        let typed = "pourquoi le hook reçoit un <task-notification> à chaque fin de sous-agent ?";
+        assert_eq!(prompt_query(typed).as_deref(), Some(typed));
+        let wrapped = "<system-reminder>The date is known.</system-reminder>\ncomment est déployé le site en production ?";
+        assert!(prompt_query(wrapped).is_some());
     }
 
     #[test]
