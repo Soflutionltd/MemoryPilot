@@ -858,12 +858,13 @@ fn bare_tool_definitions() -> Value {
         },
         {
             "name": "bulk_delete",
-            "description": "Delete multiple memories matching filters. At least one filter required. Returns count of deleted memories.",
+            "description": "Delete the memories matching filters, in two calls. Without `confirm`: returns how many match and a sample, deletes nothing. With `confirm` set to that count: deletes them, each kept 90 days in the archive (restore_memory). At least one of kind, project, tag, older_than_days is required; pinned memories are never deleted.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "kind": { "type": "string", "description": "Delete all memories of this kind" },
-                    "project": { "type": "string", "description": "Delete all memories for this project" },
+                    "project": { "type": "string", "description": "Delete all memories for this project. \"global\": only the memories of no project." },
+                    "confirm": { "type": "integer", "description": "The count returned by the call without confirm. Refused when it no longer matches." },
                     "tag": { "type": "string", "description": "Delete all memories containing this tag" },
                     "older_than_days": { "type": "integer", "description": "Delete memories older than N days" },
                     "importance_max": { "type": "integer", "description": "Only delete memories with importance <= this value" }
@@ -2658,6 +2659,9 @@ fn handle_find_related(db: &Database, args: &Value) -> Value {
 
 // ─── Bulk Delete ──────────────────────────────────
 
+/// Memories shown by a `bulk_delete` called without `confirm`.
+const BULK_DELETE_SAMPLE: usize = 5;
+
 fn handle_bulk_delete(db: &Database, args: &Value) -> Value {
     let kind = args.get("kind").and_then(|v| v.as_str());
     let project = args.get("project").and_then(|v| v.as_str());
@@ -2668,12 +2672,41 @@ fn handle_bulk_delete(db: &Database, args: &Value) -> Value {
         .and_then(|v| v.as_i64())
         .map(|v| v as i32);
 
-    if kind.is_none() && project.is_none() && tag.is_none() && older_than_days.is_none() {
-        return tool_error("At least one filter required (kind, project, tag, or older_than_days)");
-    }
-
-    match db.bulk_delete(kind, project, tag, older_than_days, importance_max) {
-        Ok(count) => tool_result(&format!("Deleted {} memories", count)),
+    let confirm = match args.get("confirm") {
+        None | Some(Value::Null) => None,
+        Some(count) => match count.as_u64() {
+            Some(count) => Some(count as usize),
+            None => return tool_error(&format!("confirm is the number of memories to delete, not {}", count)),
+        },
+    };
+    let Some(expected) = confirm else {
+        // First call: what would go. Nothing is deleted.
+        return match db.bulk_delete_candidates(kind, project, tag, older_than_days, importance_max) {
+            Ok(candidates) => {
+                let sample: Vec<Value> = candidates
+                    .iter()
+                    .take(BULK_DELETE_SAMPLE)
+                    .map(|memory| json!({
+                        "id": memory.id,
+                        "kind": memory.kind,
+                        "project": memory.project,
+                        "content": memorypilot_core::text::preview(&memory.content, 120),
+                    }))
+                    .collect();
+                tool_result(&serde_json::to_string_pretty(&json!({
+                    "would_delete": candidates.len(),
+                    "sample": sample,
+                    "next": format!("Nothing was deleted. To delete them, call again with the same filters and confirm: {}.", candidates.len()),
+                })).unwrap())
+            }
+            Err(e) => tool_error(&e),
+        };
+    };
+    match db.bulk_delete(kind, project, tag, older_than_days, importance_max, expected) {
+        Ok(count) => tool_result(&format!(
+            "Deleted {} memories. They stay 90 days in the archive (list_archived, restore_memory).",
+            count
+        )),
         Err(e) => tool_error(&e),
     }
 }
@@ -3237,6 +3270,57 @@ mod tests {
             "expires_at": "2030-01-01T00:00:00Z"
         })));
         assert_eq!(dated["expires_at"], "2030-01-01T00:00:00Z", "an expiry the caller gave is kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `bulk_delete` with the project "global" (or "none", "null", "") had no
+    /// filter left and deleted every memory of every project, in one call,
+    /// with no copy.
+    #[test]
+    fn bulk_delete_of_the_global_project_leaves_the_other_projects_alone() {
+        let dir = std::env::temp_dir().join(format!("mp-tools-bulk-delete-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = Database::open_at(&dir.join("memory.db")).expect("db");
+        for (content, project) in [
+            ("The billing exporter writes invoices as PDF files.", Some("alpha")),
+            ("The mobile client caches the catalogue for one hour.", Some("alpha")),
+            ("The search index is rebuilt every night at two.", Some("beta")),
+            ("Commit messages follow the conventional format.", None),
+            ("Dates are written day first in every report.", None),
+        ] {
+            handle_tool_call(&db, "add_memory", &json!({ "content": content, "kind": "fact", "project": project }));
+        }
+        let stored = || db.list_memories(None, None, None, 50, 0).expect("list").0;
+        let is_error = |response: &Value| response["isError"].as_bool().unwrap_or(false);
+
+        // Without `confirm`: what would go, and nothing goes.
+        let preview = text_of(&handle_tool_call(&db, "bulk_delete", &json!({ "project": "global" })));
+        assert_eq!(preview["would_delete"], 2, "{preview}");
+        assert_eq!(preview["sample"].as_array().map(Vec::len), Some(2));
+        assert_eq!(stored().len(), 5, "a call without confirm deleted memories");
+
+        // A count that no longer matches, an empty project, no real filter: refused.
+        for refused in [
+            json!({ "project": "global", "confirm": 5 }),
+            json!({ "project": "" }),
+            json!({ "project": "  ", "confirm": 5 }),
+            json!({ "importance_max": 5, "confirm": 5 }),
+            json!({}),
+        ] {
+            assert!(is_error(&handle_tool_call(&db, "bulk_delete", &refused)), "{refused}");
+            assert_eq!(stored().len(), 5, "{refused}");
+        }
+
+        // Confirmed: the global memories only, kept in the archive.
+        let done = handle_tool_call(&db, "bulk_delete", &json!({ "project": "global", "confirm": 2 }));
+        assert!(!is_error(&done), "{done}");
+        let left: Vec<Option<String>> = stored().into_iter().map(|memory| memory.project).collect();
+        assert_eq!(left.len(), 3);
+        assert!(left.iter().all(Option::is_some), "{left:?}");
+        let archived = db.list_archived(None, 10).expect("archive");
+        assert_eq!(archived.len(), 2);
+        assert!(archived.iter().all(|memory| memory["reason"] == "bulk_delete"), "{archived:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

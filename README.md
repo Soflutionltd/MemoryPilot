@@ -644,7 +644,7 @@ MemoryPilot no longer manages them: this is now the job of [McpHub](https://gith
 | `pin_memory` | Pin a critical memory — always included in recall, never garbage collected. |
 | `unpin_memory` | Unpin a previously pinned memory, making it eligible for GC again. |
 | `find_related` | Find all memories related to a given ID via Knowledge Graph traversal (depth 1-3). |
-| `bulk_delete` | Delete memories by kind, project, tag, age, or importance. Never touches pinned memories. |
+| `bulk_delete` | Delete memories by kind, project, tag, age, or importance, in two calls: the first returns the count and a sample, the second deletes with `confirm` set to that count. `project: "global"` means the memories of no project. Deleted memories stay 90 days in the archive. Never touches pinned memories. |
 | `get_memory_health` | Health report: distribution by kind/project/importance, stale count, orphans, compression potential, DB size. |
 | `dedupe_report` | Find potential duplicates via Jaccard similarity for manual review. |
 | `consolidate_memories` | Fold near-duplicate ephemeral memories (embedding cosine ≥ threshold, same project, never decisions/credentials/pinned) into their newest member — tags, importance, access counts and graph links merged. Dry-run by default, `apply: true` to execute; also runs automatically once a day. |

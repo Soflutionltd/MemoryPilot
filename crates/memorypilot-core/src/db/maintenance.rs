@@ -356,15 +356,24 @@ impl Database {
 
     // ─── BULK DELETE ──────────────────────────────────
 
-    pub fn bulk_delete(
+    /// The memories a bulk delete with these filters removes, newest first.
+    /// `project` "global" (or "none", "null") means the memories of no
+    /// project; pinned memories are never part of it. Refused without a
+    /// filter that narrows the set: a kind, a project, a tag or an age.
+    pub fn bulk_delete_candidates(
         &self,
         kind: Option<&str>,
         project: Option<&str>,
         tag: Option<&str>,
         older_than_days: Option<i64>,
         importance_max: Option<i32>,
-    ) -> Result<usize, String> {
-        let canonical_project = Self::canonical_project(project);
+    ) -> Result<Vec<Memory>, String> {
+        if kind.is_none() && project.is_none() && tag.is_none() && older_than_days.is_none() {
+            return Err("At least one filter required (kind, project, tag, or older_than_days)".to_string());
+        }
+        if project.is_some_and(|name| name.trim().is_empty()) {
+            return Err("project is empty: give a project name, or \"global\" for the memories of no project".to_string());
+        }
         let mut conditions: Vec<String> = Vec::new();
         let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
 
@@ -372,9 +381,16 @@ impl Database {
             conditions.push(format!("kind = ?{}", param_values.len() + 1));
             param_values.push(Box::new(k.to_string()));
         }
-        if let Some(p) = canonical_project.as_deref() {
-            conditions.push(format!("project = ?{}", param_values.len() + 1));
-            param_values.push(Box::new(p.to_string()));
+        if let Some(given) = project {
+            // "global" names no project: it is a filter of its own, not the
+            // absence of one.
+            match Self::canonical_project(Some(given)) {
+                Some(name) => {
+                    conditions.push(format!("project = ?{}", param_values.len() + 1));
+                    param_values.push(Box::new(name));
+                }
+                None => conditions.push("project IS NULL".to_string()),
+            }
         }
         if let Some(imp) = importance_max {
             conditions.push(format!("importance <= ?{}", param_values.len() + 1));
@@ -389,12 +405,7 @@ impl Database {
         // Never bulk-delete pinned memories
         conditions.push("tags NOT LIKE '%pinned%'".to_string());
 
-        if conditions.is_empty() {
-            return Err("At least one filter required".to_string());
-        }
-
-        // First collect IDs to delete (for cascading entity/link cleanup)
-        let select_sql = format!("SELECT id FROM memories WHERE {}", conditions.join(" AND "));
+        let select_sql = format!("SELECT id FROM memories WHERE {} ORDER BY updated_at DESC, id", conditions.join(" AND "));
         let mut stmt = self
             .conn
             .prepare(&select_sql)
@@ -407,22 +418,46 @@ impl Database {
             .collect::<Result<_, _>>()
             .map_err(|e| format!("Bulk query: {}", e))?;
 
-        // Filter by tag if specified (needs JSON parsing)
-        let ids_to_delete: Vec<String> = if let Some(tag_filter) = tag {
-            let mut tagged = Vec::new();
-            for id in ids {
-                if self.get_memory(&id)?.is_some_and(|m| m.tags.iter().any(|t| t == tag_filter)) {
-                    tagged.push(id);
-                }
+        // The tag is matched whole, in the parsed list.
+        let mut candidates = Vec::new();
+        for id in ids {
+            let Some(memory) = self.get_memory(&id)? else { continue };
+            if tag.is_none_or(|wanted| memory.tags.iter().any(|t| t == wanted)) {
+                candidates.push(memory);
             }
-            tagged
-        } else {
-            ids
-        };
+        }
+        Ok(candidates)
+    }
 
+    /// Removes the memories [`Self::bulk_delete_candidates`] gives, only if
+    /// they are still `expected` in number: the count the caller saw. Each
+    /// one is kept in the archive (reason `bulk_delete`) for the retention
+    /// period, a credential excepted.
+    pub fn bulk_delete(
+        &self,
+        kind: Option<&str>,
+        project: Option<&str>,
+        tag: Option<&str>,
+        older_than_days: Option<i64>,
+        importance_max: Option<i32>,
+        expected: usize,
+    ) -> Result<usize, String> {
+        let candidates = self.bulk_delete_candidates(kind, project, tag, older_than_days, importance_max)?;
+        if candidates.len() != expected {
+            return Err(format!(
+                "These filters now match {} memories, not {}: nothing was deleted. Call again without confirm to see them.",
+                candidates.len(),
+                expected
+            ));
+        }
         let mut deleted = 0;
-        for id in &ids_to_delete {
-            if self.delete_memory(id)? {
+        for memory in &candidates {
+            let removed = if memory.kind == "credential" {
+                self.delete_memory(&memory.id)?
+            } else {
+                self.archive_and_delete(&memory.id, "bulk_delete", None)?
+            };
+            if removed {
                 deleted += 1;
             }
         }

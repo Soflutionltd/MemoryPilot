@@ -1099,7 +1099,7 @@ fn maintenance_reports_failing_rows_instead_of_skipping_them() {
             .expect("failing view");
         assert!(db.run_gc(&crate::gc::GcConfig::default(), true).is_err(), "gc");
         assert!(db.compact_to_capsules(14, 3).is_err(), "capsules");
-        assert!(db.bulk_delete(Some("note"), None, None, None, None).is_err(), "bulk delete");
+        assert!(db.bulk_delete_candidates(Some("note"), None, None, None, None).is_err(), "bulk delete");
         assert!(db.memory_health_report().is_err(), "health report");
         assert!(db.dedupe_report(Some("proj"), 0.8).is_err(), "dedupe report");
         assert!(db.dedupe_report(None, 0.8).is_err(), "dedupe report, every project");
