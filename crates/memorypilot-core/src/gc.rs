@@ -228,6 +228,26 @@ pub fn capsule_summary(contents: &[String], kinds: &[String], project: Option<&s
     )
 }
 
+const TURN_ROLES: &[&str] = &["user:", "assistant:", "human:"];
+const ROLE_TAGS: &[&str] = &[
+    "\"role\":\"user\"",
+    "\"role\":\"assistant\"",
+    "<user_query>",
+];
+
+/// Whether a lowercased text is laid out as a conversation: it opens on a
+/// speaker, has two lines that do, or carries the role markers of an
+/// exported one. A tool or a word it merely names ("cursor",
+/// "conversation") says nothing about its shape.
+fn has_transcript_structure(lower: &str) -> bool {
+    let opens_a_turn = |line: &str| TURN_ROLES.iter().any(|role| line.trim_start().starts_with(role));
+    if opens_a_turn(lower) || lower.lines().filter(|line| opens_a_turn(line)).count() >= 2 {
+        return true;
+    }
+    let compact: String = lower.chars().filter(|character| !character.is_whitespace()).collect();
+    ROLE_TAGS.iter().any(|tag| compact.contains(tag))
+}
+
 /// Estimate importance of content based on heuristic patterns.
 /// Returns (importance 1-5, inferred_kind). What a text looks like never
 /// dates a memory: an expiry is the caller's to give.
@@ -240,11 +260,7 @@ pub fn auto_classify(content: &str) -> (i32, &'static str) {
     // in recall. Only a memory sent as a credential goes to the vault.
 
     // Conversation chunks are useful for retrieval, but should not crowd durable facts.
-    let corpus = crate::graph::analyze_corpus(content, None);
-    if corpus.origin == "ai_transcript"
-        || lower.trim_start().starts_with("user:")
-        || lower.trim_start().starts_with("assistant:")
-    {
+    if has_transcript_structure(&lower) {
         return (2, "transcript");
     }
 
@@ -392,6 +408,29 @@ mod tests {
     fn prose_about_exports_is_not_a_snippet() {
         assert_ne!(auto_classify("Export FEC du mois envoyé au comptable, import bancaire Powens OK.").1, "snippet");
         assert_eq!(auto_classify("const total = lines.reduce((a, b) => a + b, 0);").1, "snippet");
+    }
+
+    /// A note that cites a path under `~/Cursor`, or the words "conversation"
+    /// or "claude code", was taken for a conversation chunk: kept out of
+    /// the per-message context and of the project section of a recall.
+    #[test]
+    fn a_note_that_names_a_tool_is_not_a_transcript() {
+        for content in [
+            "Le dépôt vit dans ~/Cursor/App/MonApp, la branche main est celle qui est en ligne.",
+            "Nommage retenu pendant la conversation dans Cursor : Claude Code garde les revues.",
+            "ChatGPT conversation export is disabled in the workspace settings.",
+        ] {
+            assert_ne!(auto_classify(content).1, "transcript", "{}", content);
+        }
+        for content in [
+            "user: where is the deploy script?\nassistant: in scripts/release.sh",
+            "Notes of the call.\nHuman: ping\nAssistant: pong",
+            "assistant: the build is green",
+            r#"[{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]"#,
+            "<user_query>how do I deploy</user_query>",
+        ] {
+            assert_eq!(auto_classify(content).1, "transcript", "{}", content);
+        }
     }
 
     #[test]
