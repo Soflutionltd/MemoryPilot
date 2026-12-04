@@ -605,7 +605,7 @@ struct NewMemory {
 pub(crate) fn add(store: &PgStore, body: &[u8], max_memories: u64) -> Result<Response, Failure> {
     let input: NewMemory = parse(body)?;
     let content = non_empty("content", &input.content, MAX_CONTENT_BYTES)?;
-    let (auto_importance, auto_kind, auto_ttl_days) = memorypilot_core::gc::auto_classify(content);
+    let (auto_importance, auto_kind) = memorypilot_core::gc::auto_classify(content);
     let kind = input.kind.as_deref().unwrap_or(auto_kind);
     check_kind(kind)?;
     if let Some(project) = &input.project {
@@ -614,14 +614,11 @@ pub(crate) fn add(store: &PgStore, body: &[u8], max_memories: u64) -> Result<Res
     check_tags(&input.tags)?;
     let importance = input.importance.unwrap_or(auto_importance);
     check_importance(importance)?;
-    let expires_at = match input.expires_at {
-        Some(expires_at) => {
-            check_expiry(&expires_at)?;
-            Some(expires_at)
-        }
-        None => auto_ttl_days
-            .map(|days| (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339()),
-    };
+    // Only the caller dates a memory: the kind inferred from the text never does.
+    if let Some(expires_at) = &input.expires_at {
+        check_expiry(expires_at)?;
+    }
+    let expires_at = input.expires_at;
     if let Some(metadata) = &input.metadata {
         check_metadata(metadata)?;
     }

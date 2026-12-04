@@ -327,17 +327,17 @@ fn bare_tool_definitions() -> Value {
         },
         {
             "name": "add_memory",
-            "description": "Store a new memory with dedup. If near-duplicate exists, merges instead of creating. Kinds: fact, preference, decision, pattern, snippet, bug, credential, todo, note.",
+            "description": "Store a new memory with dedup. If near-duplicate exists, merges instead of creating. Kinds: fact, preference, decision, pattern, snippet, bug, credential, todo, note. Without `kind` or `importance`, both are inferred from the text. A memory never expires unless `expires_at` is given.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "content": { "type": "string", "description": "The memory content" },
-                    "kind": { "type": "string", "enum": VALID_KINDS, "default": "fact" },
+                    "kind": { "type": "string", "enum": VALID_KINDS, "description": "Omitted: inferred from the text (a note about an error becomes a bug, \"need to\" a todo). Give it when you know it." },
                     "project": { "type": ["string","null"], "description": "Project name or null for global" },
                     "tags": { "type": "array", "items": { "type": "string" }, "default": [] },
                     "source": { "type": "string", "description": "Who writes it. Leave it out: the calling agent (claude-code, cursor…) is recorded." },
-                    "importance": { "type": "integer", "minimum": 1, "maximum": 5, "default": 3, "description": "1=trivial, 3=normal, 5=critical" },
-                    "expires_at": { "type": ["string","null"], "description": "ISO date after which memory auto-deletes (e.g. 2025-06-01T00:00:00Z)" },
+                    "importance": { "type": "integer", "minimum": 1, "maximum": 5, "description": "1=trivial, 3=normal, 5=critical. Omitted: inferred from the text." },
+                    "expires_at": { "type": ["string","null"], "description": "ISO date after which memory auto-deletes (e.g. 2027-06-01T00:00:00Z). Omitted: it never expires." },
                     "metadata": { "type": ["object","null"] },
                     "session_id": { "type": ["string","null"] },
                     "thread_id": { "type": ["string","null"] },
@@ -355,12 +355,12 @@ fn bare_tool_definitions() -> Value {
                         "type": "object",
                         "properties": {
                             "content": { "type": "string" },
-                            "kind": { "type": "string", "default": "fact" },
+                            "kind": { "type": "string", "description": "Omitted: inferred from the text." },
                             "project": { "type": ["string","null"] },
                             "tags": { "type": ["array","null"], "items": { "type": "string" } },
                             "source": { "type": "string", "description": "Who writes it. Leave it out: the calling agent (claude-code, cursor…) is recorded." },
-                            "importance": { "type": ["integer","null"] },
-                            "expires_at": { "type": ["string","null"] },
+                            "importance": { "type": ["integer","null"], "description": "Omitted: inferred from the text." },
+                            "expires_at": { "type": ["string","null"], "description": "Omitted: it never expires." },
                             "metadata": { "type": ["object","null"] },
                             "session_id": { "type": ["string","null"] },
                             "thread_id": { "type": ["string","null"] },
@@ -1504,7 +1504,7 @@ fn handle_add(db: &Database, args: &Value) -> Value {
     };
 
     // Auto-classify when kind or importance not explicitly provided
-    let (auto_imp, auto_kind, auto_ttl) = crate::gc::auto_classify(content);
+    let (auto_imp, auto_kind) = crate::gc::auto_classify(content);
     let user_kind = args.get("kind").and_then(|v| v.as_str());
     let kind = user_kind.unwrap_or(auto_kind);
     if !VALID_KINDS.contains(&kind) {
@@ -1530,19 +1530,8 @@ fn handle_add(db: &Database, args: &Value) -> Value {
         .and_then(|v| v.as_i64())
         .map(|v| v as i32)
         .unwrap_or(auto_imp);
-    let expires_at_owned: Option<String> = args
-        .get("expires_at")
-        .and_then(|v| v.as_str())
-        .map(String::from)
-        .or_else(|| {
-            // The automatic expiry belongs to the automatic kind: a kind the
-            // caller chose (a decision, a fact) is not dated by what the text
-            // looks like.
-            auto_ttl
-                .filter(|_| user_kind.is_none())
-                .map(|days| (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339())
-        });
-    let expires_at = expires_at_owned.as_deref();
+    // Only the caller dates a memory: the kind inferred from the text never does.
+    let expires_at = args.get("expires_at").and_then(|v| v.as_str());
     let metadata = args.get("metadata").filter(|v| !v.is_null());
     // "This never happened" is kept as an unconfirmed claim, not as a fact.
     let claim_metadata = crate::db::metadata_for_claim(kind, content, metadata);
@@ -1606,12 +1595,9 @@ fn handle_add_bulk(db: &Database, args: &Value) -> Value {
         if let Some(metadata) = crate::active_session::with_origin(item.metadata.as_ref(), conversation.as_deref(), chrono::Utc::now()) {
             item.metadata = Some(metadata);
         }
-        let (auto_imp, auto_kind, auto_ttl) = crate::gc::auto_classify(&item.content);
+        let (auto_imp, auto_kind) = crate::gc::auto_classify(&item.content);
         if raw.get("kind").and_then(|v| v.as_str()).is_none() {
             item.kind = auto_kind.to_string();
-            if item.expires_at.is_none() {
-                item.expires_at = auto_ttl.map(|days| (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339());
-            }
         }
         if let Some(expires_at) = &item.expires_at {
             match crate::db::normalize_expiry(expires_at) {
@@ -3234,11 +3220,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");
         let db = Database::open_at(&dir.join("memory.db")).expect("db");
-        // A text that reads like a conversation is classified as a transcript, which expires.
+        // A text that reads like a conversation is classified as a transcript: no kind dates a memory by itself.
         let text = "user: on garde SQLite pour le stockage local, c'est tranché.";
         let automatic = text_of(&handle_tool_call(&db, "add_memory", &json!({ "content": text })));
         assert_eq!(automatic["kind"], "transcript");
-        assert!(automatic["expires_at"].is_string(), "the automatic kind keeps its expiry");
+        assert!(automatic.get("expires_at").is_none_or(|value| value.is_null()), "an automatic kind does not expire by itself either");
         let chosen = text_of(&handle_tool_call(&db, "add_memory", &json!({
             "content": "user: on garde Postgres pour le serveur, c'est tranché.",
             "kind": "decision"
@@ -3251,6 +3237,39 @@ mod tests {
             "expires_at": "2030-01-01T00:00:00Z"
         })));
         assert_eq!(dated["expires_at"], "2030-01-01T00:00:00Z", "an expiry the caller gave is kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A memory written without `kind` was dated by what its text looked
+    /// like (a bug: 90 days, a todo: 30, a transcript: 180), whatever its
+    /// importance, then removed for good at that date.
+    #[test]
+    fn a_memory_expires_only_when_the_caller_gives_a_date() {
+        let dir = std::env::temp_dir().join(format!("mp-tools-no-auto-expiry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = Database::open_at(&dir.join("memory.db")).expect("db");
+        let no_expiry = |memory: &Value| memory.get("expires_at").is_none_or(|value| value.is_null());
+        let root_cause = text_of(&handle_tool_call(&db, "add_memory", &json!({
+            "content": "Cause racine de l'erreur de mise à jour : le manifeste était lu avant sa signature, corrigé en vérifiant d'abord.",
+            "importance": 5
+        })));
+        assert_eq!(root_cause["kind"], "bug");
+        assert!(no_expiry(&root_cause), "a bug note is kept: {root_cause}");
+        let later = text_of(&handle_tool_call(&db, "add_memory", &json!({
+            "content": "Il faut reprendre l'export comptable après la clôture du trimestre.",
+            "importance": 4
+        })));
+        assert_eq!(later["kind"], "todo");
+        assert!(no_expiry(&later), "a todo is kept: {later}");
+        handle_tool_call(&db, "add_memories", &json!({ "memories": [
+            { "content": "Crash du tableau de bord au chargement des graphiques, reproduit sur Safari." },
+            { "content": "Reste à faire : brancher la facturation sur le nouveau portail client." },
+            { "content": "Note datée par son auteur.", "expires_at": "2030-01-01" }
+        ] }));
+        let (stored, _) = db.list_memories(None, None, None, 50, 0).expect("list");
+        let dated: Vec<&str> = stored.iter().filter(|memory| memory.expires_at.is_some()).map(|memory| memory.content.as_str()).collect();
+        assert_eq!(dated, ["Note datée par son auteur."], "only the date a caller gave is kept");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

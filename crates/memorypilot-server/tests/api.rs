@@ -231,6 +231,56 @@ fn memories_round_trip_through_the_api() {
     );
 }
 
+/// A memory posted without an expiry was dated by what its text looked like
+/// (a bug: 90 days, a todo: 30), even when its kind was given.
+#[test]
+#[ignore = "needs Postgres with pgvector: scripts/test-postgres.sh"]
+fn a_memory_expires_only_when_the_caller_gives_a_date() {
+    let app = app();
+    let no_expiry = |response: &Response| {
+        response.body["memory"]
+            .get("expires_at")
+            .is_none_or(|value| value.is_null())
+    };
+    let inferred = app.send(
+        "POST",
+        "/v1/memories",
+        None,
+        json!({
+            "content": "Root cause of the update error: the manifest was read before its signature, fixed by checking first.",
+            "importance": 5
+        }),
+    );
+    assert_eq!(inferred.status, 201, "{}", inferred.body);
+    assert_eq!(inferred.body["memory"]["kind"], "bug");
+    assert!(no_expiry(&inferred), "{}", inferred.body);
+    let chosen = app.send(
+        "POST",
+        "/v1/memories",
+        None,
+        json!({
+            "content": "We need to keep the export on the old schema until the quarter closes.",
+            "kind": "decision"
+        }),
+    );
+    assert_eq!(chosen.status, 201, "{}", chosen.body);
+    assert!(no_expiry(&chosen), "{}", chosen.body);
+    let dated = app.send(
+        "POST",
+        "/v1/memories",
+        None,
+        json!({ "content": "The launch coupon is valid for one week.", "expires_at": "2030-01-01T00:00:00Z" }),
+    );
+    assert_eq!(dated.status, 201, "{}", dated.body);
+    assert!(
+        dated.body["memory"]["expires_at"]
+            .as_str()
+            .is_some_and(|at| at.starts_with("2030-01-01")),
+        "{}",
+        dated.body
+    );
+}
+
 #[test]
 #[ignore = "needs Postgres with pgvector: scripts/test-postgres.sh"]
 fn key_permissions_are_enforced() {

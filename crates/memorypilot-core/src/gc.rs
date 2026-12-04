@@ -229,8 +229,9 @@ pub fn capsule_summary(contents: &[String], kinds: &[String], project: Option<&s
 }
 
 /// Estimate importance of content based on heuristic patterns.
-/// Returns (importance 1-5, inferred_kind, suggested_ttl_days).
-pub fn auto_classify(content: &str) -> (i32, &'static str, Option<i64>) {
+/// Returns (importance 1-5, inferred_kind). What a text looks like never
+/// dates a memory: an expiry is the caller's to give.
+pub fn auto_classify(content: &str) -> (i32, &'static str) {
     let lower = content.to_lowercase();
     let any = |terms: &[&str]| terms.iter().any(|term| has_term(&lower, term));
 
@@ -244,14 +245,14 @@ pub fn auto_classify(content: &str) -> (i32, &'static str, Option<i64>) {
         || lower.trim_start().starts_with("user:")
         || lower.trim_start().starts_with("assistant:")
     {
-        return (2, "transcript", Some(180));
+        return (2, "transcript");
     }
 
     let mentions_stack = has_term(&lower, "stack") && !lower.contains("stack trace");
     if mentions_stack
         || any(&["architecture", "we decided", "on a décidé", "migration", "migrations", "breaking change"])
     {
-        return (5, "architecture", None);
+        return (5, "architecture");
     }
 
     // Resource identifiers are what later sessions look up most.
@@ -259,56 +260,56 @@ pub fn auto_classify(content: &str) -> (i32, &'static str, Option<i64>) {
         "project id", "project_id", "project ref", "app id", "bundle id", "team id", "account id",
         "price id", "bucket", "namespace", "database id", "client id", "org id", "organization id",
     ]) {
-        return (5, "fact", None);
+        return (5, "fact");
     }
 
     if any(&[
         "decided", "decision", "décision", "décidé", "décidée", "convention", "approach", "design pattern",
         "choix", "tranché",
     ]) {
-        return (4, "decision", None);
+        return (4, "decision");
     }
 
     if any(&[
         "prefer", "prefers", "always use", "never use", "préfère", "préférence", "toujours utiliser",
         "jamais utiliser", "i like", "j'aime",
     ]) {
-        return (4, "preference", None);
+        return (4, "preference");
     }
 
     if any(&[
         "pattern", "patterns", "best practice", "rule", "rules", "règle", "règles", "standard", "guideline",
         "guidelines",
     ]) {
-        return (4, "pattern", None);
+        return (4, "pattern");
     }
 
-    // Bug (importance 3, TTL 90 days — bugs get fixed)
+    // Bug (importance 3)
     if any(&[
         "bug", "bugs", "error", "errors", "erreur", "erreurs", "fix", "fixed", "fixes", "corrigé", "corrigée",
         "correctif", "crash", "crashes", "plantage", "broken", "exception", "stack trace", "régression",
     ]) {
-        return (3, "bug", Some(90));
+        return (3, "bug");
     }
 
-    // Todo (importance 2, TTL 30 days)
+    // Todo (importance 2)
     if any(&["todo", "à faire", "task", "tasks", "implement", "need to", "il faut", "should add", "reste à"]) {
-        return (2, "todo", Some(30));
+        return (2, "todo");
     }
 
     if looks_like_code(content) {
-        return (2, "snippet", None);
+        return (2, "snippet");
     }
 
     if any(&[
         "shipped", "deployed", "launched", "released", "milestone", "livré", "livrée", "déployé", "déployée",
         "mis en production", "mise en production", "v1", "v2",
     ]) {
-        return (4, "milestone", None);
+        return (4, "milestone");
     }
 
     // Default: fact, importance 3
-    (3, "fact", None)
+    (3, "fact")
 }
 
 /// `term` appears as whole words ("fix" in "a fix", not in "prefix").

@@ -27,7 +27,7 @@
 
 ## Why
 
-AI coding assistants forget everything between sessions. MemoryPilot gives them persistent, searchable memory with project awareness, semantic understanding, and automatic knowledge organization. A compact recall format (about 3x shorter) and memory capsules (old, low-importance memories folded into summaries 5 to 10 times shorter) keep the context small. Every memory is auto-classified with the right importance, kind, and TTL on insert. The database compacts itself automatically — zero maintenance.
+AI coding assistants forget everything between sessions. MemoryPilot gives them persistent, searchable memory with project awareness, semantic understanding, and automatic knowledge organization. A compact recall format (about 3x shorter) and memory capsules (old, low-importance memories folded into summaries 5 to 10 times shorter) keep the context small. Every memory is auto-classified with the right importance and kind on insert. The database compacts itself automatically — zero maintenance.
 
 <table align="center" width="100%">
   <tr>
@@ -432,7 +432,7 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 | Code-aware chunking | Tree-sitter Rust/Python/TS/TSX/JS/Go/Java/Kotlin/Swift + Svelte script extraction | Tree-sitter code chunking | No | No | No |
 | Chunked RAG | Transcript auto-chunking + auto-distillation (8 types) | Conversation chunking by exchange | Session replay + JSONL import | No | LLM-based summarisation |
 | Compression | AAAK (about 3x) + Memory Capsules (5-10x on aged memories) | AAAK dialect (experimental, regresses recall to 84.2%) | 4-tier consolidation + decay | No | No |
-| Auto-Classification | Zero-shot kind/importance/TTL on insert | No | Pattern-based via hooks | No | LLM-classified entities |
+| Auto-Classification | Zero-shot kind/importance on insert | No | Pattern-based via hooks | No | LLM-classified entities |
 | Auto-Compaction | GC triggers automatically at 500+ memories | No | Lifecycle decay + auto-forget | No | Manual |
 | Memory Capsules | Compress old memories into dense summaries | No | Tier-based consolidation | No | No |
 | Memory Pinning | Pin critical memories — always in recall, GC-proof | No | No | No | No |
@@ -529,15 +529,15 @@ Old, low-importance memories are scored for cleanup candidacy. Groups of related
 
 Every memory is automatically classified on insert when the caller doesn't specify kind or importance. Pattern-based heuristics detect:
 
-- **Credentials** (API keys, secrets) → importance 5, no TTL
+- **Credentials** (API keys, secrets) → importance 5
 - **Architecture decisions** → importance 5
 - **Preferences/patterns** → importance 4
-- **Bugs** → importance 3, TTL 90 days
-- **TODOs** → importance 2, TTL 30 days
+- **Bugs** → importance 3
+- **TODOs** → importance 2
 - **Code snippets** → importance 2
 - **Milestones** → importance 4
 
-No LLM needed — pure regex + keyword heuristics. The AI can still override by passing explicit `kind` and `importance`.
+No LLM needed — pure regex + keyword heuristics. The AI can still override by passing explicit `kind` and `importance`. Classification never dates a memory: it expires only when the caller passes `expires_at`.
 
 ### 9. Project Brain
 
@@ -568,7 +568,7 @@ Every release is described in the [changelog](CHANGELOG.md), newest first.
 
 | Tool | Description |
 |------|-------------|
-| `add_memory` | Store with lazy embedding, auto-dedup (hash exact + Jaccard 85%), auto entity extraction, auto graph linking, **auto-classification** (kind, importance, TTL inferred from content). |
+| `add_memory` | Store with lazy embedding, auto-dedup (hash exact + Jaccard 85%), auto entity extraction, auto graph linking, **auto-classification** (kind and importance inferred from content; nothing expires unless `expires_at` is given). |
 | `add_memories` | Bulk add multiple memories in one call with per-item dedup. |
 | `add_transcript` | Store a long transcript as chunked archive, auto-distill structured memories (`decision`, `preference`, `todo`, `bug`, `milestone`, `problem`, `note`). |
 | `ingest_session` | Ingest local Claude/Cursor/session transcripts into the same MemoryPilot MCP. Defaults to `distill_only=true`, so only high-value memories are indexed. |
@@ -804,7 +804,7 @@ config             — key/value store
 - **Confidence gate**: skips rerank when the top-1 RRF score is already ≥ 25 % above top-3 (latent path; active when force-rerank is enabled)
 - **Auto-compaction**: GC triggers automatically when memory count > 500, debounced to once per 5 minutes
 - **Memory capsules**: old low-importance memories compressed into ~100-200 token summaries (5-10x savings)
-- **Zero-shot auto-classification**: pattern-based heuristics assign kind, importance, and TTL on insert without LLM
+- **Zero-shot auto-classification**: pattern-based heuristics assign kind and importance on insert without LLM
 
 ## Fast Local Development
 
