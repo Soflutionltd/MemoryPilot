@@ -960,7 +960,7 @@ fn another_tenant_reads_and_changes_nothing() {
     assert!(intruder.project_entities("acme", &["tech"], 10).is_empty());
     assert!(intruder.recent_project_contents("acme", 7, 10).expect("recent contents").is_empty());
     assert!(intruder
-        .important_memories(1, 10)
+        .important_memories(1, Some("acme"), 10)
         .expect("important")
         .is_empty());
     assert!(intruder.pinned_memories().expect("pinned").is_empty());

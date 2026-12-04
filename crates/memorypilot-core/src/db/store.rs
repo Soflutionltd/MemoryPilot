@@ -149,9 +149,10 @@ pub trait RecallStore {
     /// last `days` days, newest first.
     fn recent_project_contents(&self, project: &str, days: u32, limit: usize) -> Result<Vec<String>, String>;
 
-    /// Unexpired memories of importance `min_importance` or more, most
-    /// important then most recent first.
-    fn important_memories(&self, min_importance: i32, limit: usize) -> Result<Vec<Memory>, String>;
+    /// Unexpired memories of importance `min_importance` or more, of
+    /// `project` and of no project (of no project only when none is given),
+    /// most important then most recent first.
+    fn important_memories(&self, min_importance: i32, project: Option<&str>, limit: usize) -> Result<Vec<Memory>, String>;
 
     /// Memories tagged pinned, most important then most recent first.
     fn pinned_memories(&self) -> Result<Vec<Memory>, String>;

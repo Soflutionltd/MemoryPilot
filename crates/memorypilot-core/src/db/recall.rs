@@ -141,6 +141,22 @@ impl Database {
 
     // ─── AAAK-STYLE COMPRESSION ─────────────────────────
 
+    /// What a memory takes of the recall budget: the text the answer
+    /// prints, which a compact line cuts at [`COMPACT_LINE_BYTES`].
+    fn recall_cost(content: &str, compact: bool) -> usize {
+        if compact {
+            content.len().min(COMPACT_LINE_BYTES)
+        } else {
+            content.len()
+        }
+    }
+
+    /// A skill MemoryPilot extracted from the conversations by itself: a
+    /// search finds it, a recall does not put it forward.
+    fn is_extracted_skill(memory: &Memory) -> bool {
+        memory.kind == "skill" && memory.tags.iter().any(|tag| tag == "auto")
+    }
+
     pub(super) fn compress_memory(mem: &Memory) -> String {
         let kind_short = match mem.kind.as_str() {
             "decision" => "DEC",
@@ -506,11 +522,11 @@ impl Database {
             ($id:expr, $content:expr) => {{
                 if seen_ids.contains($id) {
                     false
-                } else if used_chars + $content.len() > TOKEN_BUDGET_CHARS {
+                } else if used_chars + Self::recall_cost($content, compact) > TOKEN_BUDGET_CHARS {
                     false
                 } else {
                     seen_ids.insert($id.to_string());
-                    used_chars += $content.len();
+                    used_chars += Self::recall_cost($content, compact);
                     true
                 }
             }};
@@ -543,9 +559,10 @@ impl Database {
         let critical: Vec<Memory> = {
             let has_contextual_hint = !hint_terms.is_empty();
             let mut candidates: Vec<(i32, Memory)> = self
-                .important_memories(4, 30)?
+                .important_memories(4, proj_ref, 30)?
                 .into_iter()
                 .filter(|memory| Self::should_include_in_context(memory, mode))
+                .filter(|memory| !Self::is_extracted_skill(memory))
                 .map(|memory| {
                     let lowered_content = memory.content.to_ascii_lowercase();
                     let tag_text = memory.tags.join(" ").to_ascii_lowercase();
@@ -635,6 +652,7 @@ impl Database {
             let filtered: Vec<Memory> = all
                 .into_iter()
                 .filter(|memory| Self::should_include_in_context(memory, mode))
+                .filter(|memory| !Self::is_extracted_skill(memory))
                 .filter(|m| budget_check!(&m.id, &m.content))
                 .collect();
             (filtered, total)
@@ -795,10 +813,11 @@ impl Database {
         // Ids of the memories this recall shows, so the caller can leave out
         // what it would repeat (episode lines). Internal: `recall` callers
         // strip it before answering the agent.
-        let mut memory_ids: Vec<&str> = hint_results
+        let memory_ids: Vec<&str> = hint_results
             .iter()
             .map(|r| &r.memory)
             .chain(&critical)
+            .chain(&pinned_memories)
             .chain(&scope_memories)
             .chain(&proj_memories)
             .chain(&prefs)
@@ -836,6 +855,12 @@ impl Database {
                 lines.push(format!(
                     "--- critical ---\n{}",
                     Self::compress_memories(&critical)
+                ));
+            }
+            if !pinned_memories.is_empty() {
+                lines.push(format!(
+                    "--- pinned ---\n{}",
+                    Self::compress_memories(&pinned_memories)
                 ));
             }
             let hint_mems: Vec<Memory> = hint_results.iter().map(|r| r.memory.clone()).collect();
@@ -916,7 +941,6 @@ impl Database {
             }));
         }
 
-        memory_ids.extend(pinned_memories.iter().map(|m| m.id.as_str()));
         let mut response = serde_json::json!({
             "memory_ids": memory_ids,
             "status": "recalled",

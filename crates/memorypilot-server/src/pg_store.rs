@@ -1630,16 +1630,17 @@ impl RecallStore for PgStore {
             .map_err(|e| format!("Recent project contents: {}", e))
     }
 
-    fn important_memories(&self, min_importance: i32, limit: usize) -> Result<Vec<Memory>, String> {
+    fn important_memories(&self, min_importance: i32, project: Option<&str>, limit: usize) -> Result<Vec<Memory>, String> {
         self.memories(
             &format!(
-                "SELECT {} FROM memories m WHERE {} AND m.importance >= $4 AND (m.expires_at IS NULL OR m.expires_at > now())
+                "SELECT {} FROM memories m WHERE {} AND m.importance >= $4 AND (m.project IS NULL OR m.project = $5)
+                 AND (m.expires_at IS NULL OR m.expires_at > now())
                  ORDER BY m.importance DESC, m.updated_at DESC LIMIT {}",
                 COLUMNS,
                 visible("m"),
                 limit
             ),
-            vec![Box::new(min_importance)],
+            vec![Box::new(min_importance), Box::new(project.map(str::to_string))],
         )
         .map_err(|e| format!("Recall critical: {}", e))
     }

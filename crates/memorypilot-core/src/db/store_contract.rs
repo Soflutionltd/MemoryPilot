@@ -122,7 +122,7 @@ pub fn assert_recall_store_contract<S: MemoryStore + RecallStore>(store: &S) {
         .collect();
     assert_eq!(only, vec!["r-other"]);
 
-    assert_eq!(store.important_memories(4, 10).expect("important").iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["r-critical"]);
+    assert_eq!(store.important_memories(4, Some("acme"), 10).expect("important").iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["r-critical"]);
     assert_eq!(store.pinned_memories().expect("pinned").iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["r-pinned"]);
     assert_eq!(store.memory_count(None), 3);
     assert_eq!(store.memory_count(Some("fact")), 1);

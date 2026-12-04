@@ -904,6 +904,54 @@ fn episodes_are_searched_by_words_without_the_model() {
     cleanup(&path);
 }
 
+/// The recall that opens a session showed three cut lines: its budget
+/// counted whole texts, its critical memories were the 30 latest of every
+/// project, a pinned memory was not printed and an extracted skill led.
+#[test]
+fn a_recall_shows_what_matters_for_the_project() {
+    let path = temp_db_path("recall-project");
+    {
+        let db = Database::open_at(&path).expect("db");
+        let scope = MemoryScope::default();
+        let add = |content: &str, kind: &str, project: Option<&str>, tags: &[&str], importance: i32| {
+            let tags: Vec<String> = tags.iter().map(|tag| tag.to_string()).collect();
+            db.add_memory(&crate::db::NewMemory { content, kind, project, tags: &tags, source: "test", importance, expires_at: None, metadata: None, scope: &scope })
+                .expect("add")
+                .0
+        };
+        let distinct = |label: &str, index: usize, words: usize| {
+            (0..words).map(|word| format!("{label}{index}x{word}")).collect::<Vec<_>>().join(" ")
+        };
+        add("Les factures de MonApp sont numérotées par exercice comptable.", "decision", Some("monapp"), &[], 5);
+        for index in 0..35 {
+            add(&format!("ailleurs {}", distinct("reglage", index, 8)), "fact", Some("autre"), &[], 5);
+        }
+        for index in 0..8 {
+            add(&format!("longue-note {}", distinct("detail", index, 110)), "note", Some("monapp"), &[], 3);
+        }
+        let pinned = add("Les montants sont toujours affichés hors taxes.", "preference", None, &["pinned"], 3);
+        add("Quand l'utiliser : binaire, local, build, base.", "skill", Some("monapp"), &["skill", "auto"], 4);
+
+        let recalled = |project: Option<&str>, compact: bool| {
+            db.recall(&crate::db::RecallRequest { project, working_dir: None, hints: None, mode: super::RecallMode::Safe, explain: false, compact, scope: &scope }).expect("recall")
+        };
+        let full = recalled(Some("monapp"), false);
+        let critical = full["critical_memories"].to_string();
+        assert!(critical.contains("numérotées par exercice"), "the project's own critical memory is recalled: {critical}");
+
+        let compact = recalled(Some("monapp"), true);
+        let text = compact["compact"].as_str().expect("compact");
+        assert_eq!(text.matches("longue-note").count(), 8, "a cut line costs what it prints:\n{text}");
+        assert!(text.contains("--- pinned ---") && text.contains("hors taxes"), "{text}");
+        assert!(compact["memory_ids"].as_array().expect("ids").iter().any(|id| id == pinned.id.as_str()));
+        assert!(!text.contains("Quand l'utiliser"), "an extracted skill is found by a search, not recalled:\n{text}");
+
+        let nowhere = recalled(None, false)["critical_memories"].to_string();
+        assert!(!nowhere.contains("ailleurs"), "no project opened: no other project's memory: {nowhere}");
+    }
+    cleanup(&path);
+}
+
 /// A near-duplicate of a memory hidden as superseded was merged into it:
 /// the add answered "merged" and stayed out of every search.
 #[test]
@@ -1034,7 +1082,7 @@ fn expiries_are_checked_stored_in_utc_and_compared_as_dates() {
                 )
                 .expect("legacy row");
         }
-        let important: Vec<String> = db.important_memories(5, 50).expect("important").into_iter().map(|m| m.id).collect();
+        let important: Vec<String> = db.important_memories(5, Some("proj"), 50).expect("important").into_iter().map(|m| m.id).collect();
         assert!(!important.iter().any(|id| id.starts_with("legacy-")), "expired rows are not recalled: {important:?}");
         assert!(important.contains(&day.id) && important.contains(&offset.id));
         assert_eq!(db.remove_expired().expect("cleanup"), 2, "both expired rows are removed");
@@ -1090,7 +1138,7 @@ fn store_reads_report_failing_rows_instead_of_dropping_them() {
         assert!(db.recent_memories(Some("proj"), 10).is_err());
         assert!(db.recent_memories(None, 10).is_err());
         assert!(db.recent_project_contents("proj", 7, 10).is_err());
-        assert!(db.important_memories(1, 10).is_err());
+        assert!(db.important_memories(1, None, 10).is_err());
         assert!(db.pinned_memories().is_err());
     }
     cleanup(&path);
