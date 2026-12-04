@@ -2,6 +2,17 @@
 
 What changed for users, newest first. Versions before 4.9 are on the [releases page](https://github.com/Soflutionltd/MemoryPilot/releases).
 
+## Unreleased
+What MemoryPilot keeps, drops and shows, after an audit of the lifecycle of a memory.
+
+- **A memory expires only when its caller gives a date**: `todo`, `bug`, `problem`, `transcript` and `milestone` memories written without `expires_at` used to get 30 to 180 days by themselves, and were then deleted. Nothing is dated by its kind any more.
+- **An expired memory is archived, not deleted**: it leaves searches and recalls, and `restore_memory` brings it back for 90 days (a credential is still removed for good). A search or a list hides an expired memory without removing it; the removal runs on writes. `recall` lists what expires within 14 days.
+- **`bulk_delete` is safe**: the project `global` (or `none`, `null`) used to leave no filter and delete every memory of every project. It now means the memories of no project, a call without a filter is refused, and a first call only reports the count: the deletion needs `confirm` set to that count. What it deletes goes to the archive for 90 days.
+- **A note that names a tool is no longer a transcript**: a memory containing `cursor`, `conversation` or `claude code` was classified `transcript`, so kept out of recalls and of the per-message context. Only a text laid out as a conversation is one.
+- **A re-add no longer changes a memory's kind**: `add_memory`, `add_memories` and the server API replace the kind and expiry of a near-duplicate only when the caller sends `kind`. A superseded memory no longer takes a new add. A consolidation keeps an expiry only when every folded memory had one, and leaves facts of importance 4 or 5 alone.
+- **The per-message hook waits less**: a prompt written by a machine (sub-agent report, session or CI event, compaction summary) is no longer searched; the rerank gets 1.5 s there, and a spent budget keeps the candidates already scored instead of dropping them all.
+- **A session recall shows more of what matters**: its budget counts the 200 bytes a line prints (it counted whole texts, so three lines used it up), its critical memories are the project's own and the global ones (never another project's), pinned memories are printed in compact mode, and extracted skills no longer lead it.
+
 ## 4.20.0 (2026-12-02)
 - **Rules, skills and plugins moved to McpHub**: MemoryPilot no longer creates, wires or updates `~/.MemoryPilot/agents`. Gone: `--setup-agents`, `--sync-agents`, `--uninstall-agents`, `--update-plugins`, `--add-skill`, `--update-skills`, `--auto-update`, `--rollback-update` (each now says so and exits), the background sync at session start, the MCP tools `list_agent_skills` and `get_agent_skill`, and the rules and skills step of `install.sh`. Your folder and the links already placed in your tools are left as they are; [McpHub](https://github.com/Soflutionltd/McpHub) takes the folder over with `McpHub agents move` and unwires it with `McpHub agents uninstall`. Learned skills (`list_skills`, `get_skill`, `rate_skill`) are memories and stay.
 - **Fix**: a correction that only removed words from a near-duplicate ("is not enabled" then "is enabled") was taken for a repeat: the old statement stayed and the correction was lost. Only the same text, case and punctuation aside, is a repeat now; anything else replaces the stored text, kept in `previous_versions`.
