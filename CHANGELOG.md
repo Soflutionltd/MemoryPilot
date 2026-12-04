@@ -2,7 +2,7 @@
 
 What changed for users, newest first. Versions before 4.9 are on the [releases page](https://github.com/Soflutionltd/MemoryPilot/releases).
 
-## Unreleased
+## 4.21.0 (2026-12-04)
 What MemoryPilot keeps, drops and shows, after an audit of the lifecycle of a memory.
 
 - **A memory expires only when its caller gives a date**: a memory written without `kind` and classified `todo`, `bug` or `transcript` used to get 30, 90 or 180 days by itself, and was then deleted. Nothing is dated by its kind any more.
