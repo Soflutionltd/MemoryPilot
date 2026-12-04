@@ -223,7 +223,9 @@ impl MemoryStore for Database {
         limit: usize,
         offset: usize,
     ) -> Result<(Vec<Memory>, i64), String> {
-        let mut conditions: Vec<String> = Vec::new();
+        // A listing removes nothing: an expired memory is only left out.
+        let mut conditions: Vec<String> =
+            vec!["(expires_at IS NULL OR ifnull(julianday(expires_at) > julianday('now'), 1))".to_string()];
         let mut param_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
 
         if let Some(p) = project {
@@ -239,11 +241,7 @@ impl MemoryStore for Database {
             param_values.push(Box::new(ek.to_string()));
         }
 
-        let where_clause = if conditions.is_empty() {
-            String::new()
-        } else {
-            format!(" WHERE {}", conditions.join(" AND "))
-        };
+        let where_clause = format!(" WHERE {}", conditions.join(" AND "));
 
         let count_sql = format!("SELECT COUNT(*) FROM memories{}", where_clause);
         let param_refs: Vec<&dyn rusqlite::types::ToSql> =

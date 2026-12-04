@@ -8,7 +8,8 @@
 use std::collections::HashMap;
 
 use memorypilot_core::db::{
-    add_memory_to, hybrid_search, update_memory_in, AddMode, Memory, MemoryScope, MemoryStore, MEMORY_KINDS,
+    add_memory_to, hybrid_search, update_memory_in, AddMode, Memory, MemoryScope, MemoryStore, RecallStore,
+    MEMORY_KINDS,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -632,6 +633,8 @@ pub(crate) fn add(store: &PgStore, body: &[u8], max_memories: u64) -> Result<Res
             ),
         ));
     }
+    // Expired memories are dropped on a write: a search only leaves them out.
+    store.expire_memories();
     let outcome = add_memory_to(
         store,
         None,

@@ -799,8 +799,13 @@ fn the_search_pipeline_runs_on_postgres() {
         "expired memories never surface"
     );
     assert!(
+        store.fetch_memory("expired").expect("fetch").is_some(),
+        "a search removes nothing"
+    );
+    store.expire_memories();
+    assert!(
         store.fetch_memory("expired").expect("fetch").is_none(),
-        "and are dropped"
+        "and are dropped on a write"
     );
     assert!(
         store

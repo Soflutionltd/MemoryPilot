@@ -288,7 +288,6 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
         t.fts_variants = fts_variants.len();
     }
 
-    store.expire_memories();
     crate::stages::note("memory preparation", search_start.elapsed());
 
     let embed_start = std::time::Instant::now();
@@ -474,6 +473,10 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
         t.kg_expansion_terms = kg_expansion.len();
     }
     let fusion_start = std::time::Instant::now();
+
+    // A search removes nothing: an expired memory waits for the next
+    // cleanup (a write, the GC) and is only left out here.
+    all_memories.retain(|_, memory| !memories::is_expired(memory, now));
 
     // 3. RRF Fusion
     let mut rrf_scores: Vec<(String, f64)> = Vec::new();
@@ -838,7 +841,8 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
 
     // Superseded memories (replaced by a newer one) stay readable by id
     // but never surface in search.
-    results.retain(|r| !supersede::is_superseded(&r.memory.tags));
+    // An expired one may still come in through the graph lane.
+    results.retain(|r| !supersede::is_superseded(&r.memory.tags) && !memories::is_expired(&r.memory, now));
 
     // Finalist vectors: one small IN query (≤ ~34 ids). They feed the
     // MMR redundancy term and the confidence cosine.

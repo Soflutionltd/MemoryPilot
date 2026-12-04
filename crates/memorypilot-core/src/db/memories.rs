@@ -103,6 +103,10 @@ impl Database {
 
     fn add_memory_in(&self, explicit_id: Option<&str>, memory: &NewMemory, mode: AddMode) -> Result<(Memory, bool), String> {
         let NewMemory { content, kind, project, tags, source, importance, expires_at, metadata, scope } = *memory;
+        // Expired memories are archived on a write, never on a read.
+        if let Err(error) = self.cleanup_expired() {
+            eprintln!("[MemoryPilot] Expired memories not archived: {}", error);
+        }
         let outcome = add_memory_to(
             self, explicit_id, content, kind, project, tags, source, importance, expires_at, metadata, scope, mode,
         )?;
@@ -354,7 +358,6 @@ impl Database {
         limit: usize,
         offset: usize,
     ) -> Result<(Vec<Memory>, i64), String> {
-        let _ = self.cleanup_expired();
         let canonical_project = Self::canonical_project(project);
         self.list_memory_rows(canonical_project.as_deref(), kind, exclude_kind, limit, offset)
     }
@@ -537,7 +540,7 @@ fn with_previous_version(metadata: Option<serde_json::Value>, existing: &Memory)
 /// Whether the memory's expiry is past at `now`. A stored expiry that
 /// does not parse (written before expiries were checked) does not expire,
 /// as in the SQL filters.
-fn is_expired(memory: &Memory, now: chrono::DateTime<Utc>) -> bool {
+pub(super) fn is_expired(memory: &Memory, now: chrono::DateTime<Utc>) -> bool {
     let Some(expires_at) = memory.expires_at.as_deref() else {
         return false;
     };

@@ -162,7 +162,8 @@ pub trait RecallStore {
     /// Number of known projects.
     fn project_count(&self) -> i64;
 
-    /// Drops expired memories before a search. A store may throttle it.
+    /// Drops expired memories. Called on a write, never on a read (a
+    /// search only leaves them out). A store may throttle it.
     fn expire_memories(&self);
 
     /// Counts one access for each memory a search returned. A store may

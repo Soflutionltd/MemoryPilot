@@ -518,6 +518,32 @@ fn an_expired_memory_is_archived_and_can_be_restored() {
     cleanup(&path);
 }
 
+/// A search or a listing removed expired memories on its way, though both
+/// are announced as reads. They now leave the expired memory where it is
+/// and do not show it.
+#[test]
+fn a_read_hides_an_expired_memory_without_removing_it() {
+    let path = temp_db_path("expired-hidden");
+    {
+        let db = Database::open_at(&path).expect("db");
+        let (gone, _) = add(&db, "The launch coupon SPRING is valid for one week", "fact", "proj");
+        let (kept, _) = add(&db, "The coupon field of an invoice accepts twenty characters", "fact", "proj");
+        db.conn
+            .execute("UPDATE memories SET expires_at='2020-01-01T00:00:00+00:00' WHERE id=?1", rusqlite::params![gone.id])
+            .unwrap();
+
+        let found: Vec<String> = db.search("launch coupon", 10, None, None, None, None).expect("search").into_iter().map(|hit| hit.memory.id).collect();
+        assert!(!found.contains(&gone.id), "an expired memory surfaced in search");
+        assert!(found.contains(&kept.id));
+        let (listed, total) = db.list_memories(Some("proj"), None, None, 10, 0).expect("list");
+        assert_eq!(listed.iter().map(|memory| memory.id.as_str()).collect::<Vec<_>>(), [kept.id.as_str()]);
+        assert_eq!(total, 1);
+        let stored: i64 = db.conn.query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0)).unwrap();
+        assert_eq!(stored, 2, "a read removed the expired memory");
+    }
+    cleanup(&path);
+}
+
 /// A database opened by this version after an older one: the archive table
 /// gains its `expires_at` column, and what it held is still restored.
 #[test]
