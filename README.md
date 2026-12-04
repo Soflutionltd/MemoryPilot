@@ -687,7 +687,7 @@ MemoryPilot --help                   # Show help
 | `MEMORYPILOT_CROSS_RERANK` | `adaptive` | `1`/`always` to force rerank on every query, `0`/`off` to disable. Adaptive rerank fires on hard / non-English queries. |
 | `MEMORYPILOT_CROSS_RERANK_TOP_K` | `12` | Number of candidates the cross-encoder rescores. |
 | `MEMORYPILOT_CROSS_RERANK_WEIGHT` | `1.0` | Fusion weight given to the cross-encoder score against the RRF score, bounded to 0-1. At `1.0` the reranked candidates are ordered by the cross-encoder alone. Measured with multilingual-reranker-small (Apple M2 Max): `--benchmark-fr` R@1 98.2% at 1.0 and 96.3% at 0.6. |
-| `MEMORYPILOT_RERANK_BUDGET_MS` | `4000` | Time one rerank may take. The first 12 candidates are scored first; once the budget is spent the rerank narrows to them, or, if even those are not done, the search keeps its order without rerank. `0` removes the limit. |
+| `MEMORYPILOT_RERANK_BUDGET_MS` | `4000` | Time one rerank may take. The first 12 candidates are scored first; once the budget is spent the rerank narrows to the candidates scored by then, or, if none is, the search keeps its order without rerank. `0` removes the limit. The hook that runs on every prompt gives the rerank 1.5 s at most. |
 | `MEMORYPILOT_RELAY` | on | `off` makes a MemoryPilot started by an agent run every call itself, even when the local server runs (see `--service`). |
 | `MEMORYPILOT_RERANK_POOL_SIZE` | `1` | Number of cross-encoder ONNX sessions kept hot. `2` helps only under heavy concurrent load; each extra session costs ~140 MB. |
 | `MEMORYPILOT_EMBED_POOL_SIZE` | `1` | Number of embedding ONNX sessions in the pool. A second jina session adds ~250 MB and only pays off under heavy concurrent writes. |

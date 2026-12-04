@@ -54,6 +54,9 @@ const PROMPT_RELATIVE_SCORE: f64 = 0.6;
 const PROMPT_MIN_WORDS: usize = 4;
 const PROMPT_QUERY_CHARS: usize = 600;
 const PROMPT_SEARCH_LIMIT: usize = 12;
+/// The agent starts only once this hook has answered: the cross-encoder
+/// gets this long, then the search goes on with what it has scored.
+const PROMPT_RERANK_BUDGET: std::time::Duration = std::time::Duration::from_millis(1500);
 /// One file per session: ids of the memories already injected in it.
 const PROMPT_SEEN_DIR: &str = "prompt-injections";
 const INDEX_LOCK_KEY: &str = "index-conversations";
@@ -593,7 +596,10 @@ pub(crate) fn prompt_context_in(db: &Database, payload: &Value) -> Option<String
         return None;
     }
     let project = first_workspace_root(payload).and_then(|dir| db.detect_project(&dir).ok().flatten());
-    let (results, confidence) = match db.search_at(chrono::Utc::now(), &query, PROMPT_SEARCH_LIMIT, None, None, None, None) {
+    let found = memorypilot_core::reranking::with_rerank_budget(PROMPT_RERANK_BUDGET, || {
+        db.search_at(chrono::Utc::now(), &query, PROMPT_SEARCH_LIMIT, None, None, None, None)
+    });
+    let (results, confidence) = match found {
         Ok(found) => found,
         Err(error) => {
             log(&format!("user-prompt: search failed: {}", error));
