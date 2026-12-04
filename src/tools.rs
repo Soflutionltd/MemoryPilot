@@ -889,7 +889,7 @@ fn bare_tool_definitions() -> Value {
         },
         {
             "name": "consolidate_memories",
-            "description": "Fold near-duplicate memories (same project, embedding cosine >= threshold, ephemeral kinds only, never pinned/decisions/credentials) into their newest member: tags, importance, access counts and links are merged, older restatements deleted. Dry-run unless apply=true. Runs automatically once a day at 0.95.",
+            "description": "Fold near-duplicate memories (same project, embedding cosine >= threshold, ephemeral kinds only, never pinned/decisions/credentials nor a fact of importance 4 or 5) into their newest member: tags, importance, access counts and links are merged, older restatements archived. The kept memory expires only if every folded one did. Dry-run unless apply=true. Runs automatically once a day at 0.95.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

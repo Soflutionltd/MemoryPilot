@@ -52,6 +52,10 @@ const EPHEMERAL_KINDS: &[&str] = &[
     "snippet",
 ];
 
+/// A fact of this importance or more is never folded on its own: it is
+/// what the store is trusted to keep word for word.
+const IMPORTANT_FACT: i64 = 4;
+
 struct Candidate {
     id: String,
     project: String,
@@ -61,6 +65,7 @@ struct Candidate {
     access_count: i64,
     created_at: String,
     updated_at: String,
+    expires_at: Option<String>,
     content: String,
     normalized: String,
     vector: Vec<f32>,
@@ -91,10 +96,11 @@ impl Database {
             .collect::<Vec<_>>()
             .join(",");
         let mut sql = format!(
-            "SELECT id, project, kind, tags, importance, access_count, created_at, updated_at, content, embedding
+            "SELECT id, project, kind, tags, importance, access_count, created_at, updated_at, content, embedding, expires_at
              FROM memories
-             WHERE embedding IS NOT NULL AND kind IN ({}) AND tags NOT LIKE '%pinned%'",
-            kinds
+             WHERE embedding IS NOT NULL AND kind IN ({}) AND tags NOT LIKE '%pinned%'
+               AND NOT (kind = 'fact' AND importance >= {})",
+            kinds, IMPORTANT_FACT
         );
         let mut params_values: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
         if let Some(p) = canonical_project.as_deref() {
@@ -120,6 +126,7 @@ impl Database {
                     access_count: row.get(5)?,
                     created_at: row.get(6)?,
                     updated_at: row.get(7)?,
+                    expires_at: row.get(10)?,
                     normalized: Self::normalize(&content),
                     content,
                     vector: crate::embedding::blob_to_vec(&blob),
@@ -225,7 +232,18 @@ impl Database {
         let mut importance = canonical.importance;
         let mut access_count = canonical.access_count;
         let mut created_at = canonical.created_at.clone();
+        // The kept memory expires only if every member did, at the latest
+        // of their dates: one permanent member makes it permanent.
+        let expiry_of = |candidate: &Candidate| {
+            let raw = candidate.expires_at.as_deref()?;
+            chrono::DateTime::parse_from_rfc3339(raw).ok().map(|date| (date, raw.to_string()))
+        };
+        let mut expiry = expiry_of(canonical);
         for duplicate in duplicates {
+            expiry = match (expiry, expiry_of(duplicate)) {
+                (Some(kept), Some(other)) => Some(if other.0 > kept.0 { other } else { kept }),
+                _ => None,
+            };
             for tag in &duplicate.tags {
                 if !tags.contains(tag) {
                     tags.push(tag.clone());
@@ -240,8 +258,8 @@ impl Database {
         let tags_json = serde_json::to_string(&tags).unwrap_or_else(|_| "[]".into());
         self.conn
             .execute(
-                "UPDATE memories SET tags=?1, importance=?2, access_count=?3, created_at=?4 WHERE id=?5",
-                params![tags_json, importance, access_count, created_at, canonical.id],
+                "UPDATE memories SET tags=?1, importance=?2, access_count=?3, created_at=?4, expires_at=?5 WHERE id=?6",
+                params![tags_json, importance, access_count, created_at, expiry.map(|(_, raw)| raw), canonical.id],
             )
             .map_err(|error| format!("consolidate update: {}", error))?;
 
@@ -386,6 +404,7 @@ impl Database {
                     access_count: row.get(5)?,
                     created_at: row.get(6)?,
                     updated_at: row.get(7)?,
+                    expires_at: None,
                     normalized: Self::normalize(&content),
                     content,
                     vector: crate::embedding::blob_to_vec(&blob),
@@ -531,9 +550,9 @@ mod tests {
     fn folds_near_duplicates_into_newest_and_spares_durable_kinds() {
         let (db, dir) = temp_db();
         // Nearly identical vectors for the two status facts and the two decisions.
-        let old = add(&db, "App relancée, process actif PID 339", "fact", &["build"], 3, &[1.0, 0.02, 0.0]);
+        let old = add(&db, "App relancée, process actif PID 339", "fact", &["build"], 2, &[1.0, 0.02, 0.0]);
         std::thread::sleep(std::time::Duration::from_millis(5));
-        let new = add(&db, "App rebuild + relancée, process actif PID 348", "fact", &["pid"], 4, &[1.0, 0.03, 0.0]);
+        let new = add(&db, "App rebuild + relancée, process actif PID 348", "fact", &["pid"], 3, &[1.0, 0.03, 0.0]);
         let other = add(&db, "Le slogan retenu est « Organisez, planifiez »", "fact", &[], 3, &[0.0, 1.0, 0.0]);
         let decision_a = add(&db, "Décision: on garde Turborepo", "decision", &[], 4, &[0.0, 0.0, 1.0]);
         let decision_b = add(&db, "Décision: Turborepo est conservé", "decision", &[], 4, &[0.0, 0.01, 1.0]);
@@ -550,7 +569,7 @@ mod tests {
         assert_eq!(applied["memories_removed"], 1);
         assert!(db.get_memory(&old).unwrap().is_none(), "older duplicate removed");
         let kept = db.get_memory(&new).unwrap().expect("newest kept");
-        assert_eq!(kept.importance, 4);
+        assert_eq!(kept.importance, 3);
         assert!(kept.tags.contains(&"build".to_string()) && kept.tags.contains(&"pid".to_string()));
         assert!(db.get_memory(&decision_a).unwrap().is_some() && db.get_memory(&decision_b).unwrap().is_some());
         assert!(db.get_memory(&other).unwrap().is_some());
@@ -563,6 +582,45 @@ mod tests {
         assert_eq!(again["memories_removed"], 0, "idempotent");
         // Closing writes the ANN index next to the database: close first,
         // or the folder is created again after it is removed.
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The newest member of a cluster was kept as it stood: a dated
+    /// restatement made a permanent memory perishable, and a fact marked
+    /// important was folded like any other.
+    #[test]
+    fn a_fold_never_dates_a_permanent_memory_and_spares_important_facts() {
+        let (db, dir) = temp_db();
+        let set_expiry = |id: &str, expires_at: &str| {
+            db.conn.execute("UPDATE memories SET expires_at=?1 WHERE id=?2", params![expires_at, id]).unwrap();
+        };
+        let permanent = add(&db, "App relancée, process actif PID 339", "note", &[], 3, &[1.0, 0.02, 0.0]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let dated = add(&db, "App rebuild + relancée, process actif PID 348", "bug", &[], 3, &[1.0, 0.03, 0.0]);
+        set_expiry(&dated, "2031-01-01T00:00:00+00:00");
+
+        let early = add(&db, "Worker redémarré, file vidée, lot 12 traité", "todo", &[], 3, &[0.0, 1.0, 0.02]);
+        set_expiry(&early, "2031-03-01T00:00:00+00:00");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let late = add(&db, "Worker redémarré, file vidée, lot 14 traité", "todo", &[], 3, &[0.0, 1.0, 0.03]);
+        set_expiry(&late, "2031-02-01T00:00:00+00:00");
+
+        let important = add(&db, "Le compte de facturation est le compte A7, plan Pro", "fact", &[], 5, &[0.0, 0.02, 1.0]);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let restated = add(&db, "Le compte de facturation est le compte A7, plan Pro annuel", "note", &[], 3, &[0.0, 0.03, 1.0]);
+
+        let applied = db.consolidate_memories(0.95, true, None).unwrap();
+        assert_eq!(applied["memories_removed"], 2);
+        assert!(db.get_memory(&permanent).unwrap().is_none());
+        assert_eq!(db.get_memory(&dated).unwrap().expect("newest kept").expires_at, None, "one member never expired: the kept one does not either");
+        assert!(db.get_memory(&early).unwrap().is_none());
+        assert_eq!(
+            db.get_memory(&late).unwrap().expect("newest kept").expires_at.as_deref(),
+            Some("2031-03-01T00:00:00+00:00"),
+            "every member expired: the latest date is kept"
+        );
+        assert!(db.get_memory(&important).unwrap().is_some() && db.get_memory(&restated).unwrap().is_some(), "an important fact is not folded");
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
     }

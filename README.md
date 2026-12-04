@@ -647,7 +647,7 @@ MemoryPilot no longer manages them: this is now the job of [McpHub](https://gith
 | `bulk_delete` | Delete memories by kind, project, tag, age, or importance, in two calls: the first returns the count and a sample, the second deletes with `confirm` set to that count. `project: "global"` means the memories of no project. Deleted memories stay 90 days in the archive. Never touches pinned memories. |
 | `get_memory_health` | Health report: distribution by kind/project/importance, stale count, orphans, compression potential, DB size. |
 | `dedupe_report` | Find potential duplicates via Jaccard similarity for manual review. |
-| `consolidate_memories` | Fold near-duplicate ephemeral memories (embedding cosine ≥ threshold, same project, never decisions/credentials/pinned) into their newest member — tags, importance, access counts and graph links merged. Dry-run by default, `apply: true` to execute; also runs automatically once a day. |
+| `consolidate_memories` | Fold near-duplicate ephemeral memories (embedding cosine ≥ threshold, same project, never decisions/credentials/pinned nor a fact of importance 4 or 5) into their newest member — tags, importance, access counts and graph links merged; the kept memory expires only if every folded one did. Dry-run by default, `apply: true` to execute; also runs automatically once a day. |
 | `analyze_corpus` | Inspect text without writing memory: origin, platform, agents/personas, and reliable topics. |
 | `benchmark_recall` | Recall quality benchmark with golden scenarios. |
 | `benchmark_search` | Search quality benchmark: R@5, R@10, NDCG@10, cluster coherence, latency. |
