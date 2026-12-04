@@ -544,6 +544,43 @@ fn a_read_hides_an_expired_memory_without_removing_it() {
     cleanup(&path);
 }
 
+/// Nothing warned that a memory was about to leave: the recall of a session
+/// now lists what expires within 14 days, of the project or global.
+#[test]
+fn a_recall_announces_what_expires_soon() {
+    let path = temp_db_path("expiring-soon");
+    {
+        let db = Database::open_at(&path).expect("db");
+        let in_days = |days: i64| (chrono::Utc::now() + chrono::Duration::days(days)).to_rfc3339();
+        let dated = |content: &str, project: Option<&str>, days: i64| {
+            let expiry = in_days(days);
+            db.add_memory(&crate::db::NewMemory { content, kind: "fact", project, tags: &[], source: "test", importance: 5, expires_at: Some(&expiry), metadata: None, scope: &MemoryScope::default() })
+                .expect("add")
+                .0
+        };
+        let soon = dated("The staging certificate is renewed by hand until the migration", Some("proj"), 5);
+        dated("The beta flag stays on for the whole quarter", Some("proj"), 60);
+        dated("The partner sandbox key rotates every Monday", Some("other"), 3);
+        dated("The shared mailbox moves to the new tenant", None, 2);
+        let recalled = |compact: bool| {
+            db.recall(&crate::db::RecallRequest { project: Some("proj"), working_dir: None, hints: None, mode: super::RecallMode::Safe, explain: false, compact, scope: &MemoryScope::default() }).expect("recall")
+        };
+        let compact = recalled(true);
+        let text = compact["compact"].as_str().expect("compact");
+        let section = text.split("--- expiring within 14 days").nth(1).unwrap_or_else(|| panic!("no expiring section in:\n{text}"));
+        let section = section.split("\n---").next().unwrap_or(section);
+        assert!(section.contains("staging certificate") && section.contains("shared mailbox"), "{section}");
+        assert!(!section.contains("beta flag") && !section.contains("partner sandbox"), "{section}");
+        assert!(section.contains(&format!("expires:{}", &soon.expires_at.as_deref().expect("expiry")[..10])), "{section}");
+
+        let full = recalled(false);
+        let listed: Vec<&str> = full["expiring_soon"].as_array().expect("expiring_soon").iter().filter_map(|memory| memory["id"].as_str()).collect();
+        assert_eq!(listed.len(), 2);
+        assert!(listed.contains(&soon.id.as_str()));
+    }
+    cleanup(&path);
+}
+
 /// A database opened by this version after an older one: the archive table
 /// gains its `expires_at` column, and what it held is still restored.
 #[test]

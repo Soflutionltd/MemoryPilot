@@ -8,6 +8,25 @@ use std::collections::{HashMap, HashSet};
 const MEMORY_COLUMNS: &str = "id,content,kind,project,tags,source,importance,expires_at,metadata,created_at,updated_at,last_accessed_at,access_count";
 
 impl Database {
+    /// Memories of `project` or global that expire within `days`, most
+    /// important then soonest first. Without a project: the global ones.
+    /// A credential is not listed.
+    pub(super) fn expiring_memories(&self, project: Option<&str>, days: i64, limit: usize) -> Result<Vec<Memory>, String> {
+        let sql = format!(
+            "SELECT {} FROM memories
+             WHERE expires_at IS NOT NULL AND kind != 'credential'
+               AND julianday(expires_at) > julianday('now') AND julianday(expires_at) <= julianday('now') + ?2
+               AND (project IS NULL OR project = ?1)
+             ORDER BY importance DESC, julianday(expires_at), id LIMIT ?3",
+            MEMORY_COLUMNS
+        );
+        let mut stmt = self.conn.prepare(&sql).map_err(|e| format!("Recall expiring: {}", e))?;
+        let rows = stmt
+            .query_map(params![project, days, limit as i64], |r| Ok(row_to_memory(r)))
+            .map_err(|e| format!("Recall expiring: {}", e))?;
+        rows.collect::<Result<_, _>>().map_err(|e| format!("Recall expiring: {}", e))
+    }
+
     /// Runs `writes` as one unit: all of them are kept, or none. A savepoint,
     /// so it also works inside a transaction a caller already opened.
     pub(super) fn atomically<T>(&self, writes: impl FnOnce() -> Result<T, String>) -> Result<T, String> {

@@ -6,6 +6,10 @@ use super::*;
 const COMPACT_LINE_BYTES: usize = 200;
 /// Id prefix shown on a cut line; `get_memory` accepts it.
 const SHORT_ID_LEN: usize = 8;
+/// A recall announces the memories that expire within this many days.
+const EXPIRING_WITHIN_DAYS: i64 = 14;
+/// How many of them it lists, most important first.
+const MAX_EXPIRING_RECALLED: usize = 5;
 
 /// What a recall was asked.
 #[derive(Clone, Copy)]
@@ -811,6 +815,13 @@ impl Database {
             .filter(|request| proj_ref.is_none() || request.project.is_none() || request.project.as_deref() == proj_ref)
             .collect();
         let waiting_lines = external::waiting_lines(&waiting, MAX_WAITING_RECALLED);
+        // What is about to leave, so that someone can keep it: a short list
+        // outside the budget, each line a warning more than a context.
+        let expiring: Vec<Memory> = self
+            .expiring_memories(proj_ref, EXPIRING_WITHIN_DAYS, MAX_EXPIRING_RECALLED)?
+            .into_iter()
+            .filter(|memory| Self::should_include_in_context(memory, mode))
+            .collect();
         if compact {
             let mut lines = Vec::new();
             lines.push(format!(
@@ -864,6 +875,26 @@ impl Database {
                     Self::compress_memories(&decisions)
                 ));
             }
+            if !expiring.is_empty() {
+                let listed: Vec<String> = expiring
+                    .iter()
+                    .map(|memory| {
+                        let day = memory.expires_at.as_deref().map(|at| crate::text::prefix(at, 10)).unwrap_or_default();
+                        // A cut line already names its memory.
+                        let id = if memory.content.len() > COMPACT_LINE_BYTES {
+                            String::new()
+                        } else {
+                            format!(" [id:{}]", crate::text::prefix(&memory.id, SHORT_ID_LEN))
+                        };
+                        format!("{}{} | expires:{}", Self::compress_memory(memory), id, day)
+                    })
+                    .collect();
+                lines.push(format!(
+                    "--- expiring within {} days (update_memory with expires_at null keeps one) ---\n{}",
+                    EXPIRING_WITHIN_DAYS,
+                    listed.join("\n")
+                ));
+            }
             if let Some(gp) = &global_prompt {
                 let gp_short = crate::text::preview(gp, 500);
                 lines.push(format!("--- global_prompt ---\n{}", gp_short));
@@ -914,6 +945,15 @@ impl Database {
             "decisions": decisions.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(),
             "global_prompt": global_prompt.as_deref().unwrap_or(""),
         });
+        if !expiring.is_empty() {
+            response["expiring_soon"] = serde_json::json!(expiring
+                .iter()
+                .map(|m| serde_json::json!({
+                    "id": m.id, "content": m.content, "kind": m.kind, "project": m.project,
+                    "importance": m.importance, "expires_at": m.expires_at
+                }))
+                .collect::<Vec<_>>());
+        }
         if !waiting.is_empty() {
             response["waiting_on_third_parties"] = serde_json::json!(waiting.iter().take(MAX_WAITING_RECALLED).collect::<Vec<_>>());
         }
