@@ -640,7 +640,7 @@ MemoryPilot no longer manages them: this is now the job of [McpHub](https://gith
 |------|-------------|
 | `run_gc` | Garbage collection: merge old memories, clean orphans, vacuum. Supports `dry_run`. |
 | `compact_memories` | Compress old low-importance memories into dense capsules (~100-200 tokens). Credentials/architecture never compressed. |
-| `cleanup_expired` | Remove expired TTL memories (debounced — runs max once per 60s). |
+| `cleanup_expired` | Move expired memories to the archive, restorable for 90 days (debounced — runs max once per 60s). |
 | `pin_memory` | Pin a critical memory — always included in recall, never garbage collected. |
 | `unpin_memory` | Unpin a previously pinned memory, making it eligible for GC again. |
 | `find_related` | Find all memories related to a given ID via Knowledge Graph traversal (depth 1-3). |

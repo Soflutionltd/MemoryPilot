@@ -468,6 +468,56 @@ fn an_archived_memory_keeps_its_expiry_and_a_temporary_one_is_not_compacted() {
     cleanup(&path);
 }
 
+/// An expired memory was removed for good, whatever its importance: nothing
+/// was left to restore. It now goes to the archive, where it stays 90 days.
+#[test]
+fn an_expired_memory_is_archived_and_can_be_restored() {
+    let path = temp_db_path("expired-archived");
+    {
+        let db = Database::open_at(&path).expect("db");
+        let (root_cause, _) = db
+            .add_memory(&crate::db::NewMemory { content: "The updater read the manifest before checking its signature", kind: "bug", project: Some("proj"), tags: &[], source: "test", importance: 5, expires_at: None, metadata: None, scope: &MemoryScope::default() })
+            .expect("add");
+        let expire = |id: &str| {
+            db.conn.execute("UPDATE memories SET expires_at='2020-01-01T00:00:00+00:00' WHERE id=?1", rusqlite::params![id]).unwrap();
+        };
+        expire(&root_cause.id);
+        assert_eq!(db.remove_expired().unwrap(), 1);
+        assert!(db.get_memory(&root_cause.id).unwrap().is_none(), "an expired memory leaves the memories");
+        let archived = db.list_archived(None, 10).unwrap();
+        assert_eq!(archived.len(), 1, "the expired memory was not archived");
+        assert_eq!((archived[0]["id"].as_str(), archived[0]["reason"].as_str()), (Some(root_cause.id.as_str()), Some("expired")));
+
+        // The next pass leaves it there, and a restored memory stays: its past expiry is dropped.
+        db.remove_expired().unwrap();
+        let restored = db.restore_archived(&root_cause.id).unwrap().expect("restored");
+        assert_eq!(restored.expires_at, None);
+        assert_eq!(db.remove_expired().unwrap(), 0);
+        assert!(db.get_memory(&root_cause.id).unwrap().is_some(), "a restored memory expired again");
+
+        // Kept 90 days in the archive, not for good.
+        expire(&root_cause.id);
+        db.remove_expired().unwrap();
+        let long_ago = (chrono::Utc::now() - chrono::Duration::days(91)).to_rfc3339();
+        db.conn.execute("UPDATE memories_archive SET archived_at=?1 WHERE id=?2", rusqlite::params![long_ago, root_cause.id]).unwrap();
+        db.remove_expired().unwrap();
+        assert!(db.restore_archived(&root_cause.id).unwrap().is_none(), "an expired memory stayed in the archive past 90 days");
+
+        // A temporary secret does not outlive its date, not even in the archive.
+        let now = chrono::Utc::now().to_rfc3339();
+        db.conn
+            .execute(
+                "INSERT INTO memories (id,content,kind,project,tags,source,importance,expires_at,metadata,embedding,content_hash,created_at,updated_at,access_count)
+                 VALUES ('temporary-key','temporary key','credential','proj','[]','test',5,'2020-01-01T00:00:00+00:00',NULL,NULL,'temporary-key',?1,?1,0)",
+                rusqlite::params![now],
+            )
+            .unwrap();
+        assert_eq!(db.remove_expired().unwrap(), 1);
+        assert!(db.list_archived(None, 10).unwrap().is_empty(), "an expired credential was archived");
+    }
+    cleanup(&path);
+}
+
 /// A database opened by this version after an older one: the archive table
 /// gains its `expires_at` column, and what it held is still restored.
 #[test]

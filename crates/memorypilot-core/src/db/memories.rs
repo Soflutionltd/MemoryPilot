@@ -211,7 +211,9 @@ impl Database {
         Ok(rows.flatten().collect())
     }
 
-    /// Puts an archived original back among the memories, as it was.
+    /// Puts an archived original back among the memories, as it was, save
+    /// an expiry already past: restored, the memory would leave again at
+    /// the next cleanup.
     pub fn restore_archived(&self, id: &str) -> Result<Option<Memory>, String> {
         let row = self.conn.query_row(
             "SELECT content,kind,project,tags,source,importance,metadata,created_at,expires_at FROM memories_archive WHERE id=?1",
@@ -233,7 +235,7 @@ impl Database {
         let Ok((content, kind, project, tags, source, importance, metadata, created_at, expires_at)) = row else {
             return Ok(None);
         };
-        let memory = Memory {
+        let mut memory = Memory {
             id: id.to_string(),
             content: content.clone(),
             kind,
@@ -248,6 +250,9 @@ impl Database {
             last_accessed_at: None,
             access_count: 0,
         };
+        if is_expired(&memory, Utc::now()) {
+            memory.expires_at = None;
+        }
         self.insert_memory(&memory, &content_hash(&content))?;
         report_link_failure(rebuild_memory_links(self, &memory), &memory.id);
         self.conn

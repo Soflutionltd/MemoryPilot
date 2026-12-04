@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// How long a memory the lifecycle removed (expired, bulk-deleted) stays in
+/// the archive, where `restore_archived` can bring it back.
+pub(super) const REMOVED_ARCHIVE_RETENTION_DAYS: i64 = 90;
+
 impl Database {
     pub(super) fn hygiene_report(&self) -> crate::gc::HygieneReport {
         let stale_threshold = (Utc::now() - chrono::Duration::days(30)).to_rfc3339();
@@ -51,10 +55,23 @@ impl Database {
         self.remove_expired()
     }
 
-    /// Removes what is past its expiry, now (`cleanup_expired` without its
-    /// once-a-minute throttle).
+    /// Moves what is past its expiry to the archive, now (`cleanup_expired`
+    /// without its once-a-minute throttle). An expired credential is
+    /// removed for good: a temporary secret does not outlive its date.
     pub(super) fn remove_expired(&self) -> Result<usize, String> {
         let now = Utc::now().to_rfc3339();
+        // Archived before it is removed: a stop between the two leaves the
+        // memory in both places, and the next pass finishes the move.
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO memories_archive
+                 (id,content,kind,project,tags,source,importance,expires_at,metadata,created_at,updated_at,archived_at,reason,replaced_by)
+                 SELECT id,content,kind,project,tags,source,importance,expires_at,metadata,created_at,updated_at,?1,'expired',NULL
+                 FROM memories
+                 WHERE expires_at IS NOT NULL AND julianday(expires_at) < julianday(?1) AND kind != 'credential'",
+                params![now],
+            )
+            .map_err(|e| format!("Cleanup (archive): {}", e))?;
         let expired: Vec<String> = {
             let mut stmt = self
                 .conn
@@ -68,11 +85,14 @@ impl Database {
         // The same path as a deletion: index entries, vectors and the
         // episodes built on these memories go with them.
         let removed = self.remove_memories(&expired)?;
-        // An archived original past its expiry is not kept either.
+        // An original archived by compaction goes at its own expiry; what
+        // the lifecycle removed is kept for the retention period.
         self.conn
             .execute(
-                "DELETE FROM memories_archive WHERE expires_at IS NOT NULL AND julianday(expires_at) < julianday(?1)",
-                params![now],
+                "DELETE FROM memories_archive
+                 WHERE (reason NOT IN ('expired', 'bulk_delete') AND expires_at IS NOT NULL AND julianday(expires_at) < julianday(?1))
+                    OR (reason IN ('expired', 'bulk_delete') AND julianday(archived_at) < julianday(?1) - ?2)",
+                params![now, REMOVED_ARCHIVE_RETENTION_DAYS],
             )
             .map_err(|e| format!("Cleanup (archive): {}", e))?;
         Ok(removed)

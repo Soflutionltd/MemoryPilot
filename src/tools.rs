@@ -194,7 +194,7 @@ const TOOL_ANNOTATIONS: &[(&str, &str, Effect)] = &[
     ("export_session", "Export a session", Effect::Reads),
     ("set_config", "Change a setting", Effect::Changes),
     ("migrate_v1", "Import version 1 memories", Effect::Adds),
-    ("cleanup_expired", "Remove expired memories", Effect::Changes),
+    ("cleanup_expired", "Archive expired memories", Effect::Changes),
     ("compact_memories", "Compress old memories", Effect::Changes),
     ("run_gc", "Run garbage collection", Effect::Changes),
     ("toggle_auto_lint", "Turn self-healing on or off", Effect::Adds),
@@ -337,7 +337,7 @@ fn bare_tool_definitions() -> Value {
                     "tags": { "type": "array", "items": { "type": "string" }, "default": [] },
                     "source": { "type": "string", "description": "Who writes it. Leave it out: the calling agent (claude-code, cursor…) is recorded." },
                     "importance": { "type": "integer", "minimum": 1, "maximum": 5, "description": "1=trivial, 3=normal, 5=critical. Omitted: inferred from the text." },
-                    "expires_at": { "type": ["string","null"], "description": "ISO date after which memory auto-deletes (e.g. 2027-06-01T00:00:00Z). Omitted: it never expires." },
+                    "expires_at": { "type": ["string","null"], "description": "ISO date after which the memory leaves search and recall (e.g. 2027-06-01T00:00:00Z); it is then kept 90 days in the archive (restore_memory). Omitted: it never expires." },
                     "metadata": { "type": ["object","null"] },
                     "session_id": { "type": ["string","null"] },
                     "thread_id": { "type": ["string","null"] },
@@ -469,7 +469,7 @@ fn bare_tool_definitions() -> Value {
         },
         {
             "name": "restore_memory",
-            "description": "Put an archived original back among the memories, as it was before compaction.",
+            "description": "Put an archived memory back among the memories, as it was before compaction, expiry or bulk_delete. An expiry already past is dropped.",
             "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }
         },
         {
@@ -728,7 +728,7 @@ fn bare_tool_definitions() -> Value {
             "inputSchema": { "type": "object", "properties": { "key": { "type": "string" }, "value": { "type": "string" } }, "required": ["key", "value"] }
         },
         { "name": "migrate_v1", "description": "Import from v1 JSON files. Skips duplicates.", "inputSchema": { "type": "object", "properties": {} } },
-        { "name": "cleanup_expired", "description": "Manually remove all expired memories.", "inputSchema": { "type": "object", "properties": {} } },
+        { "name": "cleanup_expired", "description": "Move every expired memory to the archive now (list_archived, restore_memory; kept 90 days). An expired credential is deleted.", "inputSchema": { "type": "object", "properties": {} } },
         {
             "name": "compact_memories",
             "description": "Compress old low-importance memories into dense capsules (~100-200 tokens each). Credentials, architecture decisions and pinned memories are never compressed; every original is kept in the archive (list_archived, restore_memory).",
@@ -2422,7 +2422,7 @@ fn handle_migrate(db: &Database) -> Value {
 
 fn handle_cleanup(db: &Database) -> Value {
     match db.cleanup_expired() {
-        Ok(count) => tool_result(&format!("Cleaned up {} expired memories.", count)),
+        Ok(count) => tool_result(&format!("Archived {} expired memories (list_archived, restore_memory).", count)),
         Err(e) => tool_error(&e),
     }
 }
