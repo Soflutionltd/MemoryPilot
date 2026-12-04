@@ -647,7 +647,9 @@ pub(crate) fn add(store: &PgStore, body: &[u8], max_memories: u64) -> Result<Res
         expires_at.as_deref(),
         input.metadata.as_ref(),
         &MemoryScope::default(),
-        AddMode::Explicit,
+        // Only a kind the caller sent may replace the kind and the expiry
+        // of a memory this add merges into.
+        if input.kind.is_some() { AddMode::Explicit } else { AddMode::Automatic },
     )
     .map_err(Failure::from_store)?;
     let memory = stored_memory(store, &outcome.memory.id)?;

@@ -1546,7 +1546,11 @@ fn handle_add(db: &Database, args: &Value) -> Value {
     let metadata = origin_metadata.as_ref().or(metadata);
     let scope = scope_from_args(args);
 
-    match db.add_explicit_memory(&crate::db::NewMemory { content, kind, project, tags: &tags, source, importance, expires_at, metadata, scope: &scope }) {
+    // Only a kind the caller sent may replace the kind and the expiry of a
+    // memory this add merges into: an inferred one never does.
+    let new_memory = crate::db::NewMemory { content, kind, project, tags: &tags, source, importance, expires_at, metadata, scope: &scope };
+    let added = if user_kind.is_some() { db.add_explicit_memory(&new_memory) } else { db.add_memory(&new_memory) };
+    match added {
         Ok((mem, was_merged)) => {
             let mut result = serde_json::to_value(&mem).unwrap_or(json!({}));
             if was_merged {
@@ -1586,7 +1590,9 @@ fn handle_add_bulk(db: &Database, args: &Value) -> Value {
         _ => return tool_error("memories array is required and cannot be empty"),
     };
     let conversation = crate::active_session::calling_conversation();
-    // Same auto-classification as add_memory when kind or importance is omitted.
+    // Same auto-classification as add_memory when kind or importance is omitted,
+    // and the same merge rule: only a kind the caller sent is explicit.
+    let mut modes: Vec<crate::db::AddMode> = Vec::with_capacity(items.len());
     for (item, raw) in items.iter_mut().zip(raw_items.iter()) {
         // The item's own source, else the batch's, else the calling agent.
         item.source = match raw.get("source").and_then(|v| v.as_str()).map(str::trim).filter(|source| !source.is_empty()) {
@@ -1599,6 +1605,9 @@ fn handle_add_bulk(db: &Database, args: &Value) -> Value {
         let (auto_imp, auto_kind) = crate::gc::auto_classify(&item.content);
         if raw.get("kind").and_then(|v| v.as_str()).is_none() {
             item.kind = auto_kind.to_string();
+            modes.push(crate::db::AddMode::Automatic);
+        } else {
+            modes.push(crate::db::AddMode::Explicit);
         }
         if let Some(expires_at) = &item.expires_at {
             match crate::db::normalize_expiry(expires_at) {
@@ -1616,7 +1625,7 @@ fn handle_add_bulk(db: &Database, args: &Value) -> Value {
             return tool_error(&format!("Invalid kind '{}'. Valid: {:?}", item.kind, VALID_KINDS));
         }
     }
-    match db.add_explicit_memories_bulk(&items) {
+    match db.add_memories_bulk_by_mode(&items, &modes) {
         Ok((added, merged, skipped)) => {
             use memorypilot_core::secrets::mask_count;
             let masked = added.iter().filter(|memory| memory.kind != "credential" && mask_count(&memory.content) > 0).count();
@@ -3270,6 +3279,31 @@ mod tests {
             "expires_at": "2030-01-01T00:00:00Z"
         })));
         assert_eq!(dated["expires_at"], "2030-01-01T00:00:00Z", "an expiry the caller gave is kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An add that names no kind was still an explicit one: the kind inferred
+    /// from its text replaced the kind of the memory it merged into.
+    #[test]
+    fn an_add_without_a_kind_keeps_the_kind_of_the_memory_it_merges_into() {
+        let dir = std::env::temp_dir().join(format!("mp-tools-merge-kind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = Database::open_at(&dir.join("memory.db")).expect("db");
+        let text = "Le bug de synchronisation est corrigé : le client relit son jeton avant chaque appel réseau.";
+        assert_ne!(crate::gc::auto_classify(text).1, "architecture");
+        let first = text_of(&handle_tool_call(&db, "add_memory", &json!({ "content": text, "kind": "architecture", "importance": 5 })));
+        let again = text_of(&handle_tool_call(&db, "add_memory", &json!({ "content": text })));
+        assert_eq!(again["id"], first["id"]);
+        assert_eq!(again["_merged"], true);
+        assert_eq!(again["kind"], "architecture", "no kind sent: the merged memory keeps its own");
+
+        handle_tool_call(&db, "add_memories", &json!({ "memories": [{ "content": text }] }));
+        let id = first["id"].as_str().expect("id");
+        assert_eq!(db.get_memory(id).expect("get").expect("memory").kind, "architecture");
+
+        handle_tool_call(&db, "add_memories", &json!({ "memories": [{ "content": text, "kind": "decision" }] }));
+        assert_eq!(db.get_memory(id).expect("get").expect("memory").kind, "decision", "a kind the caller sent wins");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

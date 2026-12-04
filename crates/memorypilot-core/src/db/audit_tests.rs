@@ -904,6 +904,26 @@ fn episodes_are_searched_by_words_without_the_model() {
     cleanup(&path);
 }
 
+/// A near-duplicate of a memory hidden as superseded was merged into it:
+/// the add answered "merged" and stayed out of every search.
+#[test]
+fn an_add_is_not_merged_into_a_superseded_memory() {
+    let path = temp_db_path("merge-superseded");
+    {
+        let db = Database::open_at(&path).expect("db");
+        let scope = MemoryScope::default();
+        let hidden_tags = vec!["superseded".to_string()];
+        let text = "Billing exports run every night on the wombat worker host";
+        let memory = |tags| crate::db::NewMemory { content: text, kind: "fact", project: Some("proj"), tags, source: "test", importance: 3, expires_at: None, metadata: None, scope: &scope };
+        let (hidden, _) = db.add_memory(&memory(&hidden_tags)).expect("add");
+        let (visible, was_merged) = db.add_explicit_memory(&memory(&[])).expect("add again");
+        assert!(!was_merged, "a hidden memory takes no new add");
+        assert_ne!(visible.id, hidden.id);
+        assert!(visible.tags.is_empty());
+    }
+    cleanup(&path);
+}
+
 /// A near-duplicate added again kept the merged memory's kind and expiry:
 /// a note re-added as a decision by the agent stayed a note and still expired.
 #[test]

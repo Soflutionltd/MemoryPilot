@@ -85,8 +85,8 @@ impl Database {
         self.add_memory_with_id(None, memory)
     }
 
-    /// An add the agent asked for (`add_memory`): a merge takes the kind
-    /// and the expiry it gives.
+    /// An add whose kind the caller chose: a merge takes the kind and the
+    /// expiry it gives.
     pub fn add_explicit_memory(&self, memory: &NewMemory) -> Result<(Memory, bool), String> {
         self.add_memory_in(None, memory, AddMode::Explicit)
     }
@@ -304,7 +304,20 @@ impl Database {
         &self,
         items: &[BulkItem],
     ) -> Result<(Vec<Memory>, usize, usize), String> {
-        self.add_memories_bulk_in(items, AddMode::Automatic)
+        self.add_memories_bulk_in(items, |_| AddMode::Automatic)
+    }
+
+    /// [`Self::add_memories_bulk`] with a mode per item: only an item whose
+    /// kind the caller chose is explicit.
+    pub fn add_memories_bulk_by_mode(
+        &self,
+        items: &[BulkItem],
+        modes: &[AddMode],
+    ) -> Result<(Vec<Memory>, usize, usize), String> {
+        if items.len() != modes.len() {
+            return Err(format!("{} memories for {} add modes", items.len(), modes.len()));
+        }
+        self.add_memories_bulk_in(items, |index| modes[index])
     }
 
     /// [`Self::add_memories_bulk`] for items the agent asked for: a merge
@@ -313,18 +326,18 @@ impl Database {
         &self,
         items: &[BulkItem],
     ) -> Result<(Vec<Memory>, usize, usize), String> {
-        self.add_memories_bulk_in(items, AddMode::Explicit)
+        self.add_memories_bulk_in(items, |_| AddMode::Explicit)
     }
 
     fn add_memories_bulk_in(
         &self,
         items: &[BulkItem],
-        mode: AddMode,
+        mode_of: impl Fn(usize) -> AddMode,
     ) -> Result<(Vec<Memory>, usize, usize), String> {
         let mut added: Vec<Memory> = Vec::new();
         let mut merged = 0usize;
         let mut skipped = 0usize;
-        for item in items {
+        for (index, item) in items.iter().enumerate() {
             if item.content.trim().is_empty() {
                 skipped += 1;
                 continue;
@@ -332,7 +345,7 @@ impl Database {
             let tags: Vec<String> = item.tags.clone().unwrap_or_default();
             let imp = item.importance.unwrap_or(3);
             let exp = item.expires_at.as_deref();
-            match self.add_memory_in(None, &crate::db::NewMemory { content: &item.content, kind: &item.kind, project: item.project.as_deref(), tags: &tags, source: &item.source, importance: imp, expires_at: exp, metadata: item.metadata.as_ref(), scope: &item.scope() }, mode) {
+            match self.add_memory_in(None, &crate::db::NewMemory { content: &item.content, kind: &item.kind, project: item.project.as_deref(), tags: &tags, source: &item.source, importance: imp, expires_at: exp, metadata: item.metadata.as_ref(), scope: &item.scope() }, mode_of(index)) {
                 Ok((mem, was_merged)) => {
                     if was_merged {
                         merged += 1;
@@ -497,14 +510,16 @@ fn find_duplicate<S: MemoryStore + ?Sized>(
     project: Option<&str>,
 ) -> Result<Option<Memory>, String> {
     // An expired memory is gone for the reader: a new add is not merged
-    // into it (it would inherit its expiry and be removed with it).
+    // into it (it would inherit its expiry and be removed with it). Nor
+    // into a superseded one, which every search leaves out.
     let now = Utc::now();
-    if let Some(mem) = store.find_by_content_hash(&content_hash(content), project)?.filter(|mem| !is_expired(mem, now)) {
+    let takes_an_add = |mem: &Memory| !is_expired(mem, now) && !super::supersede::is_superseded(&mem.tags);
+    if let Some(mem) = store.find_by_content_hash(&content_hash(content), project)?.filter(|mem| takes_an_add(mem)) {
         return Ok(Some(mem));
     }
     let norm = Database::normalize(content);
     for mem in store.recent_memories(project, 200)? {
-        if is_expired(&mem, now) {
+        if !takes_an_add(&mem) {
             continue;
         }
         let mem_norm = Database::normalize(&mem.content);

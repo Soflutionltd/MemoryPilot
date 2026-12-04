@@ -142,6 +142,32 @@ fn health_is_open_and_every_route_needs_a_live_key() {
     );
 }
 
+/// An add that names no kind was an explicit one: the kind inferred from
+/// its text replaced the kind of the memory it merged into.
+#[test]
+#[ignore = "needs Postgres with pgvector: scripts/test-postgres.sh"]
+fn an_add_without_a_kind_keeps_the_kind_of_the_memory_it_merges_into() {
+    let app = app();
+    let content = "Le bug de synchronisation est corrigé : le client relit son jeton avant chaque appel réseau.";
+    let created = app.send(
+        "POST",
+        "/v1/memories",
+        None,
+        json!({ "content": content, "project": "sync", "kind": "architecture" }),
+    );
+    assert_eq!(created.status, 201, "{}", created.body);
+    let again = app.send("POST", "/v1/memories", None, json!({ "content": content, "project": "sync" }));
+    assert_eq!(again.body["merged"], true, "{}", again.body);
+    assert_eq!(again.body["memory"]["kind"], "architecture");
+    let chosen = app.send(
+        "POST",
+        "/v1/memories",
+        None,
+        json!({ "content": content, "project": "sync", "kind": "decision" }),
+    );
+    assert_eq!(chosen.body["memory"]["kind"], "decision", "a kind the caller sent wins");
+}
+
 #[test]
 #[ignore = "needs Postgres with pgvector: scripts/test-postgres.sh"]
 fn memories_round_trip_through_the_api() {
