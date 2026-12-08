@@ -1157,6 +1157,11 @@ pub fn handle_tool_call(db: &Database, name: &str, args: &Value) -> Value {
 fn dispatch_tool_call(db: &Database, name: &str, args: &Value) -> Value {
     let resolved = with_resolved_projects(db, args);
     let args = resolved.as_ref().unwrap_or(args);
+    let full_id = match with_full_memory_id(db, name, args) {
+        Ok(full_id) => full_id,
+        Err(e) => return tool_error(&e),
+    };
+    let args = full_id.as_ref().unwrap_or(args);
     match name {
         "add_project_alias" => handle_add_project_alias(db, args),
         "log_external_request" => handle_log_external_request(db, args),
@@ -2192,6 +2197,36 @@ fn with_resolved_projects(db: &Database, args: &Value) -> Option<Value> {
         args["memories"][index]["project"] = json!(project);
     }
     Some(args)
+}
+
+/// Tools whose `id` names a memory: the short id a compact recall shows works for them as it
+/// does for `get_memory`, so an agent can act on a line it has just read.
+const MEMORY_ID_TOOLS: &[&str] = &[
+    "update_memory",
+    "delete_memory",
+    "pin_memory",
+    "unpin_memory",
+    "find_related",
+    "unsupersede",
+    "verify_memory",
+    "resolve_memory",
+];
+
+/// The arguments with `id` widened to the full memory id when it is a unique short id, `None`
+/// when there is nothing to widen. An ambiguous short id is an error: acting on either memory
+/// would be a guess.
+fn with_full_memory_id(db: &Database, name: &str, args: &Value) -> Result<Option<Value>, String> {
+    if !MEMORY_ID_TOOLS.contains(&name) {
+        return Ok(None);
+    }
+    let Some(given) = args.get("id").and_then(Value::as_str) else { return Ok(None) };
+    let Some(memory) = db.get_memory_by_id_or_prefix(given)? else { return Ok(None) };
+    if memory.id == given {
+        return Ok(None);
+    }
+    let mut args = args.clone();
+    args["id"] = json!(memory.id);
+    Ok(Some(args))
 }
 
 fn handle_log_external_request(db: &Database, args: &Value) -> Value {
@@ -3410,6 +3445,29 @@ mod tests {
         assert!(cleared.get("expires_at").is_none_or(|value| value.is_null()), "null removes the expiry: {cleared}");
         let refused = handle_tool_call(&db, "update_memory", &json!({ "id": id, "expires_at": 12 }));
         assert_eq!(refused["isError"], true);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_short_id_of_a_recall_line_works_for_update_and_delete() {
+        let dir = std::env::temp_dir().join(format!("mp-tools-short-id-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = Database::open_at(&dir.join("memory.db")).expect("db");
+        let added = text_of(&handle_tool_call(&db, "add_memory", &json!({
+            "content": "Les sauvegardes de la base partent chaque nuit vers le second disque.",
+            "kind": "fact"
+        })));
+        let id = added["id"].as_str().expect("id").to_string();
+        let short = &id[..8];
+        let updated = text_of(&handle_tool_call(&db, "update_memory", &json!({ "id": short, "importance": 4 })));
+        assert_eq!(updated["id"], id.as_str(), "the short id names the memory: {updated}");
+        assert_eq!(updated["importance"], 4);
+        let deleted = handle_tool_call(&db, "delete_memory", &json!({ "id": short }));
+        assert_ne!(deleted["isError"], true, "{deleted}");
+        assert!(db.get_memory(&id).expect("read").is_none(), "deleted under its full id");
+        let unknown = handle_tool_call(&db, "update_memory", &json!({ "id": "abcdef12", "importance": 2 }));
+        assert_eq!(unknown["isError"], true, "an id that names nothing stays an error");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
