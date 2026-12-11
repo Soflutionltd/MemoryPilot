@@ -8,13 +8,29 @@ use std::collections::{HashMap, HashSet};
 const MEMORY_COLUMNS: &str = "id,content,kind,project,tags,source,importance,expires_at,metadata,created_at,updated_at,last_accessed_at,access_count";
 
 impl Database {
+    /// An unscoped list includes every project. Restrict to global rows
+    /// before taking the page, so another project's notes cannot displace them.
+    pub(super) fn global_context_memories(&self, kind: &str, limit: usize) -> Result<Vec<Memory>, String> {
+        let sql = format!(
+            "SELECT {} FROM memories WHERE project IS NULL AND kind = ?1
+             AND (expires_at IS NULL OR ifnull(julianday(expires_at) > julianday('now'), 1))
+             AND instr(tags, '\"superseded\"') = 0
+             ORDER BY updated_at DESC, id LIMIT ?2",
+            MEMORY_COLUMNS
+        );
+        let failed = |error| format!("Global context: {}", error);
+        let mut stmt = self.conn.prepare(&sql).map_err(failed)?;
+        let rows = stmt.query_map(params![kind, limit as i64], |row| Ok(row_to_memory(row))).map_err(failed)?;
+        rows.collect::<Result<_, _>>().map_err(failed)
+    }
+
     /// Memories of `project` or global that expire within `days`, most
     /// important then soonest first. Without a project: the global ones.
     /// A credential is not listed.
     pub(super) fn expiring_memories(&self, project: Option<&str>, days: i64, limit: usize) -> Result<Vec<Memory>, String> {
         let sql = format!(
             "SELECT {} FROM memories
-             WHERE expires_at IS NOT NULL AND kind != 'credential'
+             WHERE expires_at IS NOT NULL AND kind != 'credential' AND instr(tags, '\"superseded\"') = 0
                AND julianday(expires_at) > julianday('now') AND julianday(expires_at) <= julianday('now') + ?2
                AND (project IS NULL OR project = ?1)
              ORDER BY importance DESC, julianday(expires_at), id LIMIT ?3",
@@ -744,7 +760,9 @@ impl RecallStore for Database {
             )
         };
         let sql = format!(
-            "SELECT DISTINCT entity_value FROM memory_entities e JOIN memories m ON e.memory_id = m.id WHERE m.project = ?1 AND {} LIMIT {}",
+            "SELECT DISTINCT entity_value FROM memory_entities e JOIN memories m ON e.memory_id = m.id WHERE m.project = ?1
+             AND (m.expires_at IS NULL OR ifnull(julianday(m.expires_at) > julianday('now'), 1))
+             AND instr(m.tags, '\"superseded\"') = 0 AND {} LIMIT {}",
             kind_filter, limit
         );
         let mut params: Vec<&dyn rusqlite::types::ToSql> = vec![&project as &dyn rusqlite::types::ToSql];
@@ -761,7 +779,9 @@ impl RecallStore for Database {
 
     fn recent_project_contents(&self, project: &str, days: u32, limit: usize) -> Result<Vec<String>, String> {
         let sql = format!(
-            "SELECT content, kind, metadata FROM memories WHERE project = ?1 AND updated_at > datetime('now', ?2) ORDER BY updated_at DESC LIMIT {}",
+            "SELECT content, kind, metadata FROM memories WHERE project = ?1 AND updated_at > datetime('now', ?2)
+             AND (expires_at IS NULL OR ifnull(julianday(expires_at) > julianday('now'), 1))
+             AND instr(tags, '\"superseded\"') = 0 ORDER BY updated_at DESC LIMIT {}",
             limit
         );
         let failed = |e: rusqlite::Error| format!("Recent project contents: {}", e);
@@ -782,7 +802,8 @@ impl RecallStore for Database {
             "SELECT {} FROM memories WHERE importance >= ?1 \
              AND (project IS NULL OR project = ?2) \
              AND (expires_at IS NULL OR ifnull(julianday(expires_at) > julianday('now'), 1)) \
-             ORDER BY importance DESC, updated_at DESC LIMIT {}",
+             AND instr(tags, '\"superseded\"') = 0 \
+             ORDER BY importance DESC, updated_at DESC, id LIMIT {}",
             MEMORY_COLUMNS, limit
         );
         let mut stmt = self.conn.prepare(&sql).map_err(|e| format!("Recall critical: {}", e))?;
@@ -796,7 +817,9 @@ impl RecallStore for Database {
         // Tags are a JSON array of strings: match the whole tag, quotes
         // included, so `unpinned` is not taken for `pinned`.
         let sql = format!(
-            "SELECT {} FROM memories WHERE tags LIKE '%\"pinned\"%' ORDER BY importance DESC, updated_at DESC",
+            "SELECT {} FROM memories WHERE instr(tags, '\"pinned\"') > 0 AND instr(tags, '\"superseded\"') = 0
+             AND (expires_at IS NULL OR ifnull(julianday(expires_at) > julianday('now'), 1))
+             ORDER BY importance DESC, updated_at DESC, id",
             MEMORY_COLUMNS
         );
         let mut stmt = self.conn.prepare(&sql).map_err(|e| format!("Recall pinned: {}", e))?;

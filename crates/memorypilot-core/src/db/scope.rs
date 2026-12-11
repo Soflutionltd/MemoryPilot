@@ -3,9 +3,13 @@
 use super::*;
 
 impl Database {
-    pub(super) fn should_include_in_context(memory: &Memory, mode: RecallMode) -> bool {
-        (mode.includes_credentials() || memory.kind != "credential")
+    pub(super) fn should_include_in_context(memory: &Memory, project: Option<&str>, mode: RecallMode) -> bool {
+        (memory.project.is_none() || memory.project.as_deref() == project)
+            && (mode.includes_credentials() || memory.kind != "credential")
+            && memory.kind != "transcript"
             && !supersede::is_superseded(&memory.tags)
+            && !memories::is_expired(memory, Utc::now())
+            && !(matches!(memory.kind.as_str(), "bug" | "problem" | "todo") && verification::is_closed(memory))
     }
 
     pub(super) fn metadata_object(
@@ -110,6 +114,7 @@ impl Database {
         &self,
         project: Option<&str>,
         scope: &MemoryScope,
+        mode: RecallMode,
         limit: usize,
     ) -> Result<Vec<Memory>, String> {
         if scope.is_empty() {
@@ -121,6 +126,7 @@ impl Database {
             self.list_memories(project, None, Some("transcript"), candidate_limit, 0)?;
         let mut scoped: Vec<(i32, Memory)> = memories
             .into_iter()
+            .filter(|memory| Self::should_include_in_context(memory, project, mode))
             .filter_map(|memory| {
                 let score = Self::scope_match_score(&memory, scope);
                 if score > 0 {
