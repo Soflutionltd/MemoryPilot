@@ -716,7 +716,7 @@ fn is_email(core: &str) -> bool {
 const IDENTIFIER_WORDS: &[&str] = &[
     "id", "ids", "sid", "uuid", "guid", "account", "zone", "tag", "team", "project", "projet", "folder",
     "dossier", "parent", "doc", "kv", "d1", "namespace", "bucket", "database", "commit", "sha", "hash",
-    "ref", "item", "build", "workspace", "org", "ruleset", "rule",
+    "ref", "item", "build", "workspace", "org", "ruleset", "rule", "compte", "identifiant", "zones",
 ];
 
 /// Words that make a nearby identifier word irrelevant: the value is a secret.
@@ -878,21 +878,32 @@ fn label_words(token: &str) -> Vec<String> {
     words
 }
 
-/// True when the words just before `index` (same clause, three tokens at most)
-/// announce an identifier ("Account ID CF:", "(zoneId", "KV FLIGHTS_KV id")
-/// and none of them announces a secret.
+/// True when the words just before `index` (same clause, five tokens at most)
+/// announce an identifier ("Account ID CF:", "(zoneId", "KV FLIGHTS_KV id",
+/// "compte Cloudflare de la cliente") and none of the words of the clause,
+/// looked at further back, announces a secret ("le token du compte Cloudflare
+/// de la cliente …" stays secret).
 fn names_identifier(tokens: &[&str], index: usize) -> bool {
-    let mut words = Vec::new();
-    for token in tokens[..index].iter().rev().take(3) {
-        if !words.is_empty() && token.ends_with(['.', ';', ',']) {
+    const IDENTIFIER_REACH: usize = 5;
+    const SECRET_REACH: usize = 8;
+    let mut identifier = false;
+    let mut secret = false;
+    let mut seen_word = false;
+    for (distance, token) in tokens[..index].iter().rev().take(SECRET_REACH).enumerate() {
+        if seen_word && token.ends_with(['.', ';', ',']) {
             break;
         }
-        words.extend(label_words(token));
+        for word in label_words(token) {
+            seen_word = true;
+            if SECRET_KEYWORDS.contains(&word.as_str()) || SECRET_CONTEXT_WORDS.contains(&word.as_str()) {
+                secret = true;
+            }
+            if distance < IDENTIFIER_REACH && IDENTIFIER_WORDS.contains(&word.as_str()) {
+                identifier = true;
+            }
+        }
     }
-    let secret = words.iter().any(|word| {
-        SECRET_KEYWORDS.contains(&word.as_str()) || SECRET_CONTEXT_WORDS.contains(&word.as_str())
-    });
-    !secret && words.iter().any(|word| IDENTIFIER_WORDS.contains(&word.as_str()))
+    identifier && !secret
 }
 
 /// Words joined by '+' or '/' (`BM25+vector`, `iOS+Android`): every part is
@@ -2156,6 +2167,7 @@ mod tests {
             "Stripe lookup_key=sociomator_pro, Défaut=0, Sauvegardes *.bak-20261025-client".to_string(),
             format!("Profil Adobe CoatedFOGRA39.icc, webcredentials applinks:{}.com.soflution.app", "AB12CD345E"),
             format!("Bindings: AUTH_KV (id {hex}), WAF (ruleset {hex})"),
+            format!("Instance ideekdo-site (compte Cloudflare de la cliente {hex}, sert ideekdo.com)"),
             "Coords : email [402,519] · mot de passe 402,519 · bouton [402,600]".to_string(),
             "Header x-apikey='env:cegid_loop' ou x-apikey='key:cegid_loop' lu au runtime".to_string(),
             "deepmerge (GHSA-gcqx-w48m-w2h4, low) et @hono/node-server (GHSA-rmxm-3fg6-px4f) corrigés".to_string(),
@@ -2204,6 +2216,7 @@ mod tests {
             "Clé QWERTYZXCV7ASDFGHJKL",
             "env token=4f9c2a8e1b7d6c5f3a2e",
             "API_KEY=sk-abc123def456ghi789",
+            "Le token du compte Cloudflare de la cliente 4f9c2a8e1b7d6c5f3a2e9d8c7b6a5f4e",
             supabase.as_str(),
             gitlab.as_str(),
             license.as_str(),
