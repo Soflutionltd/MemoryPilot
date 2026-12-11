@@ -63,8 +63,7 @@ const INDEX_LOCK_KEY: &str = "index-conversations";
 /// Hard cap on the text sent to the distiller per turn.
 const MAX_INGEST_BYTES: usize = 400_000;
 const STATE_FILE: &str = "cursor-hooks-state.json";
-/// Workspace → time of the last successful session-start injection. McpHub
-/// reads it to skip a second full recall in the same session.
+/// Optional local receipts for clients that can identify the current thread.
 const INJECTIONS_FILE: &str = "session-hook-injections.json";
 /// Injections older than this are dropped when the file is rewritten.
 const INJECTION_TRACE_TTL_HOURS: i64 = 24;
@@ -142,6 +141,23 @@ fn first_workspace_root(payload: &Value) -> Option<String> {
 /// Cursor: `conversation_id`; Claude Code and Codex: `session_id`.
 fn conversation_id(payload: &Value) -> Option<String> {
     str_field(payload, "conversation_id").or_else(|| str_field(payload, "session_id"))
+}
+
+/// A parent session does not prove delivery to a subagent. Never choose
+/// between conflicting ids, or coerce a malformed id into a valid one.
+fn start_identity(payload: &Value) -> Option<&str> {
+    if payload.get("agent_id").is_some() {
+        return None;
+    }
+    let id = match (payload.get("conversation_id"), payload.get("session_id")) {
+        (Some(first), Some(second)) if first != second => return None,
+        (Some(value), _) | (_, Some(value)) => value.as_str()?,
+        _ => return None,
+    };
+    (!id.is_empty()
+        && id.len() <= 128
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)))
+        .then_some(id)
 }
 
 /// Which agent called the hook: explicit `--agent`, else inferred from the
@@ -240,6 +256,14 @@ pub fn run_hook(event: &str, args: &[String]) {
         }
     };
     println!("{}", output);
+    if output.get("additional_context").is_some()
+        || output.pointer("/hookSpecificOutput/hookEventName").and_then(Value::as_str) == Some("SessionStart")
+    {
+        if let (Some(workspace), Some(id)) = (first_workspace_root(&payload), start_identity(&payload)) {
+            let path = hook_path(memorypilot_core::layout::Area::State, INJECTIONS_FILE);
+            record_injection(&path, &workspace, &agent, id);
+        }
+    }
 }
 
 /// Leaves the trace `find_conversation` reads to know which conversation
@@ -276,7 +300,7 @@ fn age_secs(path: &Path) -> Option<u64> {
 /// the first claim of `session_id` + `source` within the window. The
 /// marker is created atomically, so two hooks firing together cannot both win.
 fn claim_session_start(dir: &Path, payload: &Value) -> bool {
-    let Some(session) = conversation_id(payload) else {
+    let Some(session) = start_identity(payload) else {
         return true;
     };
     if std::fs::create_dir_all(dir).is_err() {
@@ -348,9 +372,6 @@ fn session_start_context(payload: &Value) -> Option<String> {
                 .and_then(|v| v.as_str())
                 .map(String::from)
                 .unwrap_or_else(|| ctx.to_string());
-            if let Some(workspace) = working_dir.as_deref() {
-                record_injection(workspace);
-            }
             Some(format!(
                 "MemoryPilot (your persistent memory, loaded at session start):\n{}",
                 truncate_chars(&text, MAX_CONTEXT_CHARS)
@@ -651,31 +672,51 @@ pub fn run_index() {
     crate::conversations_cli::run_index(&[]);
 }
 
-/// Notes that `workspace` just got the recall. Best effort: a lost trace
-/// only means McpHub recalls once more.
-fn record_injection(workspace: &str) {
-    let path = hook_path(memorypilot_core::layout::Area::State, INJECTIONS_FILE);
-    let now = chrono::Utc::now();
-    let mut traces = match read_json_or(&path, json!({})) {
-        Ok(Value::Object(map)) => map,
-        Ok(_) => serde_json::Map::new(),
-        Err(error) => {
-            log(&format!("session-start trace rewritten: {}", error));
-            serde_json::Map::new()
-        }
-    };
-    traces.retain(|_, at| {
-        at.as_str()
-            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-            .is_some_and(|at| now.signed_duration_since(at) < chrono::Duration::hours(INJECTION_TRACE_TTL_HOURS))
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct InjectionTrace {
+    version: u8,
+    injections: Vec<Injection>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Injection {
+    workspace: String,
+    conversation_sha256: String,
+    at_ms: i64,
+}
+
+/// v2: Unix milliseconds and lowercase SHA-256 of UTF-8
+/// `session-start:v2\0<agent>\0<id>`. No prompt, transcript or raw id.
+/// Legacy readers only accept strings at the top level, so cannot mistake
+/// another thread's receipt for a workspace-wide injection.
+fn record_injection(path: &Path, workspace: &str, agent: &str, id: &str) {
+    if !Path::new(workspace).is_absolute() || !matches!(agent, "cursor" | "claude" | "codex") {
+        return;
+    }
+    // Best effort: never delay the hook behind another window's write.
+    let Some(_guard) = IngestLock::try_acquire_at(path.with_extension("json.lock")) else { return };
+    let mut trace = std::fs::read(path).ok()
+        .and_then(|bytes| serde_json::from_slice::<InjectionTrace>(&bytes).ok())
+        .filter(|trace| trace.version == 2)
+        .unwrap_or_else(|| InjectionTrace { version: 2, injections: Vec::new() });
+    let now = chrono::Utc::now().timestamp_millis();
+    let ttl = chrono::Duration::hours(INJECTION_TRACE_TTL_HOURS).num_milliseconds();
+    let digest = sha2::Sha256::digest(format!("session-start:v2\0{agent}\0{id}").as_bytes());
+    let conversation_sha256: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    trace.injections.retain(|entry| {
+        entry.conversation_sha256 != conversation_sha256
+            && entry.conversation_sha256.len() == 64
+            && entry.conversation_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            && (0..ttl).contains(&now.saturating_sub(entry.at_ms))
     });
-    traces.insert(
-        workspace.trim_end_matches('/').to_string(),
-        json!(now.to_rfc3339()),
-    );
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, Value::Object(traces).to_string()).is_ok() {
-        let _ = std::fs::rename(tmp, path);
+    trace.injections.push(Injection { workspace: workspace.into(), conversation_sha256, at_ms: now });
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    if let Ok(bytes) = serde_json::to_vec(&trace) {
+        if std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path)).is_err() {
+            let _ = std::fs::remove_file(tmp);
+        }
     }
 }
 
@@ -1697,6 +1738,45 @@ not json
         assert!(claim_session_start(&dir, &json!({"session_id": "other"})));
         assert!(claim_session_start(&dir, &json!({})), "no id: always served");
         assert!(claim_session_start(&dir, &json!({})));
+        for ambiguous in [
+            json!({"session_id": "abc", "conversation_id": "other"}),
+            json!({"session_id": "abc", "conversation_id": null}),
+            json!({"session_id": "abc", "agent_id": "child"}),
+            json!({"session_id": "  "}),
+            json!({"session_id": "not an id"}),
+        ] {
+            assert_eq!(start_identity(&ambiguous), None);
+            assert!(claim_session_start(&dir, &ambiguous));
+            assert!(claim_session_start(&dir, &ambiguous));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_start_receipts_preserve_two_windows_without_recording_their_ids() {
+        let dir = std::env::temp_dir().join(format!("mp-receipts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(INJECTIONS_FILE);
+        let workspace = dir.to_str().unwrap();
+        std::fs::write(&path, json!({workspace: chrono::Utc::now().to_rfc3339()}).to_string()).unwrap();
+        for id in ["window-one", "window-two", "window-one"] {
+            let payload = json!({"session_id": id, "prompt": "private text"});
+            record_injection(&path, workspace, "claude", start_identity(&payload).unwrap());
+        }
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("window-") && !raw.contains("private text"));
+        let trace: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(trace["version"], 2);
+        assert!(trace.as_object().unwrap().values().all(|field| !field.is_string()), "old readers skip v2");
+        let receipts = trace["injections"].as_array().unwrap();
+        assert_eq!(receipts.len(), 2);
+        assert_ne!(receipts[0]["conversation_sha256"], receipts[1]["conversation_sha256"]);
+        assert_eq!(receipts[1]["conversation_sha256"], "3bc81dfac0c82777b1380e8d89b19bf4ff08a65ff18bedfd6e5f06fa10cd6e47");
+        assert_eq!(receipts[1]["workspace"], workspace);
+        assert!(receipts[1]["at_ms"].is_u64());
+        record_injection(&path, workspace, "cursor", "window-one");
+        let trace: InjectionTrace = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(trace.injections.len(), 3, "ids are namespaced by agent");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
