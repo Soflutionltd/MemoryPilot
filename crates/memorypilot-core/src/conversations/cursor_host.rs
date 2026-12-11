@@ -297,16 +297,17 @@ impl Store<'_> {
     /// The role of a message sent to the model, from its first bytes: the
     /// result of a tool can be megabytes, and is not read.
     fn role(&self, hash: &str) -> Result<Option<&'static str>, String> {
-        let mut statement = self
-            .conn
-            .prepare_cached("SELECT substr(value, 1, 64) FROM cursorDiskKV WHERE key = ?1")
-            .map_err(|error| self.failed(error))?;
-        let start = statement
-            .query_row([format!("agentKv:blob:{}", hash)], |row| bytes_of(row, 0))
-            .optional()
-            .map_err(|error| self.failed(error))?
-            .unwrap_or_default();
-        let start: String = String::from_utf8_lossy(&start).split_whitespace().collect();
+        let mut statement =
+            self.conn.prepare_cached("SELECT rowid FROM cursorDiskKV WHERE key = ?1").map_err(|error| self.failed(error))?;
+        let row: Option<i64> =
+            statement.query_row([format!("agentKv:blob:{}", hash)], |row| row.get(0)).optional().map_err(|error| self.failed(error))?;
+        let Some(row) = row else { return Ok(None) };
+        // `substr` would load the whole value first.
+        let value = self.conn.blob_open("main", "cursorDiskKV", "value", row, true).map_err(|error| self.failed(error))?;
+        let mut start = [0; 64];
+        let length = value.len().min(start.len());
+        value.read_at_exact(&mut start[..length], 0).map_err(|error| self.failed(error))?;
+        let start: String = String::from_utf8_lossy(&start[..length]).split_whitespace().collect();
         Ok(["user", "assistant"].into_iter().find(|role| start.starts_with(&format!("{{\"role\":\"{}\"", role))))
     }
 

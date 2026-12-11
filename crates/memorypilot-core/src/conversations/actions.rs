@@ -117,7 +117,8 @@ const PATHS: &[&str] = &["file_path", "path", "target_file", "notebook_path", "r
 
 /// The file a tool call writes to, or `None` for any other call.
 pub fn edited_file(name: &str, arguments: &Value) -> Option<String> {
-    if !WRITERS.contains(&short_name(name.trim()).to_lowercase().as_str()) {
+    // The whole name: a server's own `write` is not one of the agent's.
+    if !WRITERS.contains(&name.trim().to_lowercase().as_str()) {
         return None;
     }
     let path_in = |arguments: &Value| {
@@ -187,6 +188,7 @@ mod tests {
         assert_eq!(edited_file("Edit", &json!({ "file_path": "/work/a.rs", "new_string": "x" })).as_deref(), Some("/work/a.rs"));
         assert_eq!(edited_file("StrReplace", &json!({ "path": "/work/a.rs" })).as_deref(), Some("/work/a.rs"));
         assert_eq!(edited_file("search_replace", &json!("{\"target_file\":\"src/a.rs\"}")).as_deref(), Some("src/a.rs"));
+        assert_eq!(edited_file("mcp__files__write", &json!({ "path": "/work/a.rs" })), None);
         assert_eq!(edited_file("Read", &json!({ "file_path": "/work/a.rs" })), None);
         assert_eq!(edited_file("Edit", &json!({ "file_path": " " })), None);
     }

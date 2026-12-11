@@ -417,3 +417,50 @@ fn a_notice_of_cursor_is_no_request_and_a_request_said_twice_is_two() {
     host.sync(&mut store);
     assert_eq!(rows(&store, SESSION).iter().filter(|(_, text)| text == REQUEST).count(), 2);
 }
+
+/// The folder of a sub-agent may be there before Cursor says whose it is.
+#[test]
+fn a_sub_agent_read_before_its_link_joins_its_conversation() {
+    let host = Host::new("late-link");
+    let child = "22222222-2222-4222-8222-222222222222";
+    turn(&host.session(SESSION, "Virement"), 0, "r1", "m1", REQUEST, 1796810520000, &[Step::Said(ANSWER)]);
+    let conn = host.session(child, "Essais");
+    turn(&conn, 0, "c1", "k1", "Lance les essais du paiement", 1796810530000, &[Step::Said(ANSWER)]);
+    let mut store = host.store();
+    host.sync(&mut store);
+    assert_eq!(rows(&store, child).len(), 2);
+
+    host.child_of(SESSION, child);
+    // Its own store has not changed since: another one has.
+    asked(&host.session(SESSION, "Virement"), 1, "r1", REQUEST);
+    host.sync(&mut store);
+    assert_eq!((rows(&store, child).len(), rows(&store, SESSION).len()), (0, 4));
+    let left: i64 = store.conn.query_row("SELECT COUNT(*) FROM conversations WHERE id = ?1", [child], |row| row.get(0)).unwrap();
+    assert_eq!(left, 0);
+    turn(&conn, 1, "c2", "k2", "Relance-les sur la version corrigée", 1796810630000, &[Step::Said(ANSWER)]);
+    host.sync(&mut store);
+    assert_eq!(rows(&store, child), [], "nothing is left under the sub-agent");
+    assert_eq!(rows(&store, SESSION).len(), 6);
+}
+
+#[test]
+fn without_the_list_of_sub_agents_the_known_sessions_are_still_read() {
+    let host = Host::new("no-list");
+    let conn = host.session(SESSION, "Virement");
+    turn(&conn, 0, "r1", "m1", REQUEST, 1796810520000, &[Step::Said(ANSWER)]);
+    let mut store = host.store();
+    host.sync(&mut store);
+
+    Connection::open(host.root.join("data.sqlite")).unwrap().execute_batch("ALTER TABLE ItemTable RENAME TO Elsewhere").unwrap();
+    turn(&conn, 1, "r2", "m2", "Passe maintenant au prélèvement mensuel", 1796810620000, &[Step::Said(ANSWER)]);
+    let unknown = "33333333-3333-4333-8333-333333333333";
+    turn(&host.session(unknown, "Essais"), 0, "c1", "k1", "Lance les essais du paiement", 1796810530000, &[Step::Said(ANSWER)]);
+    let mut report = SyncReport::default();
+    sync_cursor_host(&mut store, &host.root, &mut report, &|_| false).unwrap();
+    assert_eq!((report.origins_updated, report.skipped.len()), (1, 1), "{:?}", report.skipped);
+    assert_eq!(rows(&store, SESSION).len(), 4);
+
+    Connection::open(host.root.join("data.sqlite")).unwrap().execute_batch("ALTER TABLE Elsewhere RENAME TO ItemTable").unwrap();
+    host.sync(&mut store);
+    assert_eq!(rows(&store, unknown).len(), 2);
+}

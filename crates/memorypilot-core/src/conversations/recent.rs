@@ -64,10 +64,22 @@ pub struct RecentConversation {
 }
 
 /// Whether a conversation is of one of the `wanted` projects: by its name,
-/// or by a folder on the way to the one it was opened in (a worktree).
-/// Whole names only: a project named after a part of another is not it.
+/// or by the folder it was opened in. Whole names only: a project named
+/// after a part of another is not it.
 fn is_of(project: Option<&str>, workspace: Option<&str>, wanted: &[String]) -> bool {
-    project.into_iter().chain(workspace.unwrap_or_default().split('/')).map(plain_name).any(|name| wanted.contains(&name))
+    project.into_iter().chain(workspace.and_then(project_folder)).map(plain_name).any(|name| wanted.contains(&name))
+}
+
+/// The folder named after the project: the last one, or in a worktree the
+/// one it was made from (`<project>/.claude/worktrees/<topic>`,
+/// `worktrees/<project>/<topic>`).
+fn project_folder(workspace: &str) -> Option<&str> {
+    let folders: Vec<&str> = workspace.split('/').filter(|folder| !folder.is_empty()).collect();
+    match folders.iter().position(|folder| folder.eq_ignore_ascii_case("worktrees")) {
+        Some(at) if at >= 2 && folders[at - 1] == ".claude" => Some(folders[at - 2]),
+        Some(at) if at + 1 < folders.len() => Some(folders[at + 1]),
+        _ => folders.last().copied(),
+    }
 }
 
 impl ConversationStore {
@@ -325,6 +337,15 @@ mod tests {
         let claude = store.recent(&RecentOptions { tool: Some("claude-code".to_string()), project: None, ..options }, now()).unwrap();
         assert_eq!(claude.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_folder_of_the_path_is_not_the_project() {
+        let is = |folder: &str, project: &str| is_of(None, Some(folder), &[plain_name(project)]);
+        assert!(is("/work/MonApp", "mon-app") && is("/work/MonApp/", "MonApp"));
+        assert!(is("/work/MonApp/.claude/worktrees/site", "MonApp") && is("/work/Worktrees/MonApp/site", "MonApp"));
+        assert!(!is("/work/MonApp/.claude/worktrees/site", "site") && !is("/work/Worktrees/MonApp/site", "site"));
+        assert!(!is("/work/app/MonApp", "app") && !is("/work/app/MonApp", "work"));
     }
 
     #[test]

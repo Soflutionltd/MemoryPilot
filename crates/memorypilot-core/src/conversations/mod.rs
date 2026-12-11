@@ -300,15 +300,35 @@ fn sync_cursor_host(
     if changed.is_empty() {
         return Ok(());
     }
-    let parents = cursor_host::parents(root)?;
+    // Without the list of sub-agents, only the sessions whose place is
+    // known already are read: the others wait for the next look.
+    let parents = match cursor_host::parents(root) {
+        Ok(parents) => Some(parents),
+        Err(error) => {
+            report.skipped.push(error);
+            None
+        }
+    };
+    // The folder of a sub-agent can be there before Cursor says whose it is.
+    if let Some(parents) = &parents {
+        for id in store.own_conversations(cursor_host::VERSION_PREFIX)? {
+            if parents.contains_key(&id) {
+                store.file_under("cursor", &id, &cursor_host::root_of(parents, &id))?;
+            }
+        }
+    }
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let mut sessions = Vec::with_capacity(changed.len());
     for session in changed {
         // A sub-agent that moved from the first store stays with the
         // conversation it was filed under.
-        let root_id = match parents.contains_key(&session.id) {
-            true => cursor_host::root_of(&parents, &session.id),
-            false => store.conversation_of(&session.id)?.unwrap_or_else(|| session.id.clone()),
+        let root_id = match &parents {
+            Some(parents) if parents.contains_key(&session.id) => cursor_host::root_of(parents, &session.id),
+            _ => match store.conversation_of(&session.id)? {
+                Some(root_id) => root_id,
+                None if parents.is_some() => session.id.clone(),
+                None => continue,
+            },
         };
         sessions.push((session, root_id));
     }
@@ -354,10 +374,16 @@ fn sync_cursor_host(
     Ok(())
 }
 
-/// The branch checked out in `folder`, read from git's own files.
+/// The branch checked out in `folder`, read from git's own files. A
+/// repository that is the home folder itself (settings kept in git) is not
+/// the one of the projects under it.
 fn branch_of(folder: &str) -> Option<String> {
+    let home = dirs::home_dir();
     let mut dir = Path::new(folder);
     let git = loop {
+        if home.as_deref() == Some(dir) {
+            return None;
+        }
         let git = dir.join(".git");
         if git.exists() {
             break git;

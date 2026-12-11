@@ -145,6 +145,39 @@ impl ConversationStore {
         rows.collect::<Result<_, _>>().map_err(|error| format!("Origins: {}", error))
     }
 
+    /// The sessions of Cursor's agent host filed as conversations of their own.
+    pub(super) fn own_conversations(&self, version_prefix: &str) -> Result<Vec<String>, String> {
+        let failed = |error: rusqlite::Error| format!("Conversations of their own: {}", error);
+        let mut statement = self
+            .conn
+            .prepare_cached("SELECT id FROM origins WHERE is_main = 1 AND id = conversation_id AND instr(version, ?1) = 1")
+            .map_err(failed)?;
+        let rows = statement.query_map([version_prefix], |row| row.get(0)).map_err(failed)?;
+        rows.collect::<Result<_, _>>().map_err(failed)
+    }
+
+    /// Files a conversation taken for one of the user's under the one it
+    /// works for.
+    pub(super) fn file_under(&mut self, tool: &str, child: &str, root: &str) -> Result<(), String> {
+        let failed = |error: rusqlite::Error| format!("Sub-agent filed under its conversation: {}", error);
+        let tx = self.conn.transaction().map_err(failed)?;
+        delete_segment(&tx, &format!("title:{}", child))?;
+        tx.execute("INSERT INTO conversations (id, tool) VALUES (?1, ?2) ON CONFLICT(id) DO NOTHING", [root, tool]).map_err(failed)?;
+        for sql in [
+            "UPDATE segments SET conversation_id = ?2 WHERE conversation_id = ?1",
+            "UPDATE refs SET conversation_id = ?2 WHERE conversation_id = ?1",
+            "INSERT INTO edits (conversation_id, path, at) SELECT ?2, path, at FROM edits WHERE conversation_id = ?1
+             ON CONFLICT(conversation_id, path) DO UPDATE SET at = MAX(COALESCE(edits.at, ''), COALESCE(excluded.at, ''))",
+            "UPDATE origins SET conversation_id = ?2, is_main = 0 WHERE conversation_id = ?1",
+        ] {
+            tx.execute(sql, [child, root]).map_err(failed)?;
+        }
+        tx.execute("DELETE FROM edits WHERE conversation_id = ?1", [child]).map_err(failed)?;
+        tx.execute("DELETE FROM conversations WHERE id = ?1", [child]).map_err(failed)?;
+        refresh_totals(&tx, root)?;
+        tx.commit().map_err(failed)
+    }
+
     /// The conversation an origin is filed under.
     pub(super) fn conversation_of(&self, origin_id: &str) -> Result<Option<String>, String> {
         self.conn
@@ -162,11 +195,12 @@ impl ConversationStore {
         let live = format!("{}:{}:{}", tool, origin_id, prefix);
         let kept = kept.map(|kept| format!("{}:{}:{}", tool, origin_id, kept));
         let keys: Vec<String> = {
-            let mut statement = tx.prepare_cached("SELECT source_key FROM segments WHERE origin_id = ?1").map_err(failed)?;
-            let rows = statement.query_map([origin_id], |row| row.get(0)).map_err(failed)?;
+            let mut statement =
+                tx.prepare_cached("SELECT source_key FROM segments WHERE source_key >= ?1 AND source_key < ?2").map_err(failed)?;
+            let rows = statement.query_map([&live, &format!("{}{}", live, char::MAX)], |row| row.get(0)).map_err(failed)?;
             rows.collect::<Result<_, _>>().map_err(failed)?
         };
-        for key in keys.iter().filter(|key| key.starts_with(&live) && kept.as_ref().is_none_or(|kept| !key.starts_with(kept))) {
+        for key in keys.iter().filter(|key| kept.as_ref().is_none_or(|kept| !key.starts_with(kept))) {
             delete_segment(&tx, key)?;
         }
         tx.commit().map_err(failed)
@@ -272,6 +306,7 @@ impl ConversationStore {
         // are masked before anything is hashed, indexed or embedded.
         let redacted = SourceConversation {
             title: source.title.as_deref().map(|title| secrets::redact(title).into_owned()),
+            branch: source.branch.as_deref().map(|branch| secrets::redact(branch).into_owned()),
             ..source.clone()
         };
         let source = &redacted;
