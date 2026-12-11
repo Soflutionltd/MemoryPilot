@@ -2,6 +2,15 @@
 
 What changed for users, newest first. Versions before 4.9 are on the [releases page](https://github.com/Soflutionltd/MemoryPilot/releases).
 
+## Unreleased
+Go from Cursor to Claude Code, or back, without losing the thread.
+
+- **Fix: Cursor conversations are indexed again.** Cursor 3.33 moved its agent conversations out of `state.vscdb` into its agent host (`~/.grok/agent-host-daemon`): nothing said in Cursor since that update was found. MemoryPilot now reads both places, and catches up by itself. A conversation that moved keeps the ids of its messages, so nothing is indexed twice.
+- **If a tool moves its conversations again, it is said**: when sessions of a tool are seen running and nothing of them reaches the index, `find_conversation` and the start of a session say so.
+- **The index follows sessions as they go**: sources are looked at every 3 seconds (10 before), the turn in progress is included, and a Claude Code session that grows is read from its last request instead of whole. A source slow to read is left alone ten times as long as it took.
+- **`find_conversation` without a query**: the latest sessions of the current project, whatever the tool, each with its last exchanges (`exchanges`, 3 by default), its git branch and the files it edited.
+- **A new session knows what the other tool just did**: when Cursor or Claude Code worked on the same project in the last 12 hours, the other one starts with its last request, its last answer and its conversation id. A few lines, at session start only.
+
 ## 4.21.0 (2026-12-04)
 What MemoryPilot keeps, drops and shows, after an audit of the lifecycle of a memory.
 
