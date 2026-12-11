@@ -5,7 +5,7 @@
 //! `tools/call`, and an agent wired straight to this server names itself
 //! once, at `initialize`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
 
 /// `_meta` key a hub sets on a `tools/call`: `{ "id": …, "client": "claude-code" }`.
@@ -21,6 +21,7 @@ thread_local! {
     static CALLING: RefCell<Option<String>> = const { RefCell::new(None) };
     static CONVERSATION: RefCell<Option<String>> = const { RefCell::new(None) };
     static BOOST: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    static RELAYED: Cell<bool> = const { Cell::new(false) };
 }
 
 const MAX_BOOST_KEYWORDS: usize = 64;
@@ -43,13 +44,14 @@ fn boost_from(relay: &serde_json::Value) -> Option<Vec<String>> {
 
 /// Puts the previous caller back when a call ends, a panic in it included:
 /// the server answers the next call on the same thread.
-struct Restore(Option<String>, Option<String>, Option<Vec<String>>);
+struct Restore(Option<String>, Option<String>, Option<Vec<String>>, bool);
 
 impl Drop for Restore {
     fn drop(&mut self) {
         CALLING.with(|calling| calling.replace(self.0.take()));
         CONVERSATION.with(|current| current.replace(self.1.take()));
         BOOST.with(|boost| boost.replace(self.2.take()));
+        RELAYED.set(self.3);
     }
 }
 
@@ -91,18 +93,25 @@ pub fn calling<T>(call_params: &serde_json::Value, f: impl FnOnce() -> T) -> T {
     let client = |key: &str| meta.and_then(|meta| meta.get(key)).and_then(|from| from.get("client")).and_then(|client| client.as_str()).and_then(normalized);
     // A relayed call says who the stdio process answers for; a hub names its client.
     let named = client(crate::relay::RELAY_META).or_else(|| client(SESSION_META));
-    let conversation = meta
-        .and_then(|meta| meta.get(crate::relay::RELAY_META))
+    let relay = meta.and_then(|meta| meta.get(crate::relay::RELAY_META));
+    let conversation = relay
         .and_then(|relay| relay.get("conversation_id"))
         .and_then(|id| id.as_str())
         .and_then(conversation_id);
-    let boost = meta.and_then(|meta| meta.get(crate::relay::RELAY_META)).and_then(boost_from);
+    let boost = relay.and_then(boost_from);
     let _restore = Restore(
         CALLING.with(|calling| calling.replace(named)),
         CONVERSATION.with(|current| current.replace(conversation)),
         BOOST.with(|current| current.replace(boost)),
+        RELAYED.replace(relay.is_some()),
     );
     f()
+}
+
+/// A relay marker only restricts access: even an anonymous relay without
+/// keywords must not pick up the HTTP process's working memory.
+pub fn is_relayed() -> bool {
+    RELAYED.get()
 }
 
 /// The file keywords of a relayed search, as its stdio process watched them.
@@ -140,6 +149,26 @@ pub fn source(args: &serde_json::Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn relay_scope_is_thread_local_and_restored_even_after_a_panic() {
+        let direct = json!({ "_meta": { SESSION_META: { "client": "Cursor" } } });
+        let relayed = json!({ "_meta": { crate::relay::RELAY_META: {} } });
+        calling(&direct, || {
+            assert!(!is_relayed());
+            calling(&relayed, || {
+                assert!(is_relayed());
+                assert!(!std::thread::spawn(is_relayed).join().expect("other worker"));
+                assert!(!calling(&direct, is_relayed));
+                assert!(is_relayed());
+            });
+            assert!(!is_relayed());
+            let failed = crate::protocol::catch_request(|| calling(&relayed, || panic!("interrupted relay")));
+            assert!(failed.is_err());
+            assert!(!is_relayed());
+        });
+        assert!(!is_relayed());
+    }
 
     #[test]
     fn names_are_normalized_and_a_hub_is_not_an_agent() {

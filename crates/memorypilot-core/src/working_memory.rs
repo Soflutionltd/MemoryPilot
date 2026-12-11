@@ -12,6 +12,7 @@ static WORKING_MEMORY: LazyLock<Mutex<VecDeque<WorkingMemoryItem>>> =
 
 #[derive(Debug, Clone, Default)]
 pub struct WorkingMemoryFilter {
+    pub notebook: Option<Uuid>,
     pub project: Option<String>,
     pub session_id: Option<String>,
     pub thread_id: Option<String>,
@@ -22,6 +23,8 @@ pub struct WorkingMemoryFilter {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct WorkingMemoryItem {
+    #[serde(skip)]
+    notebook: Option<Uuid>,
     pub id: String,
     pub content: String,
     pub project: Option<String>,
@@ -53,20 +56,42 @@ pub fn remember(
     thread_id: Option<String>,
     window_id: Option<String>,
 ) -> Result<WorkingMemoryItem, String> {
+    remember_in(content, tags, importance, &WorkingMemoryFilter {
+        project, session_id, thread_id, window_id, ..Default::default()
+    })
+}
+
+/// A connection can multiplex several conversations. Only the writer gets
+/// the new random handle; project and caller-supplied ids are just filters.
+pub fn new_notebook() -> String {
+    Uuid::new_v4().to_string()
+}
+
+pub fn notebook_exists(id: Uuid) -> bool {
+    WORKING_MEMORY.lock().is_ok_and(|notes| notes.iter().any(|note| note.notebook == Some(id)))
+}
+
+pub fn remember_in(
+    content: &str,
+    tags: Vec<String>,
+    importance: i32,
+    scope: &WorkingMemoryFilter,
+) -> Result<WorkingMemoryItem, String> {
     let content = content.trim();
     if content.is_empty() {
         return Err("content is required".into());
     }
     let content = truncate_chars(content, MAX_CONTENT_CHARS);
     let item = WorkingMemoryItem {
+        notebook: scope.notebook,
         id: Uuid::new_v4().to_string(),
         content,
-        project: project.and_then(normalize_optional),
+        project: scope.project.clone().and_then(normalize_optional),
         tags,
         importance: importance.clamp(1, 5),
-        session_id: session_id.and_then(normalize_optional),
-        thread_id: thread_id.and_then(normalize_optional),
-        window_id: window_id.and_then(normalize_optional),
+        session_id: scope.session_id.clone().and_then(normalize_optional),
+        thread_id: scope.thread_id.clone().and_then(normalize_optional),
+        window_id: scope.window_id.clone().and_then(normalize_optional),
         created_at: chrono::Utc::now().to_rfc3339(),
     };
 
@@ -94,6 +119,7 @@ pub fn recall(filter: &WorkingMemoryFilter) -> Vec<WorkingMemoryItem> {
     let mut scored = items
         .iter()
         .rev()
+        .filter(|item| item.notebook == filter.notebook)
         .filter(|item| matches_project(item, filter.project.as_deref()))
         .filter(|item| matches_scope(item, filter))
         .filter_map(|item| {
@@ -133,18 +159,19 @@ pub fn clear(filter: &WorkingMemoryFilter, all: bool) -> WorkingMemoryClearRepor
         }
     };
 
+    let project = filter.project.clone().and_then(normalize_optional);
     let before = items.len();
-    if all {
-        items.clear();
-    } else {
-        items.retain(|item| {
-            !(matches_project(item, filter.project.as_deref()) && matches_scope(item, filter))
-        });
-    }
+    items.retain(|item| {
+        if item.notebook != filter.notebook {
+            return true;
+        }
+        // Reading a project may include global notes. Deleting it never does.
+        !all && (item.project != project || !matches_scope(item, filter))
+    });
 
     WorkingMemoryClearReport {
         removed: before.saturating_sub(items.len()),
-        remaining: items.len(),
+        remaining: items.iter().filter(|item| item.notebook == filter.notebook).count(),
     }
 }
 
@@ -167,7 +194,7 @@ fn truncate_chars(content: &str, max_chars: usize) -> String {
 
 fn matches_project(item: &WorkingMemoryItem, project: Option<&str>) -> bool {
     let Some(project) = project else {
-        return true;
+        return item.project.is_none();
     };
     let project = project.trim().to_ascii_lowercase();
     item.project
@@ -254,6 +281,39 @@ mod tests {
 
     fn clear_all() {
         let _ = clear(&WorkingMemoryFilter::default(), true);
+    }
+
+    #[test]
+    fn a_private_notebook_cannot_be_read_or_cleared_by_guessing_scope() {
+        let _store = hold_store();
+        let private = WorkingMemoryFilter {
+            notebook: Some(Uuid::new_v4()), session_id: Some("same".into()),
+            project: Some("lilas".into()), ..Default::default()
+        };
+        let item = remember_in("private", vec![], 3, &private).unwrap();
+        assert!(serde_json::to_value(item).unwrap().get("notebook").is_none());
+        for notebook in [None, Some(Uuid::new_v4())] {
+            let other = WorkingMemoryFilter { notebook, ..private.clone() };
+            assert!(recall(&other).is_empty());
+            clear(&other, true);
+            assert_eq!(recall(&private).len(), 1);
+        }
+        assert_eq!(clear(&private, true).removed, 1);
+    }
+
+    #[test]
+    fn clearing_a_project_preserves_global_and_sibling_notes() {
+        let _store = hold_store();
+        let global = WorkingMemoryFilter { notebook: Some(Uuid::new_v4()), limit: 8, ..Default::default() };
+        let lilas = WorkingMemoryFilter { project: Some("Lilas".into()), ..global.clone() };
+        let kiwi = WorkingMemoryFilter { project: Some("Kiwi".into()), ..global.clone() };
+        for scope in [&global, &lilas, &kiwi] {
+            remember_in("test", vec![], 3, scope).unwrap();
+        }
+        assert_eq!(recall(&global).len(), 1);
+        assert_eq!(clear(&lilas, false).removed, 1);
+        assert_eq!(recall(&kiwi).len(), 2);
+        assert_eq!(clear(&global, true).removed, 2);
     }
 
     #[test]

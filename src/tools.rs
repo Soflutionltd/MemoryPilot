@@ -3,11 +3,13 @@ use crate::protocol::{tool_error, tool_result};
 /// MCP Tool definitions and handlers for MemoryPilot v2.1.
 use serde_json::{json, Value};
 
+mod context;
+
 const VALID_KINDS: &[&str] = crate::db::MEMORY_KINDS;
 
 // ─── Tool profile ────────────────────────────────────────────────────────
 // Every conversation loads the full tool list into the model's context
-// (73 tools ≈ 46 KB ≈ 11 600 tokens). The "core" profile exposes the tools
+// in full mode. The "core" profile exposes the tools
 // used day to day and routes everything else through `memory_admin`, so
 // nothing is lost. `MEMORYPILOT_TOOLS=full` or set_config tools_profile=full
 // restores the full list.
@@ -221,6 +223,8 @@ const TOOL_ANNOTATIONS: &[(&str, &str, Effect)] = &[
     ("get_user_profile", "Get the user profile", Effect::Reads),
     ("extract_skills", "Extract recurring procedures", Effect::Adds),
     ("rate_skill", "Rate a skill", Effect::Adds),
+    ("task_handoff", "Read or publish a task handoff", Effect::Changes),
+    ("rate_memory", "Rate a memory's usefulness", Effect::Changes),
     ("supersede_outdated", "Hide outdated memories", Effect::Changes),
     ("unsupersede", "Show a hidden memory again", Effect::Adds),
     ("verify_memory", "Verify a memory against Git", Effect::Reads),
@@ -260,7 +264,7 @@ fn bare_tool_definitions() -> Value {
     json!({ "tools": [
         {
             "name": "recall",
-            "description": "⚡ START HERE — Call this at the beginning of EVERY new conversation. Loads all relevant context in one shot: project memories, global preferences, critical facts, patterns, decisions, and GLOBAL_PROMPT. Optionally pass hints about the current task for targeted search.",
+            "description": "Start each conversation here. Load project context, preferences, critical facts, decisions and GLOBAL_PROMPT. Pass task keywords in hints.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -269,7 +273,9 @@ fn bare_tool_definitions() -> Value {
                     "hints": { "type": ["string","null"], "description": "Keywords about current task for targeted memory search" },
                     "mode": { "type": ["string","null"], "enum": ["safe", "default", "full"], "description": "Recall mode. `safe` is the default and excludes credentials unless `full` is explicitly requested." },
                     "explain": { "type": ["boolean","null"], "description": "When true, include why each memory was selected: source, search score, recency, access boost, graph boost, and project match." },
-                    "compact": { "type": ["boolean","null"], "description": "When true, output uses compressed shorthand (~3x fewer tokens). Default false." },
+                    "compact": { "type": ["boolean","null"], "description": "Cap total JSON text at 8192 UTF-8 bytes; truncated/omitted flag overflow." },
+                    "notebook": { "type": "string", "description": "Include private notes from this remember_working handle." },
+                    "shared": { "type": "boolean", "description": "Include explicitly shared notes." },
                     "episodes_only": { "type": ["boolean","null"], "description": "When true, return only the episodes matching hints, without the facts a session-start hook already injected. Default false." },
                     "session_id": { "type": ["string","null"], "description": "Optional session scope for prioritizing same-session memories." },
                     "thread_id": { "type": ["string","null"], "description": "Optional thread scope for prioritizing the same conversation." },
@@ -279,11 +285,13 @@ fn bare_tool_definitions() -> Value {
         },
         {
             "name": "remember_working",
-            "description": "Store ephemeral working memory for the current session/thread/window. Process-local, ultra-fast, not persisted to SQLite, and automatically capped. Use for scratchpad context that should not become durable memory.",
+            "description": "Store a private process-local note. Keep the returned notebook handle in this conversation for later reads and writes. shared=true explicitly shares instead.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "content": { "type": "string" },
+                    "notebook": { "type": "string" },
+                    "shared": { "type": "boolean" },
                     "project": { "type": ["string","null"] },
                     "tags": { "type": "array", "items": { "type": "string" }, "default": [] },
                     "importance": { "type": "integer", "minimum": 1, "maximum": 5, "default": 3 },
@@ -296,11 +304,13 @@ fn bare_tool_definitions() -> Value {
         },
         {
             "name": "recall_working",
-            "description": "Recall ephemeral working memory from the current MCP process. Supports project/session/thread/window scope plus lightweight keyword filtering.",
+            "description": "Read full notes with notebook from remember_working, or shared=true. Pass the project for project notes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "query": { "type": ["string","null"] },
+                    "notebook": { "type": "string" },
+                    "shared": { "type": "boolean" },
                     "project": { "type": ["string","null"] },
                     "working_dir": { "type": ["string","null"] },
                     "limit": { "type": "integer", "default": 10 },
@@ -312,11 +322,13 @@ fn bare_tool_definitions() -> Value {
         },
         {
             "name": "clear_working",
-            "description": "Clear ephemeral working memory. Requires all=true or at least one project/session/thread/window filter.",
+            "description": "Clear notes in one notebook or shared=true. Pass all=true or project/session/thread/window filters. A project never clears global notes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "all": { "type": "boolean", "default": false },
+                    "notebook": { "type": "string" },
+                    "shared": { "type": "boolean" },
                     "project": { "type": ["string","null"] },
                     "working_dir": { "type": ["string","null"] },
                     "session_id": { "type": ["string","null"] },
@@ -424,7 +436,8 @@ fn bare_tool_definitions() -> Value {
                     "tags": { "type": ["array","null"], "items": { "type": "string" } },
                     "source": { "type": ["string","array","null"], "items": { "type": "string" }, "description": "Keep only the memories written by this agent or these agents (claude-code, cursor…), among the 100 best ranked. Each result names its author in `source`; `sources` is how the search found it." },
                     "answer": { "type": "boolean", "default": false, "description": "Run the extractive reader on the top-5 passages." },
-                    "compact": { "type": "boolean", "default": false, "description": "For building a context out of many results (limit 30 to 50): the reranker rescores the first 64 candidates, memories tagged `role:assistant` ranked after the third (the tenth when the query asks what the assistant said) are cut to 150 characters (`cut: true`, full text with get_memory), a query asking for a total or an order (\"in total\", \"order of\", \"dans quel ordre\") gets two fifths more results than `limit` (50 becomes 70), and each result carries only id, content, kind, project and tags. Slower than a plain search." }
+                    "utility": { "type": "boolean", "description": "Show project feedback scores without changing rank." },
+                    "compact": { "type": "boolean", "default": false, "description": "Wider, slower ranking with lean results. For cut:true use get_memory. Total/order queries can return 40% more than limit." }
                 },
                 "required": ["query"]
             }
@@ -1001,6 +1014,42 @@ fn bare_tool_definitions() -> Value {
             }
         },
         {
+            "name": "task_handoff",
+            "description": "Read or publish an opt-in task handoff. Read by project and task. To publish, pass note and expected_revision (0 to create). Never include secrets, permissions or a raw conversation. On conflict read again before resolving.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string" },
+                    "task": { "type": "string" },
+                    "expected_revision": { "type": "integer", "minimum": 0 },
+                    "note": {
+                        "type": "object",
+                        "properties": {
+                            "goal": { "type": "string" },
+                            "decisions": { "type": "string" },
+                            "completed": { "type": "string" },
+                            "open": { "type": "string" },
+                            "next": { "type": "string" }
+                        },
+                        "required": ["goal", "next"], "additionalProperties": false
+                    }
+                },
+                "required": ["project", "task"], "additionalProperties": false
+            }
+        },
+        {
+            "name": "rate_memory",
+            "description": "Report verified usefulness of a memory. Pass useful=true or false after checking the outcome, never for display alone. Pass reset=true instead to clear its history.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "project": { "type": "string" }, "id": { "type": "string" },
+                    "useful": { "type": "boolean" }, "reset": { "type": "boolean" }
+                },
+                "required": ["project", "id"], "additionalProperties": false
+            }
+        },
+        {
             "name": "rate_skill",
             "description": "After following a skill: report whether it worked. Builds reliability; skills that keep failing are demoted.",
             "inputSchema": {
@@ -1167,7 +1216,7 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value) -> Value {
         "log_external_request" => handle_log_external_request(db, args),
         "pending_external" => handle_pending_external(db, args),
         "recall" => handle_recall(db, args),
-        "remember_working" => handle_remember_working(args),
+        "remember_working" => handle_remember_working(db, args),
         "recall_working" => handle_recall_working(db, args),
         "clear_working" => handle_clear_working(db, args),
         "add_memory" => handle_add(db, args),
@@ -1228,6 +1277,13 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value) -> Value {
         "extract_skills" => handle_extract_skills(db, args),
         "list_skills" => handle_list_skills(db, args),
         "rate_skill" => handle_rate_skill(db, args),
+        "task_handoff" | "rate_memory" => {
+            let outcome = if name == "task_handoff" { db.task_handoff(args) } else { db.rate_memory(args) };
+            match outcome {
+                Ok(report) => tool_result(&report.to_string()),
+                Err(message) => tool_error(&message),
+            }
+        }
         "find_conflicts" => handle_find_conflicts(db, args),
         "supersede_outdated" => handle_supersede(db, args),
         "unsupersede" => handle_unsupersede(db, args),
@@ -1281,6 +1337,7 @@ fn working_filter_from_args(
 ) -> crate::working_memory::WorkingMemoryFilter {
     let scope = scope_from_args(args);
     crate::working_memory::WorkingMemoryFilter {
+        notebook: None,
         project: detected_project_from_args(db, args),
         session_id: scope.session_id,
         thread_id: scope.thread_id,
@@ -1353,14 +1410,15 @@ fn handle_recall_episodes_only(db: &Database, args: &Value) -> Value {
         .filter(|h| !h.trim().is_empty())
         .map(|query| episode_block(db, query, detected.as_deref(), &known_ids))
         .unwrap_or_default();
-    tool_result(
-        &serde_json::to_string_pretty(&json!({
-            "status": "episodes_only",
-            "project": detected,
-            "episodes": episodes,
-        }))
-        .unwrap(),
-    )
+    context::finish(args, json!({
+        "status": "episodes_only",
+        "project": detected,
+        "episodes": episodes,
+    }))
+}
+
+pub fn merge_relayed_recall(args: &Value, response: Value) -> Value {
+    context::merge(args, response)
 }
 
 fn handle_recall(db: &Database, args: &Value) -> Value {
@@ -1386,20 +1444,6 @@ fn handle_recall(db: &Database, args: &Value) -> Value {
     match db.recall(&crate::db::RecallRequest { project, working_dir, hints, mode, explain, compact, scope: &scope }) {
         Ok(mut ctx) => {
             let known_ids = take_memory_ids(&mut ctx);
-            let working_context =
-                crate::working_memory::recall(&crate::working_memory::WorkingMemoryFilter {
-                    project: detected_project_from_args(db, args),
-                    session_id: scope.session_id,
-                    thread_id: scope.thread_id,
-                    window_id: scope.window_id,
-                    query: hints.map(String::from),
-                    limit: 8,
-                });
-            if !working_context.is_empty() {
-                if let Some(object) = ctx.as_object_mut() {
-                    object.insert("working_context".into(), json!(working_context));
-                }
-            }
             // Episodic resonance: when the caller gave a query (hints) and
             // the episode tree is populated, surface the top few episodes
             // alongside raw memories. Opt out with include_episodes=false.
@@ -1426,22 +1470,21 @@ fn handle_recall(db: &Database, args: &Value) -> Value {
                 }
             }
             db.annotate_verification(&mut ctx);
-            tool_result(&serde_json::to_string_pretty(&ctx).unwrap())
+            context::finish(args, ctx)
         }
         Err(e) => tool_error(&e),
     }
 }
 
-fn handle_remember_working(args: &Value) -> Value {
+fn handle_remember_working(db: &Database, args: &Value) -> Value {
     let content = match args.get("content").and_then(|v| v.as_str()) {
         Some(content) if !content.trim().is_empty() => content,
         _ => return tool_error("content is required"),
     };
-    let scope = scope_from_args(args);
-    let project = args
-        .get("project")
-        .and_then(|value| value.as_str())
-        .map(String::from);
+    let mut filter = working_filter_from_args(db, args);
+    if let Err(message) = context::notebook(args, &mut filter, true) {
+        return tool_error(message);
+    }
     let tags = args
         .get("tags")
         .and_then(|value| value.as_array())
@@ -1458,22 +1501,24 @@ fn handle_remember_working(args: &Value) -> Value {
         .map(|value| value as i32)
         .unwrap_or(3);
 
-    match crate::working_memory::remember(
-        content,
-        project,
-        tags,
-        importance,
-        scope.session_id,
-        scope.thread_id,
-        scope.window_id,
-    ) {
-        Ok(item) => tool_result(&serde_json::to_string_pretty(&item).unwrap()),
+    match crate::working_memory::remember_in(content, tags, importance, &filter) {
+        Ok(item) => {
+            let mut saved = json!(item);
+            if let Some(id) = filter.notebook {
+                saved["notebook"] = json!(id.to_string());
+            }
+            tool_result(&saved.to_string())
+        }
         Err(error) => tool_error(&error),
     }
 }
 
 fn handle_recall_working(db: &Database, args: &Value) -> Value {
-    let items = crate::working_memory::recall(&working_filter_from_args(db, args));
+    let mut filter = working_filter_from_args(db, args);
+    if let Err(message) = context::notebook(args, &mut filter, false) {
+        return tool_error(message);
+    }
+    let items = crate::working_memory::recall(&filter);
     tool_result(
         &serde_json::to_string_pretty(&json!({
             "count": items.len(),
@@ -1488,11 +1533,17 @@ fn handle_clear_working(db: &Database, args: &Value) -> Value {
         .get("all")
         .and_then(|value| value.as_bool())
         .unwrap_or(false);
-    let filter = working_filter_from_args(db, args);
+    let mut filter = working_filter_from_args(db, args);
+    if let Err(message) = context::notebook(args, &mut filter, false) {
+        return tool_error(message);
+    }
     let has_filter = filter.project.is_some()
         || filter.session_id.is_some()
         || filter.thread_id.is_some()
         || filter.window_id.is_some();
+    if all && has_filter {
+        return tool_error("Choose all=true or a targeted filter, not both");
+    }
     if !all && !has_filter {
         return tool_error(
             "clear_working requires all=true or a project/session/thread/window filter",
@@ -1866,6 +1917,10 @@ fn handle_search(db: &Database, args: &Value) -> Value {
     let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
     let project = args.get("project").and_then(|v| v.as_str());
     let kind = args.get("kind").and_then(|v| v.as_str());
+    let utility = args["utility"] == true;
+    if utility && project.is_none_or(|name| name.trim().is_empty()) {
+        return tool_error("utility requires a project");
+    }
     let tags: Option<Vec<String>> = args.get("tags").and_then(|v| v.as_array()).map(|a| {
         a.iter()
             .filter_map(|v| v.as_str().map(String::from))
@@ -1923,6 +1978,13 @@ fn handle_search(db: &Database, args: &Value) -> Value {
                 "confidence": confidence,
                 "results": listed
             });
+            if let Some(project) = project.filter(|_| utility) {
+                let ids = results.iter().map(|hit| hit.memory.id.as_str()).collect::<Vec<_>>();
+                match db.utility_scores(project, &ids) {
+                    Ok(scores) => output["utility"] = json!(scores),
+                    Err(message) => return tool_error(&message),
+                }
+            }
             if !sources.is_empty() {
                 // The confidence was judged on every author's memories.
                 output["source_filter"] = json!({ "kept": sources, "note": "confidence was computed before this filter" });
@@ -2202,6 +2264,7 @@ fn with_resolved_projects(db: &Database, args: &Value) -> Option<Value> {
 /// Tools whose `id` names a memory: the short id a compact recall shows works for them as it
 /// does for `get_memory`, so an agent can act on a line it has just read.
 const MEMORY_ID_TOOLS: &[&str] = &[
+    "rate_memory",
     "update_memory",
     "delete_memory",
     "pin_memory",
@@ -3289,6 +3352,65 @@ mod tests {
 
     fn text_of(response: &Value) -> Value {
         serde_json::from_str(response["content"][0]["text"].as_str().expect("text")).expect("json")
+    }
+
+    #[test]
+    fn notebooks_require_possession_not_a_session_label_and_fit_compact_recall() {
+        let dir = std::env::temp_dir().join(format!("mp-books-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::open_at(&dir.join("memory.db")).unwrap();
+        let call = |name, args: Value| handle_tool_call(&db, name, &args);
+        let mut args = json!({"project":"demo", "session_id":"same"});
+        for index in 0..8 {
+            args["content"] = json!(format!("note {index} {}", "é".repeat(3900)));
+            let saved = text_of(&call("remember_working", args.clone()));
+            assert!(saved["notebook"].is_string());
+            args["notebook"] = saved["notebook"].clone();
+        }
+        let mut request = json!({"project":"demo", "session_id":"same", "compact":true});
+        assert!(text_of(&call("recall", request.clone())).get("working_context").is_none());
+        assert_eq!(call("clear_working", request.clone())["isError"], true);
+        assert_eq!(call("recall_working", request.clone())["isError"], true);
+        request["notebook"] = args["notebook"].clone();
+        let compact = call("recall", request.clone());
+        assert!(compact["content"][0]["text"].as_str().unwrap().len() <= 8192);
+        let preview = text_of(&compact);
+        assert_eq!(preview["working_context"].as_array().unwrap().len(), 8);
+        assert_eq!(preview["working_context"][0]["cut"], true);
+        assert!(!preview.to_string().contains(request["notebook"].as_str().unwrap()));
+        let full = text_of(&call("recall_working", request.clone()));
+        assert_eq!(full["count"], 8);
+        assert!(full["items"][0]["content"].as_str().unwrap().len() > 7000);
+        assert_eq!(text_of(&call("clear_working", request))["removed"], 8);
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn standalone_admin_handoff_and_feedback_are_project_scoped() {
+        let dir = std::env::temp_dir().join(format!("mp-handoff-tool-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Database::open_at(&dir.join("memory.db")).unwrap();
+        let admin = |action: &str, args: Value| handle_tool_call(&db, "memory_admin", &json!({"action":action, "args":args}));
+        let publish = json!({"project":"demo", "task":"migration", "expected_revision":0,
+            "note":{"goal":"Migrate", "next":"Verify counts"}});
+        assert_eq!(text_of(&admin("task_handoff", publish.clone()))["revision"], 1);
+        assert_eq!(admin("task_handoff", publish)["isError"], true);
+        let read = admin("task_handoff", json!({"project":"demo","task":"migration"}));
+        assert_eq!(text_of(&read)["note"]["next"], "Verify counts");
+        let memory = text_of(&handle_tool_call(&db, "add_memory", &json!({
+            "project":"demo", "content":"The invoice exporter reads totals from the local ledger.", "kind":"fact"
+        })));
+        let id = memory["id"].as_str().unwrap();
+        assert_eq!(admin("rate_memory", json!({"project":"other","id":id,"useful":true}))["isError"], true);
+        let rated = admin("rate_memory", json!({"project":"demo","id":id,"useful":true}));
+        assert_ne!(rated["isError"], true);
+        let search = text_of(&handle_tool_call(&db, "search_memory", &json!({
+            "project":"demo", "query":"ledger", "utility":true
+        })));
+        assert!(search["utility"][id].as_f64().unwrap() > 0.0);
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
