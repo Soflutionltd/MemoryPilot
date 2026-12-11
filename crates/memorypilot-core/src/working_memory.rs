@@ -98,8 +98,17 @@ pub fn remember_in(
     let mut items = WORKING_MEMORY
         .lock()
         .map_err(|_| "working memory lock poisoned".to_string())?;
-    while items.len() >= MAX_WORKING_ITEMS {
-        items.pop_front();
+    if items.len() >= MAX_WORKING_ITEMS {
+        // Retain FIFO within the exact write scope. Read filters may also
+        // include global notes or other sessions and cannot authorize eviction.
+        let oldest = items.iter().position(|note| {
+            note.notebook == item.notebook
+                && note.project == item.project
+                && note.session_id == item.session_id
+                && note.thread_id == item.thread_id
+                && note.window_id == item.window_id
+        }).ok_or("Working memory is full; no note saved. Free space in a notebook you control before retrying.")?;
+        items.remove(oldest);
     }
     items.push_back(item.clone());
     Ok(item)
@@ -281,6 +290,52 @@ mod tests {
 
     fn clear_all() {
         let _ = clear(&WorkingMemoryFilter::default(), true);
+    }
+
+    #[test]
+    fn saturation_only_replaces_the_oldest_note_in_the_exact_write_scope() {
+        let _store = hold_store();
+        clear_all();
+        let private = WorkingMemoryFilter {
+            notebook: Some(Uuid::new_v4()),
+            project: Some("demo".into()),
+            session_id: Some("first".into()),
+            limit: 10,
+            ..Default::default()
+        };
+        let shared = WorkingMemoryFilter { notebook: None, ..private.clone() };
+        let busy = WorkingMemoryFilter { notebook: Some(Uuid::new_v4()), ..private.clone() };
+        let other = WorkingMemoryFilter { session_id: Some("second".into()), ..busy.clone() };
+        for scope in [&private, &shared, &other] {
+            remember_in("protected", vec![], 3, scope).unwrap();
+        }
+        for index in 3..MAX_WORKING_ITEMS {
+            remember_in(&format!("note{index}"), vec![], 3, &busy).unwrap();
+        }
+        for scope in [
+            WorkingMemoryFilter { notebook: Some(Uuid::new_v4()), ..busy.clone() },
+            WorkingMemoryFilter { project: None, ..busy.clone() },
+            WorkingMemoryFilter { thread_id: Some("new".into()), ..busy.clone() },
+            WorkingMemoryFilter { window_id: Some("new".into()), ..shared.clone() },
+        ] {
+            assert!(remember_in("rejected", vec![], 3, &scope).unwrap_err().contains("full"));
+        }
+        remember_in("newest", vec![], 3, &busy).unwrap();
+        for scope in [&private, &shared, &other] {
+            assert_eq!(recall(scope)[0].content, "protected");
+        }
+        {
+            let items = WORKING_MEMORY.lock().unwrap();
+            assert_eq!(items.len(), MAX_WORKING_ITEMS);
+            assert_eq!(items[3].content, "note4");
+            assert_eq!(items.back().unwrap().content, "newest");
+        }
+        remember_in("shared update", vec![], 3, &shared).unwrap();
+        assert_eq!(recall(&private)[0].content, "protected");
+        assert_eq!(recall(&shared)[0].content, "shared update");
+        for scope in [&private, &busy, &shared] {
+            clear(scope, true);
+        }
     }
 
     #[test]
