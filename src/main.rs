@@ -1329,7 +1329,8 @@ fn run_benchmark_concurrency(args: &[String]) {
     let mut all_latencies: Vec<f64> = Vec::with_capacity(client_count * queries_per_client);
     let mut total_errors = 0usize;
     for handle in handles {
-        let (latencies, errors) = handle.join().unwrap_or((Vec::new(), 0));
+        // A lost worker returned no verifiable successes.
+        let (latencies, errors) = handle.join().unwrap_or((Vec::new(), queries_per_client));
         all_latencies.extend(latencies);
         total_errors += errors;
     }
@@ -1337,7 +1338,8 @@ fn run_benchmark_concurrency(args: &[String]) {
 
     let stats = percentiles(&mut all_latencies);
     let total_queries = client_count * queries_per_client;
-    let throughput = total_queries as f64 / (bench_ms / 1000.0);
+    let completed = total_queries - total_errors;
+    let throughput = completed as f64 / (bench_ms / 1000.0);
 
     let report = serde_json::json!({
         "config": {
@@ -1350,6 +1352,7 @@ fn run_benchmark_concurrency(args: &[String]) {
         "results": {
             "wall_clock_ms": format!("{:.2}", bench_ms),
             "throughput_qps": format!("{:.1}", throughput),
+            "successful_queries": completed,
             "errors": total_errors,
             "search_latency_ms": {
                 "p50": format!("{:.2}", stats.p50),
@@ -1428,10 +1431,10 @@ fn print_help() {
     println!("  MemoryPilot --self-test DB   Open DB with this version's schema upgrades (run by the updater on a copy)");
     println!("  MemoryPilot --help           Show this help");
     println!();
-    println!("MCP TOOLS (25 by default, 74 with MEMORYPILOT_TOOLS=full; the most used):");
+    println!("MCP TOOLS (24 by default, 75 with MEMORYPILOT_TOOLS=full; the most used):");
     println!("  recall              Load all context in one shot (start here)");
     println!("  remember_working    Store ephemeral session scratchpad context");
-    println!("  recall_working      Recall current in-process working memory");
+    println!("  recall_working      Read a private notebook or explicitly shared notes");
     println!("  clear_working       Clear scoped working memory");
     println!("  get_project_brain   Instant project summary (<1500 tokens)");
     println!("  search_memory       Hybrid BM25 + fastembed RRF search");
