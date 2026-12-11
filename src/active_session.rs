@@ -150,6 +150,11 @@ pub fn with_origin(metadata: Option<&serde_json::Value>, conversation: Option<&s
     Some(serde_json::Value::Object(object))
 }
 
+/// The folder a live session works in, as its hooks noted it.
+pub fn workspace_of(conversation_id: &str) -> Option<String> {
+    read(&state_path()).into_iter().find(|entry| entry.conversation_id == conversation_id)?.workspace
+}
+
 /// The chain of parents of `pid` in a `pid ppid` table, nearest first.
 fn chain(table: &str, pid: u32) -> Vec<u32> {
     let parents: std::collections::HashMap<u32, u32> = table

@@ -196,7 +196,7 @@ pub fn run_hook(event: &str, args: &[String]) {
                 println!("{}", json!({}));
                 return;
             }
-            match session_start_context(&payload) {
+            match session_start_context(&agent, &payload) {
                 // Cursor: top-level `additional_context`. Claude Code and
                 // Codex: `hookSpecificOutput.additionalContext`.
                 Some(context) if agent == "cursor" => json!({ "additional_context": context }),
@@ -326,7 +326,40 @@ fn spawn_detached(args: &[&str], label: &str) {
     }
 }
 
-fn session_start_context(payload: &Value) -> Option<String> {
+/// What the other agent tool last did on the project of `working_dir`, so
+/// that this session can go on with it. Best effort: the session starts
+/// without it when the index cannot be read.
+fn other_tool_notice(db: &Database, agent: &str, working_dir: &str, own: Option<String>) -> Option<String> {
+    use memorypilot_core::conversations::{recent, store, ConversationStore};
+    // The name the index files the sessions of this agent under.
+    let tool = match agent {
+        "claude" => "claude-code",
+        other => other,
+    };
+    let notice = db.detect_project(working_dir).and_then(|project| {
+        let Some(project) = project else { return Ok(None) };
+        let path = store::default_path()?;
+        if !path.exists() {
+            return Ok(None);
+        }
+        let store = ConversationStore::open(&path)?;
+        let aliases = db.name_aliases(&project);
+        let now = chrono::Utc::now();
+        let mut notices = store.silent_tools(now);
+        notices.extend(recent::handoff_notice(&store, tool, &project, aliases, own, now)?);
+        Ok((!notices.is_empty()).then(|| notices.join("\n\n")))
+    });
+    match notice {
+        // Secrets were masked before the index was written.
+        Ok(notice) => notice,
+        Err(error) => {
+            log(&format!("session-start: other tool's session not read: {}", error));
+            None
+        }
+    }
+}
+
+fn session_start_context(agent: &str, payload: &Value) -> Option<String> {
     let working_dir = first_workspace_root(payload);
     let db = match open_db() {
         Ok(db) => db,
@@ -351,10 +384,16 @@ fn session_start_context(payload: &Value) -> Option<String> {
             if let Some(workspace) = working_dir.as_deref() {
                 record_injection(workspace);
             }
-            Some(format!(
+            let mut context = format!(
                 "MemoryPilot (your persistent memory, loaded at session start):\n{}",
                 truncate_chars(&text, MAX_CONTEXT_CHARS)
-            ))
+            );
+            let notice = working_dir.as_deref().and_then(|dir| other_tool_notice(&db, agent, dir, conversation_id(payload)));
+            if let Some(notice) = notice {
+                context.push_str("\n\n");
+                context.push_str(&notice);
+            }
+            Some(context)
         }
         Err(error) => {
             log(&format!("session-start: recall failed: {}", error));
@@ -362,16 +401,6 @@ fn session_start_context(payload: &Value) -> Option<String> {
         }
     }
 }
-
-/// How a prompt nobody typed begins, once the blocks the harness wraps
-/// around it are taken off: a sub-agent report, an event of another
-/// session or of the CI, the summary that opens a compacted conversation.
-const MACHINE_PROMPT_OPENINGS: &[&str] = &[
-    "<task-notification",
-    "<side-sessions-event",
-    "<ci-monitor-event",
-    "This session is being continued from a previous conversation",
-];
 
 /// The search query for a prompt, or `None` when it carries no topic:
 /// a slash command, fewer than `PROMPT_MIN_WORDS` words, or a message
@@ -382,7 +411,7 @@ fn prompt_query(prompt: &str) -> Option<String> {
         return None;
     }
     let typed = memorypilot_core::conversations::text::typed_text(prompt);
-    if MACHINE_PROMPT_OPENINGS.iter().any(|opening| typed.starts_with(opening)) {
+    if memorypilot_core::conversations::text::is_machine_prompt(&typed) {
         return None;
     }
     Some(prompt.chars().take(PROMPT_QUERY_CHARS).collect())
