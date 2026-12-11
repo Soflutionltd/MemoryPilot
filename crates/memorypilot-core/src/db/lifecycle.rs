@@ -20,11 +20,11 @@ impl Database {
         let read_pool = schema::open_read_pool(path, READ_POOL_SIZE)?;
 
         let ann = Self::open_ann_index(path);
-        set_embed_ann_index(ann.clone());
+        if embed_db_path() == Some(path) {
+            set_embed_ann_index(ann.clone());
+        }
 
-        let ann_warm_complete = Arc::new(std::sync::atomic::AtomicBool::new(
-            ann.as_ref().map(|index| !index.is_empty()).unwrap_or(true),
-        ));
+        let ann_warm_complete = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let db = Self {
             conn,
             read_pool,
@@ -40,13 +40,26 @@ impl Database {
         // the active model's geometry. Wipe them so the backfill pass
         // below re-embeds everything with the new model. Cheap one-shot
         // SQL — no scan happens once everything is up to date.
-        let _ = db.sync_embedding_model();
-        db.backfill_missing_at_startup();
+        db.sync_embedding_model()?;
+        db.backfill_missing_at_startup()?;
         let _ = db.migrate_fts_to_stemmed();
         if let Err(error) = db.migrate_credential_masking() {
             eprintln!("[MemoryPilot] Credential masking migration: {}", error);
         }
-        Self::spawn_ann_warmup(ann, path.to_path_buf(), ann_warm_complete);
+        if let Some(index) = ann.filter(|index| !index.is_ready()) {
+            let empty: bool = db.conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM memories)", [], |row| row.get(0))
+                .map_err(|error| format!("ANN startup probe: {error}"))?;
+            if empty {
+                let _guard = WarmupGuard { flag: ann_warm_complete };
+                if let Err(error) = Self::warm_ann_index(&db.conn, &index) {
+                    eprintln!("[MemoryPilot] ANN warm-up: {error}");
+                }
+            } else {
+                Self::spawn_ann_warmup(index, path.to_path_buf(), ann_warm_complete);
+            }
+        } else {
+            ann_warm_complete.store(true, std::sync::atomic::Ordering::Release);
+        }
         Ok(db)
     }
 
@@ -96,7 +109,10 @@ impl Database {
     /// multilingual-e5-base and jina-nano are both 768-dim.
     pub(super) fn sync_embedding_model(&self) -> Result<usize, String> {
         let active = crate::embedding::model_label();
-        let stored = self.get_config(EMBEDDING_MODEL_KEY);
+        use rusqlite::OptionalExtension;
+        let stored: Option<String> = self.conn.query_row(
+            "SELECT value FROM config WHERE key=?1", params![EMBEDDING_MODEL_KEY], |row| row.get(0),
+        ).optional().map_err(|error| format!("Embedding model read: {error}"))?;
         let mut invalidated = self.invalidate_stale_embeddings()?;
         if stored.as_deref() == Some(active) {
             return Ok(invalidated);
@@ -109,11 +125,12 @@ impl Database {
             )
             .map_err(|error| format!("Embedding model swap invalidate: {}", error))?;
         // Episode vectors come from the same encoder: rebuild them with the new one.
-        let _ = self.conn.execute("DELETE FROM episodes", []);
+        self.conn.execute("DELETE FROM episodes", [])
+            .map_err(|error| format!("Embedding model episodes: {error}"))?;
         if with_vectors > 0 {
             invalidated += with_vectors;
             if let Some(ann) = self.ann.as_ref() {
-                let _ = ann.clear();
+                ann.clear()?;
             }
             eprintln!(
                 "[MemoryPilot] Embedding model changed ({} → {}): {} vectors dropped and queued for re-embedding.",
@@ -131,15 +148,12 @@ impl Database {
     /// swap, upgrade) goes to the background embed worker so `open_at`
     /// — and therefore the MCP handshake — returns at once. BM25 keeps
     /// answering while vectors stream back in.
-    pub(super) fn backfill_missing_at_startup(&self) {
-        let mut stmt = match self
+    pub(super) fn backfill_missing_at_startup(&self) -> Result<(), String> {
+        let mut stmt = self
             .conn
             .prepare("SELECT id, content, kind, project, created_at FROM memories WHERE embedding IS NULL")
-        {
-            Ok(stmt) => stmt,
-            Err(_) => return,
-        };
-        let missing: Vec<(String, String, String)> = match stmt.query_map([], |row| {
+            .map_err(|error| format!("Startup backfill prepare: {error}"))?;
+        let missing = stmt.query_map([], |row| {
             let id: String = row.get(0)?;
             let content: String = row.get(1)?;
             let kind: String = row.get(2)?;
@@ -148,21 +162,24 @@ impl Database {
             let embed_text =
                 Self::embedding_input(&kind, project.as_deref(), &created_at, &content);
             Ok((id, content, embed_text))
-        }) {
-            Ok(rows) => rows.flatten().collect(),
-            Err(_) => return,
-        };
+        }).map_err(|error| format!("Startup backfill query: {error}"))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("Startup backfill row: {error}"))?;
+        drop(stmt);
         if missing.is_empty() {
-            return;
+            return Ok(());
         }
         if missing.len() <= SYNC_BACKFILL_MAX {
             // Opening a database never waits for a download: a model that
             // is not on disk, or that fails, leaves these memories to the
             // background worker, which tries again.
-            if !crate::embedding::is_cached() || self.backfill_embeddings().is_err() {
+            if !crate::embedding::is_cached() {
+                queue_startup_backfill(missing);
+            } else if let Err(error) = self.backfill_embeddings() {
+                eprintln!("[MemoryPilot] Startup backfill: {error}");
                 queue_startup_backfill(missing);
             }
-            return;
+            return Ok(());
         }
         let count = missing.len();
         if queue_startup_backfill(missing) {
@@ -172,6 +189,7 @@ impl Database {
                 crate::embedding::model_label()
             );
         }
+        Ok(())
     }
 
     /// Set `embedding = NULL` on every row whose blob length doesn't
@@ -190,6 +208,9 @@ impl Database {
             )
             .map_err(|error| format!("Stale embedding invalidate: {}", error))?;
         if invalidated > 0 {
+            if let Some(index) = self.ann.as_ref() {
+                index.invalidate();
+            }
             eprintln!(
                 "[MemoryPilot] Invalidated {} embeddings produced by a different model — they will be re-embedded with the active model.",
                 invalidated
@@ -215,7 +236,9 @@ impl Database {
     /// `Database` handle as `open_at` once the index is ready.
     pub fn open_at_warm(path: &Path) -> Result<Self, String> {
         let db = Self::open_at(path)?;
-        db.wait_for_ann_warm(std::time::Duration::from_secs(120));
+        if !db.wait_for_ann_warm(std::time::Duration::from_secs(120)) {
+            return Err("ANN warm-up failed or timed out".to_string());
+        }
         Ok(db)
     }
 
@@ -223,7 +246,7 @@ impl Database {
     /// (or `timeout` elapses). Cheap polling — we only spin every 25 ms
     /// because the warm-up pass is bottlenecked on SQLite I/O, not on
     /// the polling loop. Returns `true` if the warm-up finished within
-    /// the budget, `false` on timeout.
+    /// the budget, `false` on timeout or incomplete reconciliation.
     pub fn wait_for_ann_warm(&self, timeout: std::time::Duration) -> bool {
         let started = std::time::Instant::now();
         while !self.ann_warm_complete.load(std::sync::atomic::Ordering::Acquire) {
@@ -232,7 +255,7 @@ impl Database {
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
-        true
+        self.ann.as_ref().is_none_or(|index| index.is_ready())
     }
 
     /// One-shot migration that rewrites every memory's FTS5 entry to
@@ -302,63 +325,25 @@ impl Database {
     /// once the worker exits so [`Database::wait_for_ann_warm`] can block on
     /// it for benchmarks and cold-start-sensitive workloads.
     pub(super) fn spawn_ann_warmup(
-        ann: Option<Arc<crate::ann::AnnIndex>>,
+        index: Arc<crate::ann::AnnIndex>,
         db_path: PathBuf,
         complete: Arc<std::sync::atomic::AtomicBool>,
     ) {
-        let Some(index) = ann else {
-            complete.store(true, std::sync::atomic::Ordering::Release);
-            return;
-        };
-        if !index.is_empty() {
-            complete.store(true, std::sync::atomic::Ordering::Release);
-            return;
-        }
-        std::thread::Builder::new()
+        let guard = WarmupGuard { flag: complete };
+        if let Err(error) = std::thread::Builder::new()
             .name("memorypilot-ann-warmup".into())
             .spawn(move || {
-                // Always mark complete on exit, even on early returns,
-                // so callers blocking on `wait_for_ann_warm` are never
-                // stranded if the SQL probe fails for any reason.
-                let _guard = WarmupGuard {
-                    flag: complete.clone(),
-                };
-                let conn = match Connection::open(&db_path) {
-                    Ok(conn) => conn,
-                    Err(_) => return,
-                };
-                let _ = conn
-                    .execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
-                let mut stmt = match conn
-                    .prepare("SELECT id, embedding FROM memories WHERE embedding IS NOT NULL")
-                {
-                    Ok(stmt) => stmt,
-                    Err(_) => return,
-                };
-                let rows = match stmt.query_map([], |row| {
-                    let id: String = row.get(0)?;
-                    let blob: Vec<u8> = row.get(1)?;
-                    Ok((id, blob))
-                }) {
-                    Ok(rows) => rows,
-                    Err(_) => return,
-                };
-                let mut added = 0usize;
-                for row in rows.flatten() {
-                    let (id, blob) = row;
-                    let vector = crate::embedding::blob_to_vec(&blob);
-                    if vector.is_empty() {
-                        continue;
-                    }
-                    if index.add(&id, &vector).is_ok() {
-                        added += 1;
-                    }
-                }
-                if added > 0 {
-                    let _ = index.persist();
+                let _guard = guard;
+                let warm = Connection::open_with_flags(&db_path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                    .map_err(|error| format!("ANN open: {error}"))
+                    .and_then(|conn| Self::warm_ann_index(&conn, &index));
+                if let Err(error) = warm {
+                    eprintln!("[MemoryPilot] ANN warm-up: {error}");
                 }
             })
-            .ok();
+        {
+            eprintln!("[MemoryPilot] ANN worker: {error}");
+        }
     }
 
     pub(super) fn open_ann_index(path: &Path) -> Option<Arc<crate::ann::AnnIndex>> {
@@ -379,6 +364,9 @@ impl Database {
         }
         match crate::ann::AnnIndex::open(Some(ann_path.clone())) {
             Ok(index) => {
+                // A snapshot can lag behind SQLite even when it is non-empty
+                // and its number of keys is exactly right.
+                index.invalidate();
                 let index = Arc::new(index);
                 open_indexes.retain(|_, known| known.strong_count() > 0);
                 open_indexes.insert(ann_path, Arc::downgrade(&index));
@@ -391,16 +379,8 @@ impl Database {
         }
     }
 
-    #[allow(dead_code)]
-    pub(super) fn warm_ann_index(&self) -> Result<(), String> {
-        let Some(ann) = self.ann.clone() else {
-            return Ok(());
-        };
-        if !ann.is_empty() {
-            return Ok(());
-        }
-        let mut stmt = self
-            .conn
+    fn warm_ann_index(conn: &Connection, ann: &crate::ann::AnnIndex) -> Result<(), String> {
+        let mut stmt = conn
             .prepare("SELECT id, embedding FROM memories WHERE embedding IS NOT NULL")
             .map_err(|error| format!("ANN warm prepare: {}", error))?;
         let rows = stmt
@@ -410,19 +390,9 @@ impl Database {
                 Ok((id, blob))
             })
             .map_err(|error| format!("ANN warm query: {}", error))?;
-        let mut added = 0usize;
-        for row in rows.flatten() {
-            let (id, blob) = row;
-            let vector = crate::embedding::blob_to_vec(&blob);
-            if vector.is_empty() {
-                continue;
-            }
-            if ann.add(&id, &vector).is_ok() {
-                added += 1;
-            }
-        }
-        if added > 0 {
-            let _ = ann.persist();
+        ann.reconcile(rows)?;
+        if ann.is_dirty() {
+            ann.persist()?;
         }
         Ok(())
     }

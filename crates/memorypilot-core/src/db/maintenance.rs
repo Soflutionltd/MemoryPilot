@@ -2,27 +2,39 @@
 
 use super::*;
 
+#[cfg(test)]
+#[path = "ann_recovery_tests.rs"]
+mod ann_recovery_tests;
+
 /// How long a memory the lifecycle removed (expired, bulk-deleted) stays in
 /// the archive, where `restore_archived` can bring it back.
 pub(super) const REMOVED_ARCHIVE_RETENTION_DAYS: i64 = 90;
 
+struct BackfillJob {
+    id: String,
+    content: String,
+    kind: String,
+    project: Option<String>,
+    created_at: String,
+    previous: Option<Vec<u8>>,
+    embed_text: String,
+}
+
 impl Database {
-    pub(super) fn hygiene_report(&self) -> crate::gc::HygieneReport {
+    pub(super) fn hygiene_report(&self) -> Result<crate::gc::HygieneReport, String> {
         let stale_threshold = (Utc::now() - chrono::Duration::days(30)).to_rfc3339();
-        crate::gc::HygieneReport {
-            projects_missing_path: self.count_rows("SELECT COUNT(*) FROM projects WHERE trim(path) = ''", []),
-            memory_project_mismatches: self.count_rows("SELECT COUNT(*) FROM memories m WHERE m.project IS NOT NULL AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.name = m.project)", []),
-            never_accessed_memories: self.count_rows("SELECT COUNT(*) FROM memories WHERE access_count = 0", []),
-            stale_low_value_memories: self.count_rows("SELECT COUNT(*) FROM memories WHERE importance <= 2 AND access_count = 0 AND updated_at < ?1", params![stale_threshold]),
-            orphan_entities: self.count_rows("SELECT COUNT(*) FROM memory_entities WHERE memory_id NOT IN (SELECT id FROM memories)", []),
-            orphan_links: self.count_rows("SELECT COUNT(*) FROM memory_links WHERE source_id NOT IN (SELECT id FROM memories) OR target_id NOT IN (SELECT id FROM memories)", []),
-            credential_memories: self.count_rows("SELECT COUNT(*) FROM memories WHERE kind = 'credential'", []),
-            global_memories: self.count_rows("SELECT COUNT(*) FROM memories WHERE project IS NULL", []),
-        }
+        Ok(crate::gc::HygieneReport {
+            projects_missing_path: self.count_rows("SELECT COUNT(*) FROM projects WHERE trim(path) = ''", [])?,
+            memory_project_mismatches: self.count_rows("SELECT COUNT(*) FROM memories m WHERE m.project IS NOT NULL AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.name = m.project)", [])?,
+            never_accessed_memories: self.count_rows("SELECT COUNT(*) FROM memories WHERE access_count = 0", [])?,
+            stale_low_value_memories: self.count_rows("SELECT COUNT(*) FROM memories WHERE importance <= 2 AND access_count = 0 AND updated_at < ?1", params![stale_threshold])?,
+            orphan_entities: self.count_rows("SELECT COUNT(*) FROM memory_entities WHERE memory_id NOT IN (SELECT id FROM memories)", [])?,
+            orphan_links: self.count_rows("SELECT COUNT(*) FROM memory_links WHERE source_id NOT IN (SELECT id FROM memories) OR target_id NOT IN (SELECT id FROM memories)", [])?,
+            credential_memories: self.count_rows("SELECT COUNT(*) FROM memories WHERE kind = 'credential'", [])?,
+            global_memories: self.count_rows("SELECT COUNT(*) FROM memories WHERE project IS NULL", [])?,
+        })
     }
 
-    /// A `COUNT(*)` as a `usize`, 0 when the query fails: the hygiene report is
-    /// advisory and must not stop on one unreadable table.
     /// `(key, count)` rows of a `GROUP BY` query; a failing row is an error.
     fn counts<K: rusqlite::types::FromSql>(&self, sql: &str) -> Result<Vec<(K, i64)>, String> {
         let failed = |e: rusqlite::Error| format!("Counts: {}", e);
@@ -31,12 +43,18 @@ impl Database {
         rows.collect::<Result<_, _>>().map_err(failed)
     }
 
-    fn count_rows<P: rusqlite::Params>(&self, sql: &str, params: P) -> usize {
-        self.conn
-            .query_row(sql, params, |row| row.get::<_, i64>(0))
-            .ok()
-            .and_then(|count| usize::try_from(count).ok())
-            .unwrap_or(0)
+    fn count_rows<P: rusqlite::Params>(&self, sql: &str, params: P) -> Result<usize, String> {
+        let count: i64 = self.conn
+            .query_row(sql, params, |row| row.get(0))
+            .map_err(|error| format!("Maintenance count: {error}"))?;
+        usize::try_from(count).map_err(|_| format!("Invalid maintenance count: {count}"))
+    }
+
+    fn database_size(&self) -> Result<u64, String> {
+        let Some(path) = self.conn.path().filter(|path| !path.is_empty()) else {
+            return Ok(0); // In-memory database.
+        };
+        std::fs::metadata(path).map(|metadata| metadata.len()).map_err(|error| format!("Database size: {error}"))
     }
 
     // ─── TTL / EXPIRATION ─────────────────────────────
@@ -115,8 +133,7 @@ impl Database {
             gc_score: f64,
         }
 
-        let db_path = crate::layout::memory_db().unwrap_or_default();
-        let size_before = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+        let size_before = self.database_size()?;
 
         let mut expired_removed = 0;
         if !dry_run {
@@ -213,16 +230,13 @@ impl Database {
                             });
 
                             if !dry_run {
-                                if let Ok((merged, _)) = self.add_memory(&crate::db::NewMemory { content: &merged_content, kind, project: proj.as_deref(), tags: &["merged".to_string()], source: "gc_compressor", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() }) {
-                                    for id in ids_to_delete {
-                                        if id == merged.id {
-                                            continue;
-                                        }
-                                        let _ = self.archive_and_delete(&id, "gc_merge", Some(&merged.id));
+                                let (merged, _) = self.add_memory(&crate::db::NewMemory { content: &merged_content, kind, project: proj.as_deref(), tags: &["merged".to_string()], source: "gc_compressor", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })?;
+                                for id in ids_to_delete {
+                                    if id != merged.id && self.archive_and_delete(&id, "gc_merge", Some(&merged.id))? {
                                         memories_compressed += 1;
                                     }
-                                    groups_merged += 1;
                                 }
+                                groups_merged += 1;
                             } else {
                                 memories_compressed += ids_to_delete.len();
                                 groups_merged += 1;
@@ -241,16 +255,16 @@ impl Database {
                     "DELETE FROM memory_entities WHERE memory_id NOT IN (SELECT id FROM memories)",
                     [],
                 )
-                .unwrap_or(0);
+                .map_err(|error| format!("GC orphan entities: {error}"))?;
 
             orphan_links_removed += self.conn.execute(
                 "DELETE FROM memory_links WHERE source_id NOT IN (SELECT id FROM memories) OR target_id NOT IN (SELECT id FROM memories)",
                 []
-            ).unwrap_or(0);
+            ).map_err(|error| format!("GC orphan links: {error}"))?;
         }
 
-        let size_after = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
-        let hygiene = self.hygiene_report();
+        let size_after = self.database_size()?;
+        let hygiene = self.hygiene_report()?;
 
         Ok(crate::gc::GcReport {
             expired_removed,
@@ -338,16 +352,13 @@ impl Database {
                 let kinds: Vec<String> = chunk.iter().map(|(_, _, k)| k.clone()).collect();
                 let capsule = crate::gc::capsule_summary(&contents, &kinds, project.as_deref());
 
-                if let Ok((capsule_memory, _)) = self.add_memory(&crate::db::NewMemory { content: &capsule, kind: "note", project: project.as_deref(), tags: &["capsule".to_string(), "compressed".to_string()], source: "auto_capsule", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() }) {
-                    for (id, _, _) in chunk {
-                        if *id == capsule_memory.id {
-                            continue;
-                        }
-                        let _ = self.archive_and_delete(id, "capsule", Some(&capsule_memory.id));
+                let (capsule_memory, _) = self.add_memory(&crate::db::NewMemory { content: &capsule, kind: "note", project: project.as_deref(), tags: &["capsule".to_string(), "compressed".to_string()], source: "auto_capsule", importance: 3, expires_at: None, metadata: None, scope: &MemoryScope::default() })?;
+                for (id, _, _) in chunk {
+                    if *id != capsule_memory.id && self.archive_and_delete(id, "capsule", Some(&capsule_memory.id))? {
                         memories_compressed += 1;
                     }
-                    capsules_created += 1;
                 }
+                capsules_created += 1;
             }
         }
 
@@ -470,10 +481,7 @@ impl Database {
         use serde_json::json;
         let now = chrono::Utc::now();
 
-        let total: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0))
-            .unwrap_or(0);
+        let total = self.count_rows("SELECT COUNT(*) FROM memories", [])?;
 
         // By kind
         let by_kind: Vec<(String, i64)> =
@@ -487,63 +495,43 @@ impl Database {
             self.counts("SELECT importance, COUNT(*) FROM memories GROUP BY importance ORDER BY importance DESC")?;
 
         // Pinned count
-        let pinned: i64 = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM memories WHERE tags LIKE '%\"pinned\"%'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
+        let pinned = self.count_rows("SELECT COUNT(*) FROM memories WHERE tags LIKE '%\"pinned\"%'", [])?;
 
         // Stale memories (> 30 days, importance <= 2)
         let cutoff_30 = (now - chrono::Duration::days(30)).to_rfc3339();
-        let stale: i64 = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM memories WHERE updated_at < ?1 AND importance <= 2",
-                params![cutoff_30],
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
+        let stale = self.count_rows(
+            "SELECT COUNT(*) FROM memories WHERE updated_at < ?1 AND importance <= 2", params![cutoff_30],
+        )?;
 
         // Compression potential (compressible old memories)
-        let compressible: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM memories WHERE updated_at < ?1 AND importance <= 3 AND kind NOT IN ('credential', 'architecture', 'transcript_chunk', 'external_request') AND tags NOT LIKE '%pinned%'",
-            params![cutoff_30], |r| r.get(0),
-        ).unwrap_or(0);
+        let compressible = self.count_rows(
+            "SELECT COUNT(*) FROM memories WHERE updated_at < ?1 AND importance <= 3 AND kind NOT IN ('credential', 'architecture', 'transcript_chunk', 'external_request') AND tags NOT LIKE '%pinned%' AND expires_at IS NULL",
+            params![cutoff_30],
+        )?;
 
         // Average age in days
         let avg_age: f64 = self
             .conn
             .query_row(
-                "SELECT AVG(julianday('now') - julianday(created_at)) FROM memories",
+                "SELECT COALESCE(AVG(julianday('now') - julianday(created_at)), 0.0) FROM memories",
                 [],
                 |r| r.get(0),
             )
-            .unwrap_or(0.0);
+            .map_err(|error| format!("Maintenance average age: {error}"))?;
 
         // Orphan entities and links
-        let orphan_entities: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM memory_entities WHERE memory_id NOT IN (SELECT id FROM memories)", [], |r| r.get(0),
-        ).unwrap_or(0);
-        let orphan_links: i64 = self.conn.query_row(
-            "SELECT COUNT(*) FROM memory_links WHERE source_id NOT IN (SELECT id FROM memories) OR target_id NOT IN (SELECT id FROM memories)", [], |r| r.get(0),
-        ).unwrap_or(0);
+        let orphan_entities = self.count_rows(
+            "SELECT COUNT(*) FROM memory_entities WHERE memory_id NOT IN (SELECT id FROM memories)", [],
+        )?;
+        let orphan_links = self.count_rows(
+            "SELECT COUNT(*) FROM memory_links WHERE source_id NOT IN (SELECT id FROM memories) OR target_id NOT IN (SELECT id FROM memories)", [],
+        )?;
 
         // DB size
-        let db_path = crate::layout::memory_db().unwrap_or_default();
-        let db_size = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+        let db_size = self.database_size()?;
 
         // Capsule count
-        let capsules: i64 = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM memories WHERE tags LIKE '%\"capsule\"%'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
+        let capsules = self.count_rows("SELECT COUNT(*) FROM memories WHERE tags LIKE '%\"capsule\"%'", [])?;
 
         Ok(json!({
             "total_memories": total,
@@ -694,30 +682,13 @@ impl Database {
     // ─── STATS ────────────────────────────────────────
 
     pub fn stats(&self) -> Result<serde_json::Value, String> {
-        let total: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM memories", [], |r| r.get(0))
-            .unwrap_or(0);
-        let global: i64 = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM memories WHERE project IS NULL",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
-        let projects: i64 = self
-            .conn
-            .query_row("SELECT COUNT(*) FROM projects", [], |r| r.get(0))
-            .unwrap_or(0);
-        let expired: i64 = self
-            .conn
-            .query_row(
-                "SELECT COUNT(*) FROM memories WHERE expires_at IS NOT NULL AND julianday(expires_at) < julianday(?1)",
-                params![Utc::now().to_rfc3339()],
-                |r| r.get(0),
-            )
-            .unwrap_or(0);
+        let total = self.count_rows("SELECT COUNT(*) FROM memories", [])?;
+        let global = self.count_rows("SELECT COUNT(*) FROM memories WHERE project IS NULL", [])?;
+        let projects = self.count_rows("SELECT COUNT(*) FROM projects", [])?;
+        let expired = self.count_rows(
+            "SELECT COUNT(*) FROM memories WHERE expires_at IS NOT NULL AND julianday(expires_at) < julianday(?1)",
+            params![Utc::now().to_rfc3339()],
+        )?;
 
         let mut by_kind = serde_json::Map::new();
         for (kind, count) in self.counts::<String>("SELECT kind, COUNT(*) FROM memories GROUP BY kind")? {
@@ -729,8 +700,7 @@ impl Database {
         {
             by_project.insert(project, serde_json::json!(count));
         }
-        let db_path = crate::layout::memory_db().unwrap_or_default();
-        let size = std::fs::metadata(&db_path).map(|m| m.len()).unwrap_or(0);
+        let size = self.database_size()?;
         let size_str = if size < 1024 {
             format!("{} B", size)
         } else if size < 1048576 {
@@ -738,7 +708,7 @@ impl Database {
         } else {
             format!("{:.1} MB", size as f64 / 1048576.0)
         };
-        let hygiene = self.hygiene_report();
+        let hygiene = self.hygiene_report()?;
 
         Ok(
             serde_json::json!({ "total_memories": total, "global_memories": global, "projects": projects,
@@ -775,9 +745,9 @@ impl Database {
 
     pub(super) fn backfill_embeddings_inner(&self, force: bool) -> Result<usize, String> {
         let sql = if force {
-            "SELECT id, content, content_hash, kind, project, created_at FROM memories"
+            "SELECT id, content, embedding, kind, project, created_at FROM memories"
         } else {
-            "SELECT id, content, content_hash, kind, project, created_at FROM memories WHERE embedding IS NULL"
+            "SELECT id, content, embedding, kind, project, created_at FROM memories WHERE embedding IS NULL"
         };
         let mut stmt = self
             .conn
@@ -792,77 +762,60 @@ impl Database {
                 let content: String = row.get(1)?;
                 let embed_text =
                     Self::embedding_input(&kind, project.as_deref(), &created_at, &content);
-                Ok((
-                    row.get::<_, String>(0)?,
+                Ok(BackfillJob {
+                    id: row.get(0)?,
                     content,
-                    row.get::<_, Option<String>>(2)?,
+                    previous: row.get(2)?,
+                    kind,
+                    project,
+                    created_at,
                     embed_text,
-                ))
+                })
             })
             .map_err(|e| format!("Backfill query: {}", e))?;
 
-        // (id, raw content for the hash, text handed to the encoder)
-        let mut to_embed: Vec<(String, String, String)> = Vec::new();
-        let mut skipped = 0usize;
-        for r in rows {
-            let (id, content, existing_hash, embed_text) = r.map_err(|e| format!("Backfill query: {}", e))?;
-            if !force {
-                let new_hash = content_hash(&content);
-                if existing_hash.as_deref() == Some(&new_hash) {
-                    let has_emb: bool = self
-                        .conn
-                        .query_row(
-                            "SELECT embedding IS NOT NULL FROM memories WHERE id = ?1",
-                            params![&id],
-                            |r| r.get(0),
-                        )
-                        .unwrap_or(false);
-                    if has_emb {
-                        skipped += 1;
-                        continue;
-                    }
-                }
-            }
-            to_embed.push((id, content, embed_text));
-        }
-
+        let to_embed = rows.collect::<Result<Vec<_>, _>>().map_err(|error| format!("Backfill row: {error}"))?;
+        drop(stmt);
         if to_embed.is_empty() {
-            if skipped > 0 {
-                eprintln!(
-                    "  Skipped {} memories (content unchanged, embedding exists)",
-                    skipped
-                );
-            }
             return Ok(0);
         }
 
-        eprintln!(
-            "  Computing embeddings for {} memories (skipped {} unchanged)...",
-            to_embed.len(),
-            skipped
-        );
+        eprintln!("  Computing embeddings for {} memories...", to_embed.len());
 
-        let texts: Vec<&str> = to_embed.iter().map(|(_, _, t)| t.as_str()).collect();
+        let texts: Vec<&str> = to_embed.iter().map(|job| job.embed_text.as_str()).collect();
         let embeddings = crate::embedding::embed_batch(&texts).map_err(|error| format!("Embeddings not computed: {}", error))?;
+        self.store_backfill(&to_embed, &embeddings, force)
+    }
+
+    fn store_backfill(&self, jobs: &[BackfillJob], embeddings: &[Vec<f32>], force: bool) -> Result<usize, String> {
+        if jobs.len() != embeddings.len() {
+            return Err(format!("Backfill: {} vectors for {} memories", embeddings.len(), jobs.len()));
+        }
+        // Compare all encoder inputs and the old blob, including NULL. Even
+        // a forced rebuild must not clobber a newer edit or worker result.
+        let mut update = self.conn.prepare(
+            "UPDATE memories SET embedding = ?1, content_hash = ?2
+             WHERE id = ?3 AND content = ?4 AND kind = ?5 AND project IS ?6
+               AND created_at = ?7 AND embedding IS ?8",
+        ).map_err(|error| format!("Backfill prepare write: {error}"))?;
         let mut count = 0;
-        for ((id, content, _), emb) in to_embed.iter().zip(embeddings.iter()) {
+        for (job, emb) in jobs.iter().zip(embeddings) {
             let blob = crate::embedding::vec_to_blob(emb);
-            let hash = content_hash(content);
-            let _ = self.conn.execute(
-                "UPDATE memories SET embedding = ?1, content_hash = ?2 WHERE id = ?3",
-                params![blob, &hash, id],
-            );
-            if let Some(ann) = self.ann.as_ref() {
-                let _ = ann.add(id, emb);
-            }
-            count += 1;
+            let mut write = || update.execute(params![
+                blob, content_hash(&job.content), job.id, job.content,
+                job.kind, job.project, job.created_at, job.previous,
+            ]).map_err(|error| format!("Backfill write: {error}"));
+            count += match self.ann.as_ref() {
+                Some(index) => index.add_if_written(&job.id, emb, &blob, write)?,
+                None => write()?,
+            };
         }
         if count > 0 {
             if let Some(ann) = self.ann.as_ref() {
-                let _ = ann.persist();
+                ann.persist()?;
             }
         }
-        if force {
+        if force && count == jobs.len() {
             // Every vector now comes from the active model: record it so
             // the next `open_at` does not re-invalidate the corpus.
             self.set_config(EMBEDDING_MODEL_KEY, crate::embedding::model_label())?;
