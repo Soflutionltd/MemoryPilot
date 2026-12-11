@@ -12,7 +12,7 @@
 //! it last saw, for the searches of the other processes. When it exits,
 //! the next server to look takes over.
 
-use super::{claude, cursor, ConversationStore, Sources, SyncOptions, SyncReport};
+use super::{claude, cursor, cursor_host, ConversationStore, Memory, Sources, SyncOptions, SyncReport};
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,10 +21,17 @@ use std::time::{Duration, Instant};
 
 /// How often the sources are looked at: what is said in a session can be
 /// found from another one this long after, plus the time to read it.
-pub const LOOK_EVERY: Duration = Duration::from_secs(10);
+pub const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// The look compares sizes and dates. What it cannot see change (a title
 /// kept in another file, an archive) is read at this pace all the same.
 const SYNC_AT_LEAST_EVERY: Duration = Duration::from_secs(600);
+/// Cursor's first store is one file for every window, and weighs up to a
+/// hundred gigabytes: listing what it holds takes a second.
+const FIRST_CURSOR_STORE_EVERY: Duration = Duration::from_secs(10);
+/// A source that took a second to read is left alone for this many: the
+/// keeping of the index never takes more than a tenth of one core.
+const REST: u32 = 10;
+const LONGEST_REST: Duration = Duration::from_secs(60);
 /// A search trusts the index while the last look is this recent. Past it
 /// the keeper is taken for stopped and the search catches up by itself.
 const TRUSTED_FOR: Duration = Duration::from_secs(120);
@@ -174,6 +181,12 @@ struct Looker {
     beat: Option<PathBuf>,
     beat_error: Option<String>,
     synced: Option<(Seen, Instant)>,
+    /// Until when each source is left alone.
+    resting: Resting,
+    /// How many times what it took a source is left alone for (see `REST`).
+    rest: u32,
+    /// How long Cursor's first store is left alone at least.
+    first_cursor_store_every: Duration,
     failed_at: Option<Instant>,
     last_error: Option<String>,
     sync_at_least_every: Duration,
@@ -182,7 +195,7 @@ struct Looker {
 
 impl Looker {
     fn new(upkeep: Arc<Upkeep>) -> Self {
-        Self { upkeep, beat: None, beat_error: None, synced: None, failed_at: None, last_error: None, sync_at_least_every: SYNC_AT_LEAST_EVERY, retry_after: RETRY_AFTER }
+        Self { upkeep, beat: None, beat_error: None, synced: None, resting: Resting::default(), rest: 0, first_cursor_store_every: Duration::ZERO, failed_at: None, last_error: None, sync_at_least_every: SYNC_AT_LEAST_EVERY, retry_after: RETRY_AFTER }
     }
 
     /// Writes the state for the searches of the other processes. Written
@@ -219,12 +232,14 @@ impl Looker {
             return;
         }
         let changed = match self.synced {
-            Some((before, at)) if at.elapsed() < self.sync_at_least_every => {
-                Sources { cursor: before.cursor != seen.cursor, claude: before.claude != seen.claude }
-            }
+            Some((before, at)) if at.elapsed() < self.sync_at_least_every => Sources {
+                cursor: before.cursor != seen.cursor && !Resting::is(self.resting.cursor),
+                cursor_host: before.cursor_host != seen.cursor_host && !Resting::is(self.resting.cursor_host),
+                claude: before.claude != seen.claude && !Resting::is(self.resting.claude),
+            },
             _ => Sources::ALL,
         };
-        if !changed.cursor && !changed.claude {
+        if changed == Sources::NONE {
             self.upkeep.mark_current();
             return;
         }
@@ -232,6 +247,7 @@ impl Looker {
         self.say();
         let upkeep = Arc::clone(&self.upkeep);
         let _syncing = Syncing(&upkeep.syncing);
+        let started = Instant::now();
         let error = match sync(changed) {
             Ok(report) if report.errors.is_empty() => None,
             Ok(report) => Some(report.errors.join(" | ")),
@@ -242,8 +258,13 @@ impl Looker {
                 // What was seen before the sync: what was written
                 // meanwhile differs from it and is read at the next look.
                 // A sync of one source keeps the date of the last whole one.
-                let whole_at = self.synced.map(|(_, at)| at).filter(|_| changed != Sources::ALL);
-                self.synced = Some((seen, whole_at.unwrap_or_else(Instant::now)));
+                // A source at rest is still to be read: it stays as it was.
+                self.synced = Some(match self.synced {
+                    Some((before, at)) if changed != Sources::ALL => (before.with(seen, changed), at),
+                    _ => (seen, Instant::now()),
+                });
+                let rest = (started.elapsed() * self.rest).min(LONGEST_REST);
+                self.resting.after(changed, rest, self.first_cursor_store_every);
                 self.failed_at = None;
                 self.last_error = None;
                 self.upkeep.mark_current();
@@ -277,7 +298,46 @@ fn stamp(path: &Path) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Seen {
     cursor: u64,
+    cursor_host: u64,
     claude: u64,
+}
+
+impl Seen {
+    /// These, with the ones of `read` as they are in `now`.
+    fn with(self, now: Seen, read: Sources) -> Seen {
+        Seen {
+            cursor: if read.cursor { now.cursor } else { self.cursor },
+            cursor_host: if read.cursor_host { now.cursor_host } else { self.cursor_host },
+            claude: if read.claude { now.claude } else { self.claude },
+        }
+    }
+}
+
+/// Until when each source is left alone, in proportion to what it took.
+#[derive(Debug, Default)]
+struct Resting {
+    cursor: Option<Instant>,
+    cursor_host: Option<Instant>,
+    claude: Option<Instant>,
+}
+
+impl Resting {
+    fn is(until: Option<Instant>) -> bool {
+        until.is_some_and(|until| Instant::now() < until)
+    }
+
+    fn after(&mut self, read: Sources, rest: Duration, first_cursor_store_every: Duration) {
+        let now = Instant::now();
+        if read.cursor {
+            self.cursor = Some(now + rest.max(first_cursor_store_every));
+        }
+        if read.cursor_host {
+            self.cursor_host = Some(now + rest);
+        }
+        if read.claude {
+            self.claude = Some(now + rest);
+        }
+    }
 }
 
 fn look_at_sources() -> Seen {
@@ -299,6 +359,14 @@ fn look_at_sources() -> Seen {
     }
     let cursor = super::hash_key(&seen);
     seen.clear();
+    // Unreadable, it changes nothing here: the sync says why.
+    for session in cursor_host::default_root().and_then(|root| cursor_host::list_sessions(&root).ok()).unwrap_or_default() {
+        seen.push_str(&session.id);
+        seen.push(':');
+        seen.push_str(&session.version);
+    }
+    let cursor_host = super::hash_key(&seen);
+    seen.clear();
     let (files, _) = claude::list_sessions(&claude::default_roots());
     for file in &files {
         seen.push_str(&file.path.to_string_lossy());
@@ -306,13 +374,13 @@ fn look_at_sources() -> Seen {
         seen.push_str(&file.version);
         seen.push(';');
     }
-    Seen { cursor, claude: super::hash_key(&seen) }
+    Seen { cursor, cursor_host, claude: super::hash_key(&seen) }
 }
 
-fn sync_index(path: &Path, sources: Sources) -> Result<SyncReport, String> {
+fn sync_index(path: &Path, sources: Sources, memory: &mut Memory) -> Result<SyncReport, String> {
     crate::secrets::ensure_known_secrets();
     let mut store = ConversationStore::open(path)?;
-    let report = super::sync(&mut store, &SyncOptions { budget: None, sources });
+    let report = super::sync_with(&mut store, &SyncOptions { budget: None, sources }, memory);
     drop(store);
     // New messages are found by their words at once, by their meaning
     // once embedded. `None` when a catch-up is already running.
@@ -365,6 +433,8 @@ pub fn start(path: PathBuf) -> Result<(), String> {
             let index = keeping.index.as_path();
             let mut looker = Looker::new(Arc::clone(&keeping.upkeep));
             looker.beat = Some(beat_path(index));
+            looker.rest = REST;
+            let mut memory = Memory::default();
             let mut held = None;
             let mut lock_error: Option<String> = None;
             loop {
@@ -384,7 +454,13 @@ pub fn start(path: PathBuf) -> Result<(), String> {
                     }
                 }
                 if held.is_some() && index.exists() {
-                    looker.look(look_at_sources(), |sources| sync_index(index, sources));
+                    // Once Cursor keeps its conversations in its agent
+                    // host, its first store holds nothing new.
+                    looker.first_cursor_store_every = match cursor_host::default_root() {
+                        Some(_) => SYNC_AT_LEAST_EVERY,
+                        None => FIRST_CURSOR_STORE_EVERY,
+                    };
+                    looker.look(look_at_sources(), |sources| sync_index(index, sources, &mut memory));
                 }
                 std::thread::sleep(LOOK_EVERY);
             }
@@ -397,14 +473,14 @@ pub fn start(path: PathBuf) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const CLAUDE_ONLY: Sources = Sources { cursor: false, claude: true };
+    const CLAUDE_ONLY: Sources = Sources { cursor: false, cursor_host: false, claude: true };
 
     fn failed(error: &str) -> SyncReport {
         SyncReport { errors: vec![error.to_string()], ..SyncReport::default() }
     }
 
     fn seen(cursor: u64, claude: u64) -> Seen {
-        Seen { cursor, claude }
+        Seen { cursor, cursor_host: 0, claude }
     }
 
     #[test]
@@ -423,7 +499,8 @@ mod tests {
             // Forgotten, so that the next sync is seen as a first one.
             *upkeep.current_at.lock().unwrap() = None;
         }
-        assert_eq!(read, [Sources::ALL, CLAUDE_ONLY, Sources::ALL], "everything at first, then what moved");
+        let both = Sources { cursor: true, cursor_host: false, claude: true };
+        assert_eq!(read, [Sources::ALL, CLAUDE_ONLY, both], "everything at first, then what moved");
     }
 
     #[test]
@@ -539,5 +616,41 @@ mod tests {
         assert_eq!(upkeep.state(), State::Current);
         upkeep.trusted_for = Duration::ZERO;
         assert_eq!(upkeep.state(), State::Off);
+    }
+
+    #[test]
+    fn a_source_slow_to_read_is_left_alone_in_proportion_and_the_others_go_on() {
+        let mut looker = Looker::new(Arc::new(Upkeep::new()));
+        looker.rest = REST;
+        let mut read = Vec::new();
+        looker.look(seen(1, 1), |_| Ok(SyncReport::default()));
+        looker.resting = Resting::default();
+        looker.look(seen(2, 1), |sources| {
+            read.push(sources);
+            std::thread::sleep(Duration::from_millis(500));
+            Ok(SyncReport::default())
+        });
+        looker.look(seen(3, 2), |sources| {
+            read.push(sources);
+            Ok(SyncReport::default())
+        });
+        assert_eq!(read[1], CLAUDE_ONLY, "the slow one rests, the other is read");
+        // What moved meanwhile was not forgotten.
+        looker.resting = Resting::default();
+        looker.look(seen(3, 2), |sources| {
+            read.push(sources);
+            Ok(SyncReport::default())
+        });
+        assert_eq!(read[2], Sources { cursor: true, cursor_host: false, claude: false });
+        assert_eq!(read.len(), 3);
+    }
+
+    #[test]
+    fn cursors_first_store_is_not_listed_at_every_look() {
+        let mut looker = Looker::new(Arc::new(Upkeep::new()));
+        looker.first_cursor_store_every = FIRST_CURSOR_STORE_EVERY;
+        looker.look(seen(1, 1), |_| Ok(SyncReport::default()));
+        looker.look(seen(2, 1), |_| panic!("listed again at once"));
+        assert_eq!(looker.upkeep.state(), State::Current);
     }
 }

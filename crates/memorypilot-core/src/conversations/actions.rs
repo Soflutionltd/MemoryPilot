@@ -16,7 +16,8 @@ pub const MAX_ACTION_CHARS: usize = 300;
 /// Tools that only read or edit the workspace, by the last part of their
 /// name. A call carrying a URL is kept whatever its name.
 const QUIET: &[&str] = &[
-    "read", "read_file", "grep", "grep_search", "glob", "glob_file_search", "ls", "list_dir", "codebase_search",
+    "read", "read_file", "readfile", "readlints", "strreplace", "askquestion", "awaitshell", "updatecurrentstep",
+    "getdynamictools", "rg", "grep", "grep_search", "glob", "glob_file_search", "ls", "list_dir", "codebase_search",
     "file_search", "edit", "edit_file", "write", "multiedit", "search_replace", "notebookedit", "delete_file",
     "todowrite", "todo_write", "update_plan", "toolsearch", "agent", "task", "skill", "read_lints", "wrap_up",
 ];
@@ -108,6 +109,27 @@ pub fn action_line(name: &str, arguments: &Value) -> Option<String> {
     Some(if said.is_empty() { name.to_string() } else { format!("{}: {}", name, said) })
 }
 
+/// Tools that write to a file, by the last part of their name.
+const WRITERS: &[&str] = &[
+    "edit", "edit_file", "write", "write_file", "multiedit", "strreplace", "search_replace", "notebookedit", "delete", "delete_file",
+];
+const PATHS: &[&str] = &["file_path", "path", "target_file", "notebook_path", "relativeWorkspacePath"];
+
+/// The file a tool call writes to, or `None` for any other call.
+pub fn edited_file(name: &str, arguments: &Value) -> Option<String> {
+    if !WRITERS.contains(&short_name(name.trim()).to_lowercase().as_str()) {
+        return None;
+    }
+    let path_in = |arguments: &Value| {
+        PATHS.iter().find_map(|key| arguments.get(*key)?.as_str()).map(str::trim).filter(|path| !path.is_empty()).map(str::to_string)
+    };
+    match arguments {
+        // Cursor's first store keeps the arguments as a JSON string.
+        Value::String(text) => path_in(&serde_json::from_str(text).ok()?),
+        other => path_in(other),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,5 +180,14 @@ mod tests {
             vec!["https://developers.example.com/community/threads/42".to_string(), "https://a.b".to_string()]
         );
         assert!(urls("no address here, not even httpd or https://").is_empty());
+    }
+
+    #[test]
+    fn the_file_a_call_writes_to_is_named_and_a_read_names_none() {
+        assert_eq!(edited_file("Edit", &json!({ "file_path": "/work/a.rs", "new_string": "x" })).as_deref(), Some("/work/a.rs"));
+        assert_eq!(edited_file("StrReplace", &json!({ "path": "/work/a.rs" })).as_deref(), Some("/work/a.rs"));
+        assert_eq!(edited_file("search_replace", &json!("{\"target_file\":\"src/a.rs\"}")).as_deref(), Some("src/a.rs"));
+        assert_eq!(edited_file("Read", &json!({ "file_path": "/work/a.rs" })), None);
+        assert_eq!(edited_file("Edit", &json!({ "file_path": " " })), None);
     }
 }

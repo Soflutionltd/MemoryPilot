@@ -371,6 +371,7 @@ mod tests {
             created_at: None,
             version: "1".to_string(),
             source_path: None,
+            branch: None,
         };
         let turn = [
             Message {
@@ -380,6 +381,7 @@ mod tests {
                 order: None,
                 text: "Poste la question sur la musique d'une publication programmée dans leur communauté".to_string(),
                 actions: Vec::new(),
+                files: Vec::new(),
             },
             Message {
                 key: "a".to_string(),
@@ -392,6 +394,7 @@ mod tests {
                     "form_input: Music on a scheduled Instagram post".to_string(),
                     "form_input: A post scheduled through the content publishing API cannot carry a music track. Is there a supported way to attach one?".to_string(),
                 ],
+                files: Vec::new(),
             },
         ];
         store.apply(&source, true, &turn, &[]).expect("apply");

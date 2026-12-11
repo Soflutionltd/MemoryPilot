@@ -12,8 +12,12 @@ pub mod archive;
 pub mod claude;
 pub mod coverage;
 pub mod cursor;
+pub mod cursor_host;
+#[cfg(test)]
+mod host_tests;
 pub mod imported;
 pub mod keeper;
+pub mod recent;
 pub mod search;
 pub mod store;
 pub mod submissions;
@@ -25,7 +29,6 @@ pub use store::ConversationStore;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-#[cfg(test)]
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +47,8 @@ pub struct Message {
     /// What the agent did in this message, one line per tool call that
     /// reaches outside or changes something (see `actions`).
     pub actions: Vec<String>,
+    /// The files it wrote to, as the tool calls name them.
+    pub files: Vec<String>,
 }
 
 /// One conversation as a source describes it. `origin_id` is the unit
@@ -60,6 +65,8 @@ pub struct SourceConversation {
     pub created_at: Option<String>,
     pub version: String,
     pub source_path: Option<String>,
+    /// The git branch it was last seen on.
+    pub branch: Option<String>,
 }
 
 /// Normalises a source timestamp to RFC 3339 UTC with milliseconds, so
@@ -91,19 +98,27 @@ pub struct SyncOptions {
 /// conversations stay as they are in the index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sources {
-    /// Cursor's store, or the archive of its conversations.
+    /// Cursor's first store, or the archive of its conversations.
     pub cursor: bool,
+    /// The agent host, where Cursor keeps its conversations since 3.33.
+    pub cursor_host: bool,
     /// Claude Code and Claude desktop agent sessions.
     pub claude: bool,
 }
 
 impl Sources {
-    pub const ALL: Sources = Sources { cursor: true, claude: true };
+    pub const ALL: Sources = Sources { cursor: true, cursor_host: true, claude: true };
+    pub const NONE: Sources = Sources { cursor: false, cursor_host: false, claude: false };
 }
 
 /// Brings the index up to date with every source. Unchanged origins cost
 /// one version comparison; changed ones only read their new messages.
 pub fn sync(store: &mut ConversationStore, options: &SyncOptions) -> SyncReport {
+    sync_with(store, options, &mut Memory::default())
+}
+
+/// `sync`, by a process that does it again and again.
+pub fn sync_with(store: &mut ConversationStore, options: &SyncOptions, memory: &mut Memory) -> SyncReport {
     let started = Instant::now();
     let mut report = SyncReport::default();
     // A stored credential whose value cannot be read (vault key out of
@@ -125,7 +140,16 @@ pub fn sync(store: &mut ConversationStore, options: &SyncOptions) -> SyncReport 
         over
     };
 
-    if options.sources.cursor {
+    // The agent host first: a conversation that moved there is read from
+    // it, and the first store then leaves it alone.
+    if options.sources.cursor_host {
+        if let Some(root) = cursor_host::default_root() {
+            if let Err(error) = crate::stages::time("cursor host", || sync_cursor_host(store, &root, &mut report, &over_budget)) {
+                report.errors.push(error);
+            }
+        }
+    }
+    if options.sources.cursor && !over_budget(&mut report) {
         match cursor::default_store_path() {
             Some(path) => {
                 if let Err(error) = crate::stages::time("cursor", || sync_cursor(store, &path, &mut report, &over_budget)) {
@@ -141,17 +165,37 @@ pub fn sync(store: &mut ConversationStore, options: &SyncOptions) -> SyncReport 
         }
     }
     if options.sources.claude && !over_budget(&mut report) {
-        crate::stages::time("claude", || sync_claude(store, &mut report, &over_budget));
+        crate::stages::time("claude", || sync_claude(store, memory, &mut report, &over_budget));
     }
     report.elapsed_ms = started.elapsed().as_millis();
     store.record_sync(&report, chrono::Utc::now());
     report
 }
 
+/// What a process that syncs again and again keeps from one sync to the
+/// next, so as to read only what is new. Nothing in it is needed: without
+/// it, a session that changed is read whole.
+#[derive(Default)]
+pub struct Memory {
+    claude_tails: HashMap<String, claude::Tail>,
+    /// The day those were kept: a session is read whole once a day, which
+    /// also settles the days it said nothing on.
+    claude_day: String,
+    claude_titles: Option<(Instant, HashMap<String, String>)>,
+}
+
+/// The titles of the desktop sessions are in hundreds of small files: read
+/// at this pace by a process that keeps the index current.
+const TITLES_EVERY: Duration = Duration::from_secs(60);
+
 fn hash_key(key: &str) -> u64 {
+    hash_bytes(key.as_bytes())
+}
+
+fn hash_bytes(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
-    for byte in key.bytes() {
-        hash ^= byte as u64;
+    for byte in bytes {
+        hash ^= *byte as u64;
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
@@ -171,6 +215,7 @@ fn sync_cursor(
     if unreadable > 0 {
         report.skipped.push(format!("{} Cursor conversations could not be read and were left out", unreadable));
     }
+    let hosted = cursor_host::default_root().is_some();
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
     // Main conversations first, so sub-agents attach to a titled row.
     composers.sort_by_key(|c| c.conversation.origin_id != c.conversation.root_id);
@@ -181,7 +226,11 @@ fn sync_cursor(
         report.origins_checked += 1;
         let source = &composer.conversation;
         let is_main = source.origin_id == source.root_id;
-        if store.origin_version(&source.origin_id)?.as_deref() == Some(source.version.as_str()) {
+        let stored = store.origin_version(&source.origin_id)?;
+        if hosted && stored.as_deref().is_some_and(|version| version.starts_with(cursor_host::VERSION_PREFIX)) {
+            continue;
+        }
+        if stored.as_deref() == Some(source.version.as_str()) {
             // Read before and nothing in it: opened, never written in.
             if is_main && store.seen_hashes(&source.origin_id)?.is_empty() {
                 store.forget_silent_days(&source.root_id, &Default::default(), &today)?;
@@ -229,6 +278,103 @@ fn sync_cursor(
     Ok(())
 }
 
+/// How recently a session must have been written to for the branch its
+/// folder is on to be the one it works on.
+const BRANCH_IS_OF_NOW: Duration = Duration::from_secs(300);
+
+/// Reads the sessions of Cursor's agent host that moved since they were
+/// last read: the turns that are new, and the one in progress.
+fn sync_cursor_host(
+    store: &mut ConversationStore,
+    root: &Path,
+    report: &mut SyncReport,
+    over_budget: &dyn Fn(&mut SyncReport) -> bool,
+) -> Result<(), String> {
+    let mut changed = Vec::new();
+    for session in cursor_host::list_sessions(root)? {
+        report.origins_checked += 1;
+        if store.origin_version(&session.id)?.as_deref() != Some(session.version.as_str()) {
+            changed.push(session);
+        }
+    }
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let parents = cursor_host::parents(root)?;
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let mut sessions = Vec::with_capacity(changed.len());
+    for session in changed {
+        // A sub-agent that moved from the first store stays with the
+        // conversation it was filed under.
+        let root_id = match parents.contains_key(&session.id) {
+            true => cursor_host::root_of(&parents, &session.id),
+            false => store.conversation_of(&session.id)?.unwrap_or_else(|| session.id.clone()),
+        };
+        sessions.push((session, root_id));
+    }
+    // The latest first: a first reading of hundreds of sessions gives what
+    // is being worked on before the rest.
+    sessions.sort_by_key(|(session, _)| std::cmp::Reverse(session.modified));
+    for (session, root_id) in sessions {
+        if over_budget(report) {
+            return Ok(());
+        }
+        let is_main = root_id == session.id;
+        let mut seen = store.seen_hashes(&session.id)?;
+        seen.sort_unstable();
+        // One session that cannot be read does not hold back the others.
+        let mut reading = match cursor_host::read(&session, root_id, &seen) {
+            Ok(reading) => reading,
+            Err(error) => {
+                report.skipped.push(error);
+                continue;
+            }
+        };
+        if reading.unreadable > 0 {
+            report.skipped.push(format!("Cursor conversation {}: {} turns could not be read and were left out", session.id, reading.unreadable));
+        }
+        if session.modified.elapsed().is_ok_and(|age| age < BRANCH_IS_OF_NOW) {
+            reading.conversation.branch = reading.conversation.workspace.as_deref().and_then(branch_of);
+        }
+        // A conversation that moved without its last turn had it indexed
+        // from the first store, under another key.
+        if reading.moved && reading.live.first().map_or(Ok(false), |request| store.holds_request(&session.id, cursor_host::LIVE_PREFIX, &request.text))? {
+            reading.live.clear();
+            reading.live_key = None;
+        }
+        store.drop_live_turns("cursor", &session.id, cursor_host::LIVE_PREFIX, reading.live_key.as_deref())?;
+        let mut messages = reading.messages;
+        messages.extend(reading.live);
+        if is_main && messages.is_empty() && reading.seen.is_empty() {
+            store.forget_silent_days(&session.id, &Default::default(), &today)?;
+        }
+        report.messages_written += store.apply(&reading.conversation, is_main, &messages, &reading.seen)?;
+        report.origins_updated += 1;
+    }
+    Ok(())
+}
+
+/// The branch checked out in `folder`, read from git's own files.
+fn branch_of(folder: &str) -> Option<String> {
+    let mut dir = Path::new(folder);
+    let git = loop {
+        let git = dir.join(".git");
+        if git.exists() {
+            break git;
+        }
+        dir = dir.parent()?;
+    };
+    // In a worktree `.git` is a file that names the folder.
+    let git = if git.is_dir() {
+        git
+    } else {
+        let named = std::fs::read_to_string(&git).ok()?;
+        dir.join(named.trim().strip_prefix("gitdir:")?.trim())
+    };
+    let head = std::fs::read_to_string(git.join("HEAD")).ok()?;
+    head.trim().strip_prefix("ref: refs/heads/").map(str::to_string)
+}
+
 /// Indexes the archived Cursor conversations under the ids and message
 /// keys the live store gave them, so nothing already indexed is doubled.
 pub fn sync_archive(
@@ -239,6 +385,7 @@ pub fn sync_archive(
 ) {
     let (conversations, errors) = archive::read_archive(dir);
     report.errors.extend(errors);
+    let hosted = cursor_host::default_root().is_some();
     for conversation in &conversations {
         let mut read = false;
         for (source, messages) in &conversation.threads {
@@ -248,6 +395,7 @@ pub fn sync_archive(
             report.origins_checked += 1;
             match store.origin_version(&source.origin_id) {
                 Ok(Some(version)) if version == source.version => continue,
+                Ok(Some(version)) if hosted && version.starts_with(cursor_host::VERSION_PREFIX) => continue,
                 Ok(_) => {}
                 Err(error) => {
                     report.errors.push(error);
@@ -277,22 +425,27 @@ pub fn sync_archive(
 
 fn sync_claude(
     store: &mut ConversationStore,
+    memory: &mut Memory,
     report: &mut SyncReport,
     over_budget: &dyn Fn(&mut SyncReport) -> bool,
 ) {
-    sync_claude_roots(store, &claude::default_roots(), report, over_budget);
+    sync_claude_roots(store, &claude::default_roots(), memory, report, over_budget);
 }
 
 fn sync_claude_roots(
     store: &mut ConversationStore,
     roots: &[std::path::PathBuf],
+    memory: &mut Memory,
     report: &mut SyncReport,
     over_budget: &dyn Fn(&mut SyncReport) -> bool,
 ) {
     if roots.is_empty() {
         return;
     }
-    let titles = claude::desktop_titles(roots);
+    if memory.claude_titles.as_ref().is_none_or(|(at, _)| at.elapsed() >= TITLES_EVERY) {
+        memory.claude_titles = Some((Instant::now(), crate::stages::time("claude titles", || claude::desktop_titles(roots))));
+    }
+    let titles = memory.claude_titles.as_ref().map(|(_, titles)| titles.clone()).unwrap_or_default();
     let (files, skipped) = claude::list_sessions(roots);
     report.skipped.extend(skipped);
     // A session resumed from another starts with the lines of that one. They
@@ -307,6 +460,10 @@ fn sync_claude_roots(
         }
     }
     let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    if memory.claude_day != today {
+        memory.claude_tails.clear();
+        memory.claude_day.clone_from(&today);
+    }
     for group in claude::same_session(&files) {
         if over_budget(report) {
             return;
@@ -320,7 +477,25 @@ fn sync_claude_roots(
         if !origin.is_empty() {
             match store.origin_version(origin) {
                 Ok(Some(stored)) if stored == version => continue,
-                Ok(Some(stored)) => files_before = claude::files_in_version(&stored),
+                Ok(Some(stored)) => {
+                    // Read by this process and by no other since: what
+                    // follows its last request is enough.
+                    let tail = memory.claude_tails.remove(origin).filter(|tail| group.len() == 1 && tail.conversation.version == stored);
+                    if let Some(tail) = tail {
+                        match claude::read_tail(group[0], &tail, &titles, &known) {
+                            Ok(Some(session)) => {
+                                apply_claude_tail(store, origin, session, memory, report);
+                                continue;
+                            }
+                            Ok(None) => {}
+                            Err(error) => {
+                                report.errors.push(error);
+                                continue;
+                            }
+                        }
+                    }
+                    files_before = claude::files_in_version(&stored);
+                }
                 Ok(None) => {}
                 Err(error) => {
                     report.errors.push(error);
@@ -360,9 +535,33 @@ fn sync_claude_roots(
             Ok(written) => {
                 report.messages_written += written;
                 report.origins_updated += group.len();
+                if let Some(tail) = session.tail.filter(|_| !origin.is_empty()) {
+                    memory.claude_tails.insert(origin.to_string(), tail);
+                }
             }
             Err(error) => report.errors.push(error),
         }
+    }
+}
+
+/// Writes what a session said since its last known request. The messages
+/// before are in the index already.
+fn apply_claude_tail(store: &mut ConversationStore, origin: &str, session: claude::Session, memory: &mut Memory, report: &mut SyncReport) {
+    let written = store.seen_hashes(origin).and_then(|mut seen| {
+        seen.extend(session.messages.iter().map(|message| hash_key(&message.key)));
+        seen.sort_unstable();
+        seen.dedup();
+        store.apply(&session.conversation, true, &session.messages, &seen)
+    });
+    match written {
+        Ok(written) => {
+            report.messages_written += written;
+            report.origins_updated += 1;
+            if let Some(tail) = session.tail {
+                memory.claude_tails.insert(origin.to_string(), tail);
+            }
+        }
+        Err(error) => report.errors.push(error),
     }
 }
 
@@ -513,6 +712,7 @@ mod tests {
             created_at: None,
             version: "1".to_string(),
             source_path: None,
+            branch: None,
         };
         let messages: Vec<Message> = (0..count)
             .map(|index| Message {
@@ -522,6 +722,7 @@ mod tests {
                 order: None,
                 text: format!("Message {} : le tunnel de paiement de Courly accepte le virement SEPA.", index),
                 actions: Vec::new(),
+                files: Vec::new(),
             })
             .collect();
         store.apply(&source, true, &messages, &[]).unwrap();
@@ -590,7 +791,7 @@ mod tests {
         let mut store = ConversationStore::open(&dir.join("conversations.db")).unwrap();
         let sync = |store: &mut ConversationStore| {
             let mut report = SyncReport::default();
-            sync_claude_roots(store, &[dir.join("projects")], &mut report, &|_| false);
+            sync_claude_roots(store, &[dir.join("projects")], &mut Memory::default(), &mut report, &|_| false);
             assert!(report.errors.is_empty(), "{:?}", report.errors);
         };
         sync(&mut store);
@@ -631,7 +832,7 @@ mod tests {
         std::fs::write(there.join("same.jsonl"), format!("{}{}", first, second)).unwrap();
         let mut store = ConversationStore::open(&dir.join("conversations.db")).unwrap();
         let mut report = SyncReport::default();
-        sync_claude_roots(&mut store, &[dir.join("projects")], &mut report, &|_| false);
+        sync_claude_roots(&mut store, &[dir.join("projects")], &mut Memory::default(), &mut report, &|_| false);
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert_eq!(
             keys(&store, "same"),
@@ -645,7 +846,7 @@ mod tests {
         );
         // Nothing changed: nothing is read or written again.
         let mut again = SyncReport::default();
-        sync_claude_roots(&mut store, &[dir.join("projects")], &mut again, &|_| false);
+        sync_claude_roots(&mut store, &[dir.join("projects")], &mut Memory::default(), &mut again, &|_| false);
         assert_eq!((again.origins_checked, again.origins_updated, again.messages_written), (2, 0, 0));
 
         // One of the two files is cleaned up: what it alone held stays.
@@ -653,7 +854,7 @@ mod tests {
         let all = keys(&store, "same");
         for _ in 0..2 {
             let mut after = SyncReport::default();
-            sync_claude_roots(&mut store, &[dir.join("projects")], &mut after, &|_| false);
+            sync_claude_roots(&mut store, &[dir.join("projects")], &mut Memory::default(), &mut after, &|_| false);
             assert!(after.errors.is_empty(), "{:?}", after.errors);
             assert_eq!(keys(&store, "same"), all);
         }
@@ -692,7 +893,7 @@ mod tests {
         {
             let mut store = ConversationStore::open(&path).unwrap();
             let mut report = SyncReport::default();
-            sync_claude_roots(&mut store, &[dir.join("projects")], &mut report, &|_| false);
+            sync_claude_roots(&mut store, &[dir.join("projects")], &mut Memory::default(), &mut report, &|_| false);
             assert!(report.errors.is_empty(), "{:?}", report.errors);
             // What the former reader left, on this turn and on a turn of a
             // source that is not read again (with a vector already made).
@@ -735,7 +936,7 @@ mod tests {
         let more = call("a2", "2026-11-16T17:30:00Z", "gh issue comment 42 --repo vendor/sdk --body 'Logs joints'");
         std::fs::write(projects.join("s.jsonl"), format!("{}{}", file, more)).unwrap();
         let mut report = SyncReport::default();
-        sync_claude_roots(&mut store, &[dir.join("projects")], &mut report, &|_| false);
+        sync_claude_roots(&mut store, &[dir.join("projects")], &mut Memory::default(), &mut report, &|_| false);
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert_eq!(
             text_of(&store, "claude-code:s:u1#actions").as_deref(),
@@ -783,7 +984,7 @@ mod tests {
         let mut store = ConversationStore::open(&dir.join("conversations.db")).unwrap();
         let sync = |store: &mut ConversationStore| {
             let mut report = SyncReport::default();
-            sync_claude_roots(store, &[dir.join("projects")], &mut report, &|_| false);
+            sync_claude_roots(store, &[dir.join("projects")], &mut Memory::default(), &mut report, &|_| false);
             assert!(report.errors.is_empty(), "{:?}", report.errors);
         };
         let check = |store: &ConversationStore| {
@@ -843,7 +1044,7 @@ mod tests {
         store.record_activity("resumed", "claude", None, day("2026-11-21T10:00:00Z")).unwrap();
 
         let mut report = SyncReport::default();
-        sync_claude_roots(&mut store, &[dir.join("projects")], &mut report, &|_| false);
+        sync_claude_roots(&mut store, &[dir.join("projects")], &mut Memory::default(), &mut report, &|_| false);
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert_eq!(report.skipped.len(), 1, "{:?}", report.skipped);
         assert!(report.skipped[0].contains("resumed.jsonl: 1 lines are not JSON"), "{}", report.skipped[0]);
@@ -872,7 +1073,7 @@ mod tests {
 
         // Nothing changed: no file is read again.
         let mut again = SyncReport::default();
-        sync_claude_roots(&mut store, &[dir.join("projects")], &mut again, &|_| false);
+        sync_claude_roots(&mut store, &[dir.join("projects")], &mut Memory::default(), &mut again, &|_| false);
         assert_eq!((again.origins_checked, again.origins_updated), (2, 0));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -917,6 +1118,74 @@ mod tests {
         sync_cursor(&mut store, &cursor_path, &mut again, &|_| false).unwrap();
         assert_eq!(again.origins_updated, 0);
         assert_eq!(days(&store), ["busy"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A session followed by a server is read from its last request on:
+    /// at every moment the index holds what a whole reading would give.
+    #[test]
+    fn a_session_read_as_it_grows_is_indexed_as_one_read_whole() {
+        let draft = format!("{} {}", SEPA, "Le détail de chaque étape suit, avec ce qui reste à vérifier. ".repeat(5));
+        let edit = r#"{"type":"assistant","uuid":"a2b","sessionId":"grows","timestamp":"2026-12-09T09:01:30Z","gitBranch":"wip/sepa","message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/work/a/pay.ts"}},{"type":"tool_use","name":"Bash","input":{"command":"gh pr create"}}]}}"#;
+        let lines = [
+            line("user", "u1", "grows", "2026-12-09T08:00:00Z", "Prépare la page des tarifs du site"),
+            line("assistant", "a1", "grows", "2026-12-09T08:01:00Z", TARIFS),
+            line("user", "u2", "grows", "2026-12-09T09:00:00Z", "Ajoute le paiement par virement SEPA"),
+            line("assistant", "a2", "grows", "2026-12-09T09:01:00Z", &draft),
+            format!("{}\n", edit),
+            line("assistant", "a3", "grows", "2026-12-09T09:02:00Z", SEPA),
+            line("assistant", "a4", "grows", "2026-12-09T09:03:00Z", "Fait."),
+            line("user", "u3", "grows", "2026-12-09T10:00:00Z", "ok"),
+            line("assistant", "a5", "grows", "2026-12-09T10:01:00Z", TARIFS),
+            line("user", "u4", "grows", "2026-12-09T11:00:00Z", "Ajoute aussi le prélèvement mensuel automatique"),
+        ];
+        let held = |store: &ConversationStore| -> Vec<(String, String, Option<String>, String)> {
+            let mut statement =
+                store.conn.prepare("SELECT source_key, role, at, text FROM segments ORDER BY source_key").unwrap();
+            statement
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        let dir = fresh_dir("grows");
+        let projects = dir.join("projects/-work-a");
+        std::fs::create_dir_all(&projects).unwrap();
+        let file = projects.join("grows.jsonl");
+        // Synced as often, by a process that remembers nothing.
+        let mut whole = ConversationStore::open(&dir.join("whole.db")).unwrap();
+        let mut read_whole = || {
+            sync_claude_roots(&mut whole, &[dir.join("projects")], &mut Memory::default(), &mut SyncReport::default(), &|_| false);
+            held(&whole)
+        };
+        let mut followed = ConversationStore::open(&dir.join("followed.db")).unwrap();
+        let mut memory = Memory::default();
+        let mut said = String::new();
+        for (index, line) in lines.iter().enumerate() {
+            // The end of a line may come later than its beginning.
+            let middle = (0..=line.len() / 2).rev().find(|at| line.is_char_boundary(*at)).unwrap();
+            for part in [&line[..middle], &line[middle..]] {
+                said.push_str(part);
+                std::fs::write(&file, &said).unwrap();
+                let mut report = SyncReport::default();
+                sync_claude_roots(&mut followed, &[dir.join("projects")], &mut memory, &mut report, &|_| false);
+                assert!(report.errors.is_empty(), "{:?}", report.errors);
+                assert_eq!(held(&followed), read_whole(), "after line {}", index);
+            }
+        }
+        assert!(memory.claude_tails.contains_key("grows"));
+        let (branch, edited): (String, String) = followed
+            .conn
+            .query_row("SELECT c.branch, e.path FROM conversations c JOIN edits e ON e.conversation_id = c.id", [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap();
+        assert_eq!((branch.as_str(), edited.as_str()), ("wip/sepa", "/work/a/pay.ts"));
+
+        // The file is not the one that was followed: it is read whole, and
+        // what it no longer holds leaves the index.
+        let other = [line("user", "v1", "grows", "2026-12-09T12:00:00Z", "Une tout autre session, sous le même nom"), lines.concat().repeat(2)].concat();
+        std::fs::write(&file, other.replace("\"u2\"", "\"w2\"")).unwrap();
+        sync_claude_roots(&mut followed, &[dir.join("projects")], &mut memory, &mut SyncReport::default(), &|_| false);
+        assert_eq!(held(&followed), read_whole());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

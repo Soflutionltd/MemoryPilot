@@ -217,6 +217,7 @@ mod tests {
             created_at: None,
             version: "1".to_string(),
             source_path: None,
+            branch: None,
         };
         let messages = [
             Message {
@@ -226,6 +227,7 @@ mod tests {
                 order: None,
                 text: request.to_string(),
                 actions: Vec::new(),
+                files: Vec::new(),
             },
             Message {
                 key: "a".to_string(),
@@ -234,6 +236,7 @@ mod tests {
                 order: None,
                 text: String::new(),
                 actions: actions.iter().map(|action| action.to_string()).collect(),
+                files: Vec::new(),
             },
         ];
         store.apply(&source, true, &messages, &[]).unwrap();

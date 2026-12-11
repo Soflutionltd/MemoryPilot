@@ -41,6 +41,24 @@ pub fn typed_text(raw: &str) -> String {
     text.trim().to_string()
 }
 
+/// How a prompt nobody typed begins, once the blocks the harness wraps
+/// around it are taken off: a sub-agent report, an event of another
+/// session or of the CI, the end of a background command, the summary that
+/// opens a compacted conversation.
+const MACHINE_PROMPT_OPENINGS: &[&str] = &[
+    "<task-notification",
+    "<side-sessions-event",
+    "<ci-monitor-event",
+    "<system_notification",
+    "Briefly inform the user about the task result",
+    "This session is being continued from a previous conversation",
+];
+
+/// Whether a prompt (as `typed_text` gives it) was written by a machine.
+pub fn is_machine_prompt(typed: &str) -> bool {
+    MACHINE_PROMPT_OPENINGS.iter().any(|opening| typed.starts_with(opening))
+}
+
 pub fn truncate_chars(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((index, _)) => text[..index].to_string(),

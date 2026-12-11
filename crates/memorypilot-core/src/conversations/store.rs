@@ -96,6 +96,13 @@ impl ConversationStore {
                 PRIMARY KEY (kind, value, conversation_id, segment_id)
             ) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS refs_by_conversation ON refs(conversation_id, kind);
+            CREATE TABLE IF NOT EXISTS edits (
+                conversation_id TEXT NOT NULL,
+                path TEXT NOT NULL,
+                at TEXT,
+                PRIMARY KEY (conversation_id, path)
+            ) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS conversations_by_update ON conversations(updated_at);
             ",
         )
         .map_err(|error| format!("Conversations schema: {}", error))?;
@@ -104,15 +111,9 @@ impl ConversationStore {
         // Added after the first release of the index: set when the project
         // comes from the folder or its repository, which the mentions
         // counted in the messages must not overrule.
-        if conn.prepare("SELECT project_pinned FROM conversations LIMIT 0").is_err() {
-            // Another process opening the index at the same moment may have added it first.
-            match conn.execute("ALTER TABLE conversations ADD COLUMN project_pinned INTEGER NOT NULL DEFAULT 0", []) {
-                Err(error) if !error.to_string().contains("duplicate column name") => {
-                    return Err(format!("Conversations schema (project_pinned): {}", error));
-                }
-                _ => {}
-            }
-        }
+        add_column(&conn, "project_pinned", "INTEGER NOT NULL DEFAULT 0")?;
+        // The git branch the conversation was last seen on.
+        add_column(&conn, "branch", "TEXT")?;
         let mut conn = conn;
         trim_action_lines_cut_before_masking(&mut conn)?;
         Ok(Self { conn })
@@ -142,6 +143,65 @@ impl ConversationStore {
             .map_err(|error| format!("Origins: {}", error))?;
         let rows = statement.query_map([tool], |row| row.get(0)).map_err(|error| format!("Origins: {}", error))?;
         rows.collect::<Result<_, _>>().map_err(|error| format!("Origins: {}", error))
+    }
+
+    /// The conversation an origin is filed under.
+    pub(super) fn conversation_of(&self, origin_id: &str) -> Result<Option<String>, String> {
+        self.conn
+            .query_row("SELECT conversation_id FROM origins WHERE id = ?1", [origin_id], |row| row.get(0))
+            .optional()
+            .map_err(|error| format!("Origin conversation: {}", error))
+    }
+
+    /// Drops what was kept of a turn in progress (the messages whose key
+    /// begins with `prefix`), except the one `kept` begins: that one still
+    /// goes on. The turn itself is written under the ids of its messages.
+    pub(super) fn drop_live_turns(&mut self, tool: &str, origin_id: &str, prefix: &str, kept: Option<&str>) -> Result<(), String> {
+        let failed = |error: rusqlite::Error| format!("Turn in progress: {}", error);
+        let tx = self.conn.transaction().map_err(failed)?;
+        let live = format!("{}:{}:{}", tool, origin_id, prefix);
+        let kept = kept.map(|kept| format!("{}:{}:{}", tool, origin_id, kept));
+        let keys: Vec<String> = {
+            let mut statement = tx.prepare_cached("SELECT source_key FROM segments WHERE origin_id = ?1").map_err(failed)?;
+            let rows = statement.query_map([origin_id], |row| row.get(0)).map_err(failed)?;
+            rows.collect::<Result<_, _>>().map_err(failed)?
+        };
+        for key in keys.iter().filter(|key| key.starts_with(&live) && kept.as_ref().is_none_or(|kept| !key.starts_with(kept))) {
+            delete_segment(&tx, key)?;
+        }
+        tx.commit().map_err(failed)
+    }
+
+    /// Whether an origin holds `request`, what is kept of a turn in progress
+    /// (keys that begin with `live`) aside. Told by its beginning: a long
+    /// request is kept in parts. A short one ("go on") may be said again:
+    /// only the last one held counts.
+    pub(super) fn holds_request(&self, origin_id: &str, live: &str, request: &str) -> Result<bool, String> {
+        const SHORT: usize = 20;
+        let failed = |error: rusqlite::Error| format!("Requests held: {}", error);
+        let beginning = |text: &str| text.chars().filter(|one| one.is_alphanumeric()).take(80).collect::<String>();
+        let request = beginning(&secrets::redact(request));
+        if request.is_empty() {
+            return Ok(false);
+        }
+        let mut statement = self
+            .conn
+            .prepare_cached(
+                "SELECT text FROM segments
+                 WHERE origin_id = ?1 AND role = 'user' AND source_key NOT GLOB '*#p[0-9]*' AND instr(source_key, ?2) = 0
+                 ORDER BY at DESC, id DESC LIMIT ?3",
+            )
+            .map_err(failed)?;
+        let among = if request.chars().count() < SHORT { 1 } else { -1 };
+        let held = statement
+            .query_map(params![origin_id, format!(":{}", live), among], |row| row.get::<_, String>(0))
+            .map_err(failed)?;
+        for text in held {
+            if beginning(&text.map_err(failed)?) == request {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn seen_hashes(&self, origin_id: &str) -> Result<Vec<u64>, String> {
@@ -218,20 +278,22 @@ impl ConversationStore {
         let tx = self.conn.transaction().map_err(|error| format!("Sync transaction: {}", error))?;
         if is_main {
             tx.execute(
-                "INSERT INTO conversations (id, tool, title, workspace, created_at, source_path)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                "INSERT INTO conversations (id, tool, title, workspace, created_at, source_path, branch)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT(id) DO UPDATE SET
                     title = COALESCE(excluded.title, conversations.title),
                     workspace = COALESCE(excluded.workspace, conversations.workspace),
                     created_at = COALESCE(conversations.created_at, excluded.created_at),
-                    source_path = COALESCE(excluded.source_path, conversations.source_path)",
+                    source_path = COALESCE(excluded.source_path, conversations.source_path),
+                    branch = COALESCE(excluded.branch, conversations.branch)",
                 params![
                     source.root_id,
                     source.tool,
                     source.title,
                     source.workspace,
                     source.created_at,
-                    source.source_path
+                    source.source_path,
+                    source.branch
                 ],
             )
             .map_err(|error| format!("Conversation upsert: {}", error))?;
@@ -329,6 +391,14 @@ impl ConversationStore {
             upsert_parts(tx, source, "step", &key, message.at.as_deref(), body, text::MAX_ANSWER_CHARS)
         };
         for message in messages {
+            for path in &message.files {
+                tx.execute(
+                    "INSERT INTO edits (conversation_id, path, at) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(conversation_id, path) DO UPDATE SET at = MAX(COALESCE(edits.at, ''), COALESCE(excluded.at, ''))",
+                    params![source.root_id, secrets::redact(path), message.at],
+                )
+                .map_err(|error| format!("Edited file: {}", error))?;
+            }
             match message.role {
                 Role::Assistant => {
                     actions.extend(message.actions.iter().map(String::as_str));
@@ -613,6 +683,20 @@ fn embedding_input(role: &str, body: &str, at: Option<&str>, title: Option<&str>
         body
     } else {
         format!("[{}] {}", header.join("; "), body)
+    }
+}
+
+/// Adds a column a later version of the index brought.
+fn add_column(conn: &Connection, name: &str, kind: &str) -> Result<(), String> {
+    if conn.prepare(&format!("SELECT {} FROM conversations LIMIT 0", name)).is_ok() {
+        return Ok(());
+    }
+    // Another process opening the index at the same moment may have added it first.
+    match conn.execute(&format!("ALTER TABLE conversations ADD COLUMN {} {}", name, kind), []) {
+        Err(error) if !error.to_string().contains("duplicate column name") => {
+            Err(format!("Conversations schema ({}): {}", name, error))
+        }
+        _ => Ok(()),
     }
 }
 
@@ -1003,6 +1087,7 @@ mod tests {
             order: None,
             text: text.to_string(),
             actions: Vec::new(),
+            files: Vec::new(),
         }
     }
 
@@ -1028,6 +1113,7 @@ mod tests {
             created_at: None,
             version: "1".to_string(),
             source_path: None,
+            branch: None,
         };
         let progress = "Je regarde le fichier de rapprochement et les colonnes de la table.";
         let first_draft = "Le rapprochement est corrigé, il reste le test à écrire pour la banque.";
@@ -1076,6 +1162,7 @@ mod tests {
             created_at: None,
             version: "1".to_string(),
             source_path: None,
+            branch: None,
         };
         let plan = format!("The plan for the export: one file per month, named by its period. {}", "Each file holds the entries of its month. ".repeat(5));
         let answer = format!("The export is written and tested on three months of entries. {}", "Totals match the ledger. ".repeat(6));
@@ -1138,6 +1225,7 @@ mod tests {
             created_at: None,
             version: "1".to_string(),
             source_path: None,
+            branch: None,
         };
         let draft = format!(
             "Here is the post for the developer community: music cannot be attached to a scheduled post through the API. {}",
@@ -1222,6 +1310,7 @@ mod tests {
             created_at: None,
             version: "1".to_string(),
             source_path: None,
+            branch: None,
         };
         let first = message("u1", Role::User, 1, "Regarde ~/Cursor/App/Planner/lib pour la publication programmée");
         store.apply(&source, true, &[first], &[]).unwrap();
@@ -1257,6 +1346,7 @@ mod tests {
             created_at: None,
             version: "1".to_string(),
             source_path: None,
+            branch: None,
         };
         store
             .apply(&source, true, &[message("u1", Role::User, 1, "Corrige le déploiement du CI de Konta")], &[])

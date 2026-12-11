@@ -791,7 +791,7 @@ const IN_SCOPE: &str = "s.conversation_id IN (SELECT id FROM temp.search_scope)
 
 /// The names a project filter accepts, reduced to letters and digits:
 /// "My App", "my_app" and "my-app" are one name.
-fn wanted_names(project: &str, aliases: &[String]) -> Vec<String> {
+pub(super) fn wanted_names(project: &str, aliases: &[String]) -> Vec<String> {
     std::iter::once(project)
         .chain(aliases.iter().map(String::as_str))
         .map(plain_name)
@@ -799,7 +799,7 @@ fn wanted_names(project: &str, aliases: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn plain_name(name: &str) -> String {
+pub(super) fn plain_name(name: &str) -> String {
     name.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
@@ -936,6 +936,7 @@ mod tests {
                 created_at: None,
                 version: "1".to_string(),
                 source_path: None,
+                branch: None,
             };
             let messages: Vec<Message> = messages
                 .iter()
@@ -947,6 +948,7 @@ mod tests {
                     order: None,
                     text: text.to_string(),
                     actions: Vec::new(),
+                    files: Vec::new(),
                 })
                 .collect();
             store.apply(&source, true, &messages, &[]).unwrap();
@@ -1108,6 +1110,7 @@ mod tests {
             created_at: None,
             version: "1".to_string(),
             source_path: None,
+            branch: None,
         };
         let turn = [
             Message {
@@ -1117,6 +1120,7 @@ mod tests {
                 order: None,
                 text: "Poste la question sur la musique dans leur communauté".to_string(),
                 actions: Vec::new(),
+                files: Vec::new(),
             },
             Message {
                 key: "a".to_string(),
@@ -1125,6 +1129,7 @@ mod tests {
                 order: None,
                 text: String::new(),
                 actions: vec!["navigate: https://developers.example.com/community/threads/new/".to_string()],
+                files: Vec::new(),
             },
         ];
         store.apply(&source, true, &turn, &[]).unwrap();

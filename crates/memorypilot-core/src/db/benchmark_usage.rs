@@ -49,6 +49,7 @@ fn said(store: &mut ConversationStore, id: &str, messages: Vec<Message>) -> Resu
         created_at: None,
         version: messages.len().to_string(),
         source_path: None,
+        branch: None,
     };
     store.apply(&source, true, &messages, &[]).map(|_| ())
 }
@@ -61,6 +62,7 @@ fn message(key: &str, role: Role, at: &str, text: &str, actions: &[&str]) -> Mes
         order: None,
         text: text.to_string(),
         actions: actions.iter().map(|action| action.to_string()).collect(),
+        files: Vec::new(),
     }
 }
 

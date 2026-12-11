@@ -663,6 +663,7 @@ fn parse(content: &str, path: &Path) -> Result<ArchivedConversation, String> {
                     created_at: field("created_at"),
                     version: attribute(line, "version").unwrap_or("0").to_string(),
                     source_path: Some(path.to_string_lossy().into_owned()),
+                    branch: None,
                 },
                 Vec::new(),
             ));
@@ -680,6 +681,7 @@ fn parse(content: &str, path: &Path) -> Result<ArchivedConversation, String> {
                 order: Some(threads.last().map(|(_, messages)| messages.len()).unwrap_or(0)),
                 text: String::new(),
                 actions: Vec::new(),
+                files: Vec::new(),
             });
             skip_label = attribute(line, "empty").is_none();
         } else if let Some(message) = open.as_mut() {

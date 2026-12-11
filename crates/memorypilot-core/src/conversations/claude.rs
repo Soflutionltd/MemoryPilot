@@ -169,6 +169,8 @@ struct Line {
     session_id: Option<String>,
     timestamp: Option<String>,
     cwd: Option<String>,
+    #[serde(rename = "gitBranch")]
+    branch: Option<String>,
     #[serde(rename = "isSidechain", default)]
     is_sidechain: bool,
     #[serde(rename = "isMeta", default)]
@@ -191,6 +193,8 @@ pub struct Session {
     /// Lines that are not JSON, the last one excepted while it is being
     /// written.
     pub unreadable_lines: usize,
+    /// Where to go on from next time.
+    pub tail: Option<Tail>,
 }
 
 /// The files of one session, together. Two files carry the same session id
@@ -232,6 +236,8 @@ pub struct MergedSession {
     pub days: BTreeSet<String>,
     /// Files holding lines that are not JSON, and how many.
     pub unreadable: Vec<(PathBuf, usize)>,
+    /// Where to go on from next time, for a session of one file.
+    pub tail: Option<Tail>,
 }
 
 /// Reads the files of one session (see `same_session`) as one: each message
@@ -252,6 +258,7 @@ pub fn read_sessions(
                     messages: session.messages,
                     days: session.days,
                     unreadable: unreadable.into_iter().collect(),
+                    tail: session.tail.filter(|_| group.len() == 1),
                 });
             }
             Some(whole) => {
@@ -300,26 +307,122 @@ pub fn read_session(
 ) -> Result<Session, String> {
     let raw = std::fs::read_to_string(&file.path)
         .map_err(|error| format!("Claude session {}: {}", file.path.display(), error))?;
-    let mut first_session_id = None;
-    let mut cwd = None;
-    let mut created_at = None;
-    let mut summary = None;
-    let mut messages = Vec::new();
-    let mut days = BTreeSet::new();
-    let mut unreadable_lines = 0;
     let own_id = (!file.id.is_empty()).then_some(file.id.as_str());
-    let complete = raw.ends_with('\n');
-    let line_count = raw.lines().count();
+    let lines = read_lines(&raw, own_id, known_sessions);
+    let id = own_id.map(str::to_string).or(lines.first_session_id).unwrap_or_default();
+    if id.is_empty() {
+        return Err(format!("Claude session {}: no session id", file.path.display()));
+    }
+    let title = titles.get(&id).cloned().or(lines.summary);
+    let conversation = SourceConversation {
+        origin_id: id.clone(),
+        root_id: id,
+        tool: "claude-code",
+        title,
+        workspace: lines.cwd,
+        created_at: lines.created_at,
+        version: file.version.clone(),
+        source_path: Some(file.path.to_string_lossy().to_string()),
+        branch: lines.branch,
+    };
+    let tail = lines.last_request.map(|offset| Tail {
+        conversation: conversation.clone(),
+        offset: offset as u64,
+        before: super::hash_bytes(&raw.as_bytes()[offset.saturating_sub(TAIL_CHECK)..offset]),
+    });
+    Ok(Session { conversation, messages: lines.messages, days: lines.days, unreadable_lines: lines.unreadable, tail })
+}
 
-    for (index, line) in raw.lines().enumerate() {
-        if line.trim().is_empty() {
+/// How much of the file before the last request is compared before the
+/// rest is taken for its continuation.
+const TAIL_CHECK: usize = 4_096;
+
+/// Where to go on reading a session from. A session file only grows, and
+/// one open for days weighs hundreds of megabytes: while a server follows
+/// it, only its last turn and what comes after are read.
+#[derive(Debug, Clone)]
+pub struct Tail {
+    /// The session as last read: its version is the one the index holds.
+    pub conversation: SourceConversation,
+    /// The line of the last request: its turn may not be over.
+    offset: u64,
+    /// The hash of what precedes it.
+    before: u64,
+}
+
+/// Reads a session from its last known request. `None` when the file is
+/// not the one known, longer: it is then read whole.
+pub fn read_tail(
+    file: &SessionFile,
+    tail: &Tail,
+    titles: &HashMap<String, String>,
+    known_sessions: &HashSet<String>,
+) -> Result<Option<Session>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let failed = |error: std::io::Error| format!("Claude session {}: {}", file.path.display(), error);
+    let mut source = std::fs::File::open(&file.path).map_err(failed)?;
+    let check = tail.offset.min(TAIL_CHECK as u64);
+    if source.metadata().map_err(failed)?.len() < tail.offset {
+        return Ok(None);
+    }
+    source.seek(SeekFrom::Start(tail.offset - check)).map_err(failed)?;
+    let mut before = vec![0; check as usize];
+    source.read_exact(&mut before).map_err(failed)?;
+    if super::hash_bytes(&before) != tail.before {
+        return Ok(None);
+    }
+    let mut raw = String::new();
+    source.read_to_string(&mut raw).map_err(failed)?;
+    let lines = read_lines(&raw, Some(&file.id), known_sessions);
+    let known = &tail.conversation;
+    let conversation = SourceConversation {
+        title: titles.get(&file.id).cloned().or(lines.summary).or_else(|| known.title.clone()),
+        version: file.version.clone(),
+        branch: lines.branch.or_else(|| known.branch.clone()),
+        ..known.clone()
+    };
+    let tail = match lines.last_request {
+        // Still the request it was: the same place.
+        None | Some(0) => Tail { conversation: conversation.clone(), ..tail.clone() },
+        Some(offset) => {
+            before.extend_from_slice(&raw.as_bytes()[..offset]);
+            let check = before.len().saturating_sub(TAIL_CHECK);
+            Tail { conversation: conversation.clone(), offset: tail.offset + offset as u64, before: super::hash_bytes(&before[check..]) }
+        }
+    };
+    Ok(Some(Session { conversation, messages: lines.messages, days: lines.days, unreadable_lines: lines.unreadable, tail: Some(tail) }))
+}
+
+/// What the lines of a session file say.
+#[derive(Default)]
+struct Lines {
+    first_session_id: Option<String>,
+    cwd: Option<String>,
+    created_at: Option<String>,
+    summary: Option<String>,
+    branch: Option<String>,
+    messages: Vec<Message>,
+    days: BTreeSet<String>,
+    unreadable: usize,
+    /// Where the line of the last request begins.
+    last_request: Option<usize>,
+}
+
+fn read_lines(raw: &str, own_id: Option<&str>, known_sessions: &HashSet<String>) -> Lines {
+    let mut read = Lines::default();
+    let mut next = 0;
+    for whole_line in raw.split_inclusive('\n') {
+        let start = next;
+        next += whole_line.len();
+        if whole_line.trim().is_empty() {
             continue;
         }
-        let line = match serde_json::from_str::<Line>(line) {
+        let line = match serde_json::from_str::<Line>(whole_line) {
             Ok(line) => line,
             Err(_) => {
-                if complete || index + 1 < line_count {
-                    unreadable_lines += 1;
+                // The last line may be being written.
+                if whole_line.ends_with('\n') {
+                    read.unreadable += 1;
                 }
                 continue;
             }
@@ -331,65 +434,52 @@ pub fn read_session(
         if foreign {
             continue;
         }
-        if first_session_id.is_none() {
-            first_session_id = line.session_id.clone();
+        if read.first_session_id.is_none() {
+            read.first_session_id = line.session_id.clone();
         }
-        if cwd.is_none() {
-            cwd = line.cwd.clone();
+        if read.cwd.is_none() {
+            read.cwd = line.cwd.clone();
+        }
+        // "HEAD" is what a checkout without a branch is called.
+        if let Some(branch) = line.branch.filter(|branch| !branch.is_empty() && branch != "HEAD") {
+            read.branch = Some(branch);
         }
         let at = line.timestamp.as_deref().and_then(fold_timestamp);
-        if created_at.is_none() {
-            created_at = at.clone();
+        if read.created_at.is_none() {
+            read.created_at = at.clone();
         }
         let role = match line.kind.as_deref() {
             Some("user") => Role::User,
             Some("assistant") => Role::Assistant,
             Some("summary") => {
-                summary = line.summary.clone().or(summary);
+                read.summary = line.summary.clone().or(read.summary);
                 continue;
             }
             _ => continue,
         };
         if let Some(day) = at.as_deref().and_then(|at| at.get(..10)) {
-            days.insert(day.to_string());
+            read.days.insert(day.to_string());
         }
         if line.is_meta || line.is_sidechain {
             continue;
         }
         let Some(content) = line.message.and_then(|m| m.content) else { continue };
         let text = text_of(&content);
-        let actions = if role == Role::Assistant { actions_of(&content) } else { Vec::new() };
+        let (actions, files) = if role == Role::Assistant { calls_of(&content) } else { Default::default() };
         // A request made of an image alone has no text to index, but it
         // opens a turn: the answer that follows is the answer to it, not
         // to the request before.
         let wordless_request = role == Role::User && has_attachment(&content);
-        if text.trim().is_empty() && actions.is_empty() && !wordless_request {
+        if text.trim().is_empty() && actions.is_empty() && files.is_empty() && !wordless_request {
             continue;
         }
         let Some(key) = line.uuid else { continue };
-        messages.push(Message { key, role, at, order: None, text, actions });
+        if role == Role::User {
+            read.last_request = Some(start);
+        }
+        read.messages.push(Message { key, role, at, order: None, text, actions, files });
     }
-
-    let id = own_id.map(str::to_string).or(first_session_id).unwrap_or_default();
-    if id.is_empty() {
-        return Err(format!("Claude session {}: no session id", file.path.display()));
-    }
-    let title = titles.get(&id).cloned().or(summary);
-    Ok(Session {
-        conversation: SourceConversation {
-            origin_id: id.clone(),
-            root_id: id,
-            tool: "claude-code",
-            title,
-            workspace: cwd,
-            created_at,
-            version: file.version.clone(),
-            source_path: Some(file.path.to_string_lossy().to_string()),
-        },
-        messages,
-        days,
-        unreadable_lines,
-    })
+    read
 }
 
 /// Text blocks of a message. Tool calls, tool results and thinking are
@@ -417,16 +507,17 @@ fn has_attachment(content: &Value) -> bool {
         .any(|block| matches!(block.get("type").and_then(Value::as_str), Some("image") | Some("document")))
 }
 
-/// The tool calls of a message, as action lines.
-fn actions_of(content: &Value) -> Vec<String> {
-    let Value::Array(blocks) = content else { return Vec::new() };
-    blocks
-        .iter()
-        .filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_use"))
-        .filter_map(|block| {
-            super::actions::action_line(block.get("name")?.as_str()?, block.get("input").unwrap_or(&Value::Null))
-        })
-        .collect()
+/// The tool calls of a message: the action lines, and the files written to.
+fn calls_of(content: &Value) -> (Vec<String>, Vec<String>) {
+    let Value::Array(blocks) = content else { return Default::default() };
+    let (mut actions, mut files) = (Vec::new(), Vec::new());
+    for block in blocks.iter().filter(|block| block.get("type").and_then(Value::as_str) == Some("tool_use")) {
+        let Some(name) = block.get("name").and_then(Value::as_str) else { continue };
+        let input = block.get("input").unwrap_or(&Value::Null);
+        actions.extend(super::actions::action_line(name, input));
+        files.extend(super::actions::edited_file(name, input));
+    }
+    (actions, files)
 }
 
 #[cfg(test)]

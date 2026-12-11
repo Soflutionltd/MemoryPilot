@@ -120,6 +120,7 @@ pub fn ingest(store: &mut ConversationStore, conversation: &ImportedConversation
             order: Some(order),
             text: message.text.clone(),
             actions: Vec::new(),
+            files: Vec::new(),
         });
     }
     let mut all_seen: Vec<u64> = seen.into_iter().chain(added).collect();
@@ -134,6 +135,7 @@ pub fn ingest(store: &mut ConversationStore, conversation: &ImportedConversation
         created_at: conversation.created_at.clone(),
         version: all_seen.len().to_string(),
         source_path: None,
+        branch: None,
     };
     let segments_written = store.apply(&source, true, &fresh, &all_seen)?;
     Ok(IngestReport {

@@ -26,6 +26,11 @@ const STALE_SYNC_DAYS: i64 = 3;
 /// in between were not read.
 const SILENT_DAYS: i64 = 7;
 const MAX_REPORTED: usize = 5;
+/// That many sessions of a tool seen running, in the last
+/// `SILENT_TOOL_DAYS`, with nothing of them indexed: it is not one session
+/// opened and left.
+const SILENT_TOOL_SESSIONS: i64 = 2;
+const SILENT_TOOL_DAYS: i64 = 14;
 
 pub(super) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS sync_log (
@@ -149,6 +154,7 @@ impl ConversationStore {
         let mut warnings = Vec::new();
         if conversation.is_none() {
             warnings.extend(self.sync_warnings(now));
+            warnings.extend(self.silent_tools(now));
         }
         warnings.extend(self.unindexed_sessions(conversation, now));
         if let Some(conversation) = conversation {
@@ -190,6 +196,35 @@ impl ConversationStore {
             );
         }
         warnings
+    }
+
+    /// A tool whose sessions are seen running while nothing it says reaches
+    /// the index any more: it keeps its conversations somewhere else now.
+    /// Cursor did so in December 2026, and for days nothing said it.
+    pub fn silent_tools(&self, now: Now) -> Vec<String> {
+        let settled = (now - chrono::Duration::hours(INDEXING_DELAY_HOURS)).to_rfc3339();
+        let since = (now - chrono::Duration::days(SILENT_TOOL_DAYS)).to_rfc3339();
+        let Ok(mut statement) = self.conn.prepare(
+            "WITH indexed AS MATERIALIZED (SELECT tool, substr(MAX(updated_at), 1, 10) AS day FROM conversations GROUP BY tool)
+             SELECT a.tool, COUNT(DISTINCT a.conversation_id), MIN(a.day) FROM activity a
+             LEFT JOIN indexed i ON i.tool = CASE a.tool WHEN 'claude' THEN 'claude-code' ELSE a.tool END
+             WHERE a.last_at < ?1 AND a.last_at > ?2 AND a.day > COALESCE(i.day, '')
+             GROUP BY a.tool HAVING COUNT(DISTINCT a.conversation_id) >= ?3",
+        ) else {
+            return Vec::new();
+        };
+        let rows = statement.query_map(params![settled, since, SILENT_TOOL_SESSIONS], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?))
+        });
+        let Ok(rows) = rows else { return Vec::new() };
+        rows.filter_map(Result::ok)
+            .map(|(tool, sessions, day)| {
+                format!(
+                    "IMPORTANT, tell the user: {} sessions of {} ran since {} and nothing {} says is indexed any more. It has probably moved where it keeps its conversations: MemoryPilot must be updated to read them.",
+                    sessions, tool, day, tool
+                )
+            })
+            .collect()
     }
 
     /// Days a session was seen running with nothing indexed for that day.
@@ -274,6 +309,7 @@ mod tests {
             created_at: None,
             version: days.len().to_string(),
             source_path: None,
+            branch: None,
         };
         let messages: Vec<Message> = days
             .iter()
@@ -285,6 +321,7 @@ mod tests {
                 order: None,
                 text: format!("Message numéro {} de la conversation sur la publication", index),
                 actions: Vec::new(),
+                files: Vec::new(),
             })
             .collect();
         store.apply(&source, true, &messages, &[]).unwrap();
@@ -369,6 +406,25 @@ mod tests {
 
         store.record_sync(&SyncReport::default(), at("2026-11-18"));
         assert!(store.coverage_warnings(None, at("2026-11-18")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tool_whose_sessions_run_without_reaching_the_index_is_said() {
+        let (mut store, dir) = store("moved");
+        said(&mut store, "before", &["2026-12-06", "2026-12-07"]);
+        let now = at("2026-12-11");
+        store.record_activity("before", "cursor", None, at("2026-12-07")).unwrap();
+        store.record_activity("first", "cursor", Some("/work/app"), at("2026-12-08")).unwrap();
+        assert!(store.silent_tools(now).is_empty(), "one session may have been opened and left");
+        store.record_activity("second", "cursor", Some("/work/app"), at("2026-12-09")).unwrap();
+        let warnings = store.silent_tools(now);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("2 sessions of cursor ran since 2026-12-08"), "{}", warnings[0]);
+        assert!(store.coverage_warnings(None, now).contains(&warnings[0]));
+        // Read again: what it says is indexed once more.
+        said(&mut store, "second", &["2026-12-09"]);
+        assert!(store.silent_tools(now).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
