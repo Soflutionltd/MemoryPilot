@@ -26,7 +26,10 @@ use std::path::{Path, PathBuf};
 
 /// How the version of an origin read here begins: the old store, which may
 /// still hold an earlier state of the same conversation, then leaves it.
-pub const VERSION_PREFIX: &str = "host1:";
+pub const VERSION_PREFIX: &str = "host";
+/// Raised when a session must be read again by a later reader. 2: the last
+/// turn of some sub-agents was indexed twice.
+const READER: &str = "2:";
 /// The messages of the turn in progress are kept under keys that begin so,
 /// until Cursor writes the turn.
 pub const LIVE_PREFIX: &str = "live-";
@@ -69,7 +72,7 @@ pub fn list_sessions(root: &Path) -> Result<Vec<HostSession>, String> {
         let dir = entry.path();
         // No store (yet): nothing was said in it.
         let Ok(store) = std::fs::metadata(dir.join("session.sqlite")) else { continue };
-        let mut version = VERSION_PREFIX.to_string();
+        let mut version = format!("{}{}", VERSION_PREFIX, READER);
         let mut modified = std::time::SystemTime::UNIX_EPOCH;
         for meta in [Some(store), std::fs::metadata(dir.join("session.sqlite-wal")).ok()].into_iter().flatten() {
             let at = meta.modified().unwrap_or(std::time::SystemTime::UNIX_EPOCH);
@@ -403,8 +406,10 @@ impl Store<'_> {
             if !raw.contains("<user_query>") {
                 continue;
             }
-            let text = typed_text(&raw);
-            if asked_by_machine(&raw) {
+            // Cursor may put its own blocks inside `user_query` too: taken off
+            // as they are from the request of a written turn.
+            let text = typed_text(&typed_text(&raw));
+            if text.is_empty() || asked_by_machine(&raw) {
                 continue;
             }
             let request_id = sent.pointer("/providerOptions/cursor/requestId").and_then(Value::as_str);

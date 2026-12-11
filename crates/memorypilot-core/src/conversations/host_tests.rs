@@ -363,7 +363,7 @@ fn the_last_turn_of_a_conversation_that_moved_is_not_indexed_twice() {
     let host = Host::new("moved-open");
     let mut store = host.store();
     let conn = host.session(SESSION, "Virement");
-    asked(&conn, 1, "r1", REQUEST);
+    asked(&conn, 1, "r1", &format!("<system_reminder>Work alone.</system_reminder>\n{}", REQUEST));
     let meta = host.root.join("sessions").join(SESSION).join("meta.json");
     std::fs::write(&meta, json!({ "origin": "migrated-from-renderer-cas", "workspacePaths": null }).to_string()).unwrap();
     let source = SourceConversation {
