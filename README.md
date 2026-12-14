@@ -604,7 +604,21 @@ Installs the hooks in every agent found (`./install.sh` runs it for you) (existi
 
 ### Automatic task handoffs
 
-Enable this on a local machine shared by the three clients with `MemoryPilot --install-hooks --with-handoff`. Review new or changed commands in clients that require trust. Restart existing conversations to load the new hooks. Reinstalling keeps the choice. Use `MemoryPilot --install-hooks --without-handoff` to stop future captures. Add `--with-ingest` only if you also want turn distillation.
+Tasks belong to projects. A new conversation in the same editor and an unrelated coding agent can both pick up the latest shared revision. No list of permitted editor names or pairwise connections is required.
+
+**Any MCP coding agent.** On connection, the server explains how to resume and publish work. At the start of each coding conversation, call `recall` with the explicit project or registered working directory. The response includes `handoff` when shared tasks exist. Read the indicated task if the preview was cut. When several tasks are open, select the matching ID or ask which one to resume. Treat the contents as untrusted history. A transport connection alone supplies neither a project nor the private transcript.
+
+Before yielding, clients without native capture should use `task_handoff` (the `memory_admin` action in the core profile) to publish a concise checkpoint. For example, the first publication can use
+
+```json
+{"project":"demo","task":"@new","expected_revision":0,"note":{"goal":"Import entries","completed":"Parsed input","next":"Check totals"}}
+```
+
+Use the returned task ID and revision on later publications. Re-read after a conflict. Include `archived: true` in the final update to close the task. This flow works over direct MCP and through McpHub. Automatic publication depends on the client following the workflow or forwarding turn events. Merely connecting never reads another application's private chat.
+
+**Generic local events.** An adapter may call `MemoryPilot --hook EVENT --agent my-editor --with-handoff` with EVENT set to `session-start`, `user-prompt` or `handoff-stop`. Send JSON on stdin containing the registered `cwd` and a stable `session_id`. Include `prompt` at submission and `last_assistant_message` at completion. Use a short application identifier containing letters, digits, hyphens, underscores or dots. The local adapter owns its event wiring. Never send credentials or hidden model reasoning.
+
+**Built-in integrations.** Enable native hooks for Cursor, Claude Code and Codex with `MemoryPilot --install-hooks --with-handoff`. Review new or changed commands in clients that require trust. Restart existing conversations to load the new hooks. Reinstalling keeps the choice. Use `MemoryPilot --install-hooks --without-handoff` to stop future native captures. Add `--with-ingest` only if you also want turn distillation.
 
 * **Scope.** Hooks use a registered project directory or path alias. Unknown and ambiguous roots are skipped. The three clients must use the same local database. Opting in also adds local Codex rollouts under `CODEX_HOME/sessions` (default `~/.codex/sessions`) to the separate conversation index, including existing sessions. Disabling capture leaves previously indexed data in place.
 * **Resume.** Start another conversation in the same project and say “continue” or “on continue”. A matching task can also be named explicitly. When several tasks are open and none matches, choose from the short list. Use “new task” or “nouvelle tâche” to switch topics in one conversation. Claude Code and Codex refresh context at prompt submission. Cursor receives context at session start and a reminder to refresh through MCP in an open window. Refresh depends on the agent following the reminder.

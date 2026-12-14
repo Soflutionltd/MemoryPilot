@@ -173,6 +173,47 @@ impl Database {
         Self::open_maintenance(path)
     }
 
+    pub fn valid_handoff_client(name: &str) -> bool {
+        !name.is_empty()
+            && name.len() <= 40
+            && name.bytes().any(|b| b.is_ascii_alphanumeric())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    }
+
+    /// A client without a native hook can checkpoint the same shared tasks.
+    /// The transport supplies the caller name. No transport session id is
+    /// assumed to identify a conversation.
+    pub fn client_handoff(&self, args: &Value, client: &str) -> Result<Value, String> {
+        let task = args["task"].as_str().unwrap_or_default();
+        if args.get("note").is_none() || !(task == "@new" || task.starts_with("auto-")) {
+            return self.task_handoff(args);
+        }
+        let mut request = args.clone();
+        let turn = uuid::Uuid::new_v4().to_string();
+        if task == "@new" {
+            if args["expected_revision"].as_u64() != Some(0) {
+                return Err("A new task requires expected_revision 0".into());
+            }
+            request["task"] = json!(format!("auto-{turn}"));
+        }
+        let archived = match request
+            .as_object_mut()
+            .and_then(|object| object.remove("archived"))
+        {
+            None => false,
+            Some(Value::Bool(value)) => value,
+            _ => return Err("archived must be a boolean".into()),
+        };
+        let client = if Self::valid_handoff_client(client) {
+            client
+        } else {
+            "unknown"
+        };
+        self.record_turn(&request, client, "mcp", &turn, archived)
+    }
+
     /// The client cannot forge hook provenance via the public MCP arguments.
     pub fn record_turn(
         &self,
@@ -182,7 +223,7 @@ impl Database {
         turn: &str,
         archived: bool,
     ) -> Result<Value, String> {
-        if !matches!(agent, "cursor" | "claude" | "codex")
+        if !Self::valid_handoff_client(agent)
             || [session, turn].iter().any(|id| {
                 id.is_empty()
                     || id.len() > 128

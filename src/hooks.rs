@@ -194,7 +194,7 @@ fn is_cursor_running_foreign_hook(agent: &str, payload: &Value) -> bool {
         && (payload.get("cursor_version").is_some() || payload.get("workspace_roots").is_some())
 }
 
-/// Entry point for `--hook <event> [--agent cursor|claude|codex]`.
+/// Entry point for local events from native clients and external adapters.
 pub fn run_hook(event: &str, args: &[String]) {
     let payload = read_stdin_json();
     let agent = detect_agent(args, &payload);
@@ -710,7 +710,7 @@ struct Injection {
 /// Legacy readers only accept strings at the top level, so cannot mistake
 /// another thread's receipt for a workspace-wide injection.
 fn record_injection(path: &Path, workspace: &str, agent: &str, id: &str) {
-    if !Path::new(workspace).is_absolute() || !matches!(agent, "cursor" | "claude" | "codex") {
+    if !Path::new(workspace).is_absolute() || !Database::valid_handoff_client(agent) {
         return;
     }
     // Best effort: never delay the hook behind another window's write.

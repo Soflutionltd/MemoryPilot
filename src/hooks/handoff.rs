@@ -216,7 +216,7 @@ pub(super) fn exchange(
         || payload["agent_type"]
             .as_str()
             .is_some_and(|ty| !matches!(ty, "main" | "default"))
-        || !matches!(agent, "codex" | "claude" | "cursor")
+        || !Database::valid_handoff_client(agent)
     {
         return Ok(String::new());
     }
@@ -415,6 +415,41 @@ mod tests {
             std::fs::remove_dir_all(&self.root).unwrap();
         }
     }
+    #[test]
+    fn new_hook_clients_and_mcp_share_a_single_task() {
+        let case = Example::new();
+        case.request("editor-x", "first", "Fix the sample import");
+        case.answer("editor-x", "first", "First progress report")
+            .unwrap();
+        let card = &case.db.active_handoffs("sample").unwrap()[0];
+        let saved = case
+            .db
+            .client_handoff(
+                &json!({"project":"sample","task":card["task"],"expected_revision":1,
+            "note":{"goal":"Fix the sample import","next":"Check imported rows"}}),
+                "future-agent",
+            )
+            .unwrap();
+        assert_eq!(saved["revision"], 2);
+        for agent in ["editor-x", "another-ide", "codex"] {
+            let reply = exchange(
+                &case.db,
+                agent,
+                "session-start",
+                &case.payload(agent, "another"),
+            )
+            .unwrap();
+            assert!(reply.contains("Check imported rows"));
+        }
+        case.request("another-ide", "another", "on continue");
+        case.answer("another-ide", "another", "Checked the sample rows")
+            .unwrap();
+        let cards = case.db.active_handoffs("sample").unwrap();
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0]["revision"], 3);
+        assert_eq!(cards[0]["origin"]["agent"], "another-ide");
+    }
+
     #[test]
     fn six_directions_reopen_rebind_deduplicate_and_archive() {
         for from in ["cursor", "claude", "codex"] {
