@@ -18,6 +18,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch replaces the run still going (release calls are never cancelled).
+concurrency:
+  group: test-${{ github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
 jobs:
   test:
     name: cargo test (linux)
