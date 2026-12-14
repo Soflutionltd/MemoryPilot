@@ -10,6 +10,7 @@
 pub mod actions;
 pub mod archive;
 pub mod claude;
+pub mod codex;
 pub mod coverage;
 pub mod cursor;
 pub mod imported;
@@ -95,10 +96,11 @@ pub struct Sources {
     pub cursor: bool,
     /// Claude Code and Claude desktop agent sessions.
     pub claude: bool,
+    pub codex: bool,
 }
 
 impl Sources {
-    pub const ALL: Sources = Sources { cursor: true, claude: true };
+    pub const ALL: Sources = Sources { cursor: true, claude: true, codex: true };
 }
 
 /// Brings the index up to date with every source. Unchanged origins cost
@@ -142,6 +144,9 @@ pub fn sync(store: &mut ConversationStore, options: &SyncOptions) -> SyncReport 
     }
     if options.sources.claude && !over_budget(&mut report) {
         crate::stages::time("claude", || sync_claude(store, &mut report, &over_budget));
+    }
+    if options.sources.codex && !over_budget(&mut report) {
+        codex::sync(store, &mut report, &over_budget);
     }
     report.elapsed_ms = started.elapsed().as_millis();
     store.record_sync(&report, chrono::Utc::now());

@@ -1,11 +1,11 @@
-//! One explicit snapshot per (project, task), never a memory, episode or prompt.
+//! One current snapshot and up to four previous revisions per (project, task).
 //! The private config namespace belongs to the local SQLite file, not a client.
 
 use super::{vault, Database};
 use crate::secrets;
 use chrono::{DateTime, Utc};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::num::NonZeroU64;
 use std::path::Path;
@@ -13,13 +13,28 @@ use std::path::Path;
 const NOTE_BYTES: usize = 4096;
 const INVALID_RECORD: &str = "Invalid stored task handoff; refusing to read or overwrite it";
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Snapshot {
     revision: NonZeroU64,
     updated_at: DateTime<Utc>,
     note: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<Origin>,
 }
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Origin {
+    agent: String,
+    session: String,
+    turn: String,
+    archived: bool,
+    #[serde(default)]
+    edited: bool,
+}
+
+const PREVIOUS: usize = 4;
 
 fn identifier<'a>(args: &'a Value, field: &str) -> Result<&'a str, String> {
     let name = args[field].as_str().unwrap_or_default();
@@ -111,11 +126,150 @@ impl Database {
     /// A read needs only project and task. Publishing replaces the entire note
     /// iff the last observed revision still matches (zero means absent).
     pub fn task_handoff(&self, args: &Value) -> Result<Value, String> {
+        if args["task"] == "@active" && args.as_object().is_some_and(|fields| fields.len() == 2) {
+            let cards = self.active_handoffs(identifier(args, "project")?)?;
+            return Ok(json!({"active":cards.into_iter().take(6).collect::<Vec<_>>()}));
+        }
+        self.handoff(args, None)
+    }
+
+    /// A delayed Stop may not clear the pending prompt of the next turn.
+    pub fn finish_handoff_session(
+        &self,
+        key: &str,
+        pending: &Value,
+        completed: &Value,
+    ) -> Result<(), String> {
+        if !key.starts_with("task_session:v1:") {
+            return Err("Invalid task session key".into());
+        }
+        self.conn
+            .execute(
+                "UPDATE config SET value=?1 WHERE key=?2 AND value=?3",
+                rusqlite::params![completed.to_string(), key, pending.to_string()],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Clear abandoned prompts and stale bindings without touching any cards.
+    pub fn expire_task_sessions(&self, project: &str) -> Result<(), String> {
+        identifier(&json!({"project":project}), "project")?;
+        let prefix = format!("task_session:v1:{project}:");
+        self.conn.execute("DELETE FROM config WHERE key>=?1 AND key<?2 AND json_valid(value)
+            AND json_extract(value,'$.at') < ?3 - CASE WHEN json_type(value,'$.request') IS NULL THEN 2592000 ELSE 86400 END",
+            rusqlite::params![prefix,format!("{prefix}~"),Utc::now().timestamp()]).map_err(|e|e.to_string())?;
+        Ok(())
+    }
+
+    pub fn check_handoff_text(&self, text: &str) -> Result<(), String> {
+        SecretFilter::for_db(self)?.check(text)
+    }
+
+    pub fn open_handoff(path: &Path) -> Result<Self, String> {
+        if !path.is_file() {
+            return Err("No existing memory database".into());
+        }
+        Self::open_maintenance(path)
+    }
+
+    /// The client cannot forge hook provenance via the public MCP arguments.
+    pub fn record_turn(
+        &self,
+        args: &Value,
+        agent: &str,
+        session: &str,
+        turn: &str,
+        archived: bool,
+    ) -> Result<Value, String> {
+        if !matches!(agent, "cursor" | "claude" | "codex")
+            || [session, turn].iter().any(|id| {
+                id.is_empty()
+                    || id.len() > 128
+                    || !id
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+            })
+        {
+            return Err("Invalid turn identity".into());
+        }
+        self.handoff(
+            args,
+            Some(Origin {
+                agent: agent.into(),
+                session: session.into(),
+                turn: turn.into(),
+                archived,
+                edited: false,
+            }),
+        )
+    }
+
+    /// Never pick another checkout by basename. Require a registered folder.
+    pub fn handoff_project(&self, folder: &str) -> Option<String> {
+        let folder = Path::new(folder).canonicalize().ok()?;
+        let mut statement=self.conn.prepare("SELECT name,path FROM projects WHERE path!='' UNION ALL SELECT project,alias FROM project_aliases WHERE kind='path'").ok()?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .ok()?;
+        let mut matches = Vec::new();
+        for row in rows {
+            let (project, root) = row.ok()?;
+            let Ok(root) = Path::new(&root).canonicalize() else {
+                continue;
+            };
+            if root.parent().is_some() && folder.starts_with(&root) {
+                matches.push((root.components().count(), project));
+            }
+        }
+        matches.sort();
+        let (depth, project) = matches.pop()?;
+        if matches.iter().any(|(d, p)| *d == depth && p != &project) {
+            return None;
+        }
+        Some(project)
+    }
+
+    pub fn active_handoffs(&self, project: &str) -> Result<Vec<Value>, String> {
+        let project = self.resolve_project(project).ok_or("Unknown project")?;
+        identifier(&json!({"project":project}), "project")?;
+        let prefix = format!("task_handoff:v1:{project}:auto-");
+        let filter = SecretFilter::for_db(self)?;
+        let mut statement = self
+            .conn
+            .prepare("SELECT key,value FROM config WHERE key>=?1 AND key<?2")
+            .map_err(|e| e.to_string())?;
+        let rows = statement
+            .query_map(rusqlite::params![prefix, format!("{prefix}~")], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut cards = Vec::new();
+        for row in rows {
+            let (key, value) = row.map_err(|e| e.to_string())?;
+            let snapshot: Snapshot = serde_json::from_str(&value).map_err(|_| INVALID_RECORD)?;
+            let Some(origin) = snapshot.origin else {
+                continue;
+            };
+            if origin.archived || (Utc::now() - snapshot.updated_at).num_days() >= 30 {
+                continue;
+            }
+            validate_note(&snapshot.note, &filter)?;
+            let task = key.rsplit(':').next().ok_or(INVALID_RECORD)?;
+            cards.push(json!({"task":task,"revision":snapshot.revision,"updated_at":snapshot.updated_at,"origin":origin,"note":snapshot.note}));
+        }
+        cards.sort_by(|a, b| b["updated_at"].as_str().cmp(&a["updated_at"].as_str()));
+        Ok(cards)
+    }
+
+    fn handoff(&self, args: &Value, origin: Option<Origin>) -> Result<Value, String> {
         let fields = args.as_object().ok_or("Expected a task handoff object")?;
         if fields.keys().any(|key| {
             !matches!(
                 key.as_str(),
-                "project" | "task" | "expected_revision" | "note"
+                "project" | "task" | "expected_revision" | "note" | "history"
             )
         }) {
             return Err("Unknown task handoff field".into());
@@ -133,7 +287,16 @@ impl Database {
             _ => return Err("Publishing requires both expected_revision and note".into()),
         };
 
+        let history = match args.get("history") {
+            None => false,
+            Some(Value::Bool(value)) if publication.is_none() => *value,
+            _ => return Err("history is a read-only boolean".into()),
+        };
         let filter = SecretFilter::for_db(self)?;
+        if let Some(source) = &origin {
+            filter.check(&source.session)?;
+            filter.check(&source.turn)?;
+        }
         filter.check(name)?;
         filter.check(task)?;
         if let Some((_, note)) = publication {
@@ -168,15 +331,53 @@ impl Database {
         let revision = current
             .as_ref()
             .map_or(0, |snapshot| snapshot.revision.get());
-        let response = if let Some((expected, note)) = publication {
+        let history_key = format!("task_history:v1:{project}:{task}");
+        let mut previous: Vec<Snapshot> = if publication.is_some() || history {
+            let stored: Option<String> = transaction
+                .query_row(
+                    "SELECT value FROM config WHERE key=?1",
+                    [&history_key],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            stored
+                .map(|raw| serde_json::from_str(&raw).map_err(|_| INVALID_RECORD))
+                .transpose()?
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let mut response = if let Some((expected, note)) = publication {
             if expected != revision {
                 return Err(format!("Task handoff conflict: expected revision {expected}, current revision {revision}; read again before publishing"));
+            }
+            if let Some(last) = current {
+                if let (Some(a), Some(b)) = (&last.origin, &origin) {
+                    if a.session == b.session && a.agent == b.agent && a.turn == b.turn {
+                        return Ok(
+                            json!({"project":project,"task":task,"revision":revision,"updated_at":last.updated_at}),
+                        );
+                    }
+                }
+                previous.insert(0, last);
+                previous.truncate(PREVIOUS);
+                self.set_config(
+                    &history_key,
+                    &serde_json::to_string(&previous).map_err(|_| INVALID_RECORD)?,
+                )?;
             }
             let revision = revision
                 .checked_add(1)
                 .ok_or("Task handoff revision exhausted")?;
             let updated_at = Utc::now();
-            let snapshot = json!({"revision": revision, "updated_at": updated_at, "note": note});
+            let origin = origin.or_else(|| {
+                previous.first()?.origin.clone().map(|mut last| {
+                    last.edited = true;
+                    last
+                })
+            });
+            let snapshot = json!({"revision": revision, "updated_at": updated_at, "note": note, "origin":origin});
             self.set_config(&key, &snapshot.to_string())?;
             json!({"project": project, "task": task, "revision": revision, "updated_at": updated_at})
         } else {
@@ -190,6 +391,12 @@ impl Database {
                 "note": current.map(|snapshot| snapshot.note),
             })
         };
+        if history {
+            for snapshot in &previous {
+                validate_note(&snapshot.note, &filter)?;
+            }
+            response["previous"] = json!(previous);
+        }
         transaction
             .commit()
             .map_err(|error| format!("Commit task handoff: {error}"))?;
@@ -322,6 +529,28 @@ mod tests {
             assert_eq!(current["revision"], revision + 1);
             assert_eq!(current["note"]["next"], *winner);
         }
+    }
+
+    #[test]
+    fn five_total_versions_survive_reopen_and_conflicts() {
+        let fixture = Fixture::new();
+        let db = fixture.open();
+        for n in 0..8 {
+            db.task_handoff(&publish(n, &format!("step {n}"))).unwrap();
+        }
+        assert!(db.task_handoff(&publish(1, "stale")).is_err());
+        let mut request = read();
+        request["history"] = json!(true);
+        let card = fixture.open().task_handoff(&request).unwrap();
+        assert_eq!(card["revision"], 8);
+        let revisions = card["previous"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["revision"].as_u64().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(revisions, [7, 6, 5, 4]);
+        assert!(db.task_handoff(&read()).unwrap().get("previous").is_none());
     }
 
     #[test]

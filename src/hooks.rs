@@ -27,6 +27,8 @@
 //!
 //! Hooks must never break Cursor: every failure path prints `{}` and exits 0.
 
+mod handoff;
+
 use crate::db::{Database, MemoryScope, RecallMode, SearchResult};
 use serde_json::{json, Value};
 use sha2::Digest;
@@ -206,13 +208,28 @@ pub fn run_hook(event: &str, args: &[String]) {
         let said = agent != "claude" || matches!(event, "user-prompt" | "userPromptSubmit" | "UserPromptSubmit");
         note_active_conversation(&agent, &payload, said);
     }
+    let automatic=args.iter().any(|a|a=="--with-handoff");
+    let context=if automatic {
+        let outcome=memorypilot_core::layout::memory_db().ok_or_else(||"Missing database path".to_owned())
+            .and_then(|path| Database::open_handoff(&path))
+            .and_then(|db|handoff::exchange(&db,&agent,event,&payload));
+        match outcome {
+            Ok(text)=>text,
+            Err(error)=>{
+                log(if error.starts_with("Task handoff conflict"){"handoff: stale revision, kept latest card"}else{"handoff: skipped unavailable or unsafe turn"});
+                String::new()
+            }
+        }
+    } else {String::new()};
     let output = match event {
         "session-start" | "sessionStart" | "SessionStart" => {
             if !claim_session_start(&hook_path(memorypilot_core::layout::Area::State, SESSION_MARKS_DIR), &payload) {
                 println!("{}", json!({}));
                 return;
             }
-            match session_start_context(&payload) {
+            let recall=session_start_context(&payload);
+            let start=if context.is_empty(){recall}else{Some(truncate_chars(&format!("{}\n{}",context,recall.unwrap_or_default()),MAX_CONTEXT_CHARS))};
+            match start {
                 // Cursor: top-level `additional_context`. Claude Code and
                 // Codex: `hookSpecificOutput.additionalContext`.
                 Some(context) if agent == "cursor" => json!({ "additional_context": context }),
@@ -227,7 +244,8 @@ pub fn run_hook(event: &str, args: &[String]) {
         }
         "user-prompt" | "userPromptSubmit" | "UserPromptSubmit" => {
             // Cursor has no per-prompt context injection.
-            match (agent != "cursor").then(|| prompt_context(&payload)).flatten() {
+            let prompt=if !context.is_empty(){Some(context)}else if agent=="claude" {prompt_context(&payload)}else{None};
+            if automatic && agent=="cursor" {json!({"continue":true})}else{match prompt {
                 Some(context) => json!({
                     "hookSpecificOutput": {
                         "hookEventName": "UserPromptSubmit",
@@ -236,7 +254,8 @@ pub fn run_hook(event: &str, args: &[String]) {
                 }),
                 None => json!({}),
             }
-        }
+        }}
+        "handoff-stop"=>json!({}),
         "stop" | "Stop" => {
             spawn_ingest(&payload);
             json!({})
@@ -279,9 +298,8 @@ fn note_active_conversation(agent: &str, payload: &Value, said: bool) {
         chrono::Utc::now(),
     );
     // The index is told a session ran today, to say so if it never reads
-    // it. Only for the agents it reads: a Codex session is never indexed,
-    // and would be reported as missing for ever.
-    if !said || !matches!(agent, "cursor" | "claude") {
+    // it. Only track Codex when its local source has been enabled.
+    if !said || !(matches!(agent, "cursor" | "claude") || (agent=="codex" && memorypilot_core::conversations::codex::enabled())) {
         return;
     }
     if let Ok(store) = memorypilot_core::conversations::ConversationStore::open_default() {
@@ -1175,44 +1193,46 @@ fn ensure_object<'a>(value: &'a mut Value, key: &str) -> Result<&'a mut serde_js
 /// Every event MemoryPilot ever installed is listed, with `None` for the
 /// ones this agent does not get, so a reinstall also removes them.
 /// The distilling hooks (`stop`, `session-end`) come only with `with_ingest`.
-/// The conversation index reads Cursor and Claude Code sessions, not Codex.
-fn wanted_hooks(agent: &str, with_ingest: bool) -> Vec<(&'static str, Option<&'static str>, &'static str, u64)> {
-    let indexed = agent != "codex";
+/// Automatic handoff enables Codex indexing independently of distillation.
+fn wanted_hooks(agent: &str, with_ingest: bool, automatic: bool) -> Vec<(&'static str, Option<&'static str>, &'static str, u64)> {
+    let indexed = automatic || agent != "codex";
     let session_end = match (with_ingest, indexed) {
         (true, _) => Some("session-end"),
         (false, true) => Some("session-index"),
         (false, false) => None,
     };
-    let stop = with_ingest.then_some("stop");
+    let stop = if with_ingest {Some("stop")} else {automatic.then_some("handoff-stop")};
     if agent == "cursor" {
         return vec![
             ("sessionStart", Some("session-start"), "", 20),
+            ("beforeSubmitPrompt", automatic.then_some("user-prompt"), "", 5),
+            ("afterAgentResponse", automatic.then_some("handoff-stop"), "", 5),
             ("stop", stop, "", 10),
             ("sessionEnd", session_end, "", 10),
         ];
     }
     vec![
         ("SessionStart", Some("session-start"), "startup|resume|clear|compact", 20),
-        ("UserPromptSubmit", (agent == "claude").then_some("user-prompt"), "", 10),
-        ("Stop", stop, "*", 10),
-        ("SessionEnd", session_end, "*", 10),
+        ("UserPromptSubmit", (agent == "claude" || automatic).then_some("user-prompt"), "", 10),
+        ("Stop", stop, if agent=="codex" {""} else {"*"}, 10),
+        ("SessionEnd", session_end, if agent=="codex" {""} else {"*"}, 10),
     ]
 }
 
 /// Cursor format: `hooks.<event> = [{command, timeout}]`.
-fn install_cursor(exe: &str, home: &Path, with_ingest: bool) -> Result<PathBuf, String> {
+fn install_cursor(exe: &str, home: &Path, with_ingest: bool, automatic: bool) -> Result<PathBuf, String> {
     let path = home.join(".cursor").join("hooks.json");
     let mut config = read_json_or(&path, json!({ "version": 1, "hooks": {} }))?;
     if config.get("version").is_none() {
         config["version"] = json!(1);
     }
     let hooks = ensure_object(&mut config, "hooks")?;
-    for (event, arg, _, timeout) in wanted_hooks("cursor", with_ingest) {
+    for (event, arg, _, timeout) in wanted_hooks("cursor", with_ingest, automatic) {
         let mut entries: Vec<Value> = hooks.get(event).and_then(|list| list.as_array()).cloned().unwrap_or_default();
         entries.retain(|h| !is_memorypilot_command(h.get("command").and_then(|c| c.as_str())));
         if let Some(arg) = arg {
             entries.push(json!({
-                "command": format!("\"{}\" --hook {} --agent cursor", exe, arg),
+                "command": format!("\"{}\" --hook {} --agent cursor{}", exe, arg, if automatic {" --with-handoff"}else{""}),
                 "timeout": timeout
             }));
         }
@@ -1228,10 +1248,10 @@ fn install_cursor(exe: &str, home: &Path, with_ingest: bool) -> Result<PathBuf, 
 
 /// Claude Code and Codex format: `hooks.<Event> = [{matcher, hooks:[{type,
 /// command, timeout}]}]`. Other settings and hooks are preserved.
-fn install_matcher_style(exe: &str, path: &Path, agent: &str, with_ingest: bool) -> Result<PathBuf, String> {
+fn install_matcher_style(exe: &str, path: &Path, agent: &str, with_ingest: bool, automatic: bool) -> Result<PathBuf, String> {
     let mut config = read_json_or(path, json!({}))?;
     let hooks = ensure_object(&mut config, "hooks")?;
-    for (event, arg, matcher, timeout) in wanted_hooks(agent, with_ingest) {
+    for (event, arg, matcher, timeout) in wanted_hooks(agent, with_ingest, automatic) {
         let mut groups: Vec<Value> = hooks.get(event).and_then(|list| list.as_array()).cloned().unwrap_or_default();
         // Drop our previous entries, then groups left empty.
         for group in groups.iter_mut() {
@@ -1249,7 +1269,7 @@ fn install_matcher_style(exe: &str, path: &Path, agent: &str, with_ingest: bool)
             let mut group = json!({
                 "hooks": [{
                     "type": "command",
-                    "command": format!("\"{}\" --hook {} --agent {}", exe, arg, agent),
+                    "command": format!("\"{}\" --hook {} --agent {}{}", exe, arg, agent, if automatic {" --with-handoff"}else{""}),
                     "timeout": timeout
                 }]
             });
@@ -1273,6 +1293,7 @@ fn install_matcher_style(exe: &str, path: &Path, agent: &str, with_ingest: bool)
 /// `--install-cursor-hooks`): Cursor always, Claude Code and Codex when their
 /// config folder exists.
 pub fn install_hooks(args: &[String]) {
+    let automatic=args.iter().any(|a|a=="--with-handoff") || (memorypilot_core::conversations::codex::enabled() && !args.iter().any(|a|a=="--without-handoff"));
     let with_ingest = args.iter().any(|a| a == "--with-ingest");
     let exe = match std::env::current_exe().and_then(|p| p.canonicalize()) {
         Ok(exe) => exe.to_string_lossy().to_string(),
@@ -1285,14 +1306,14 @@ pub fn install_hooks(args: &[String]) {
         eprintln!("Cannot find home directory");
         std::process::exit(1);
     };
-    let mut results = vec![("Cursor", install_cursor(&exe, &home, with_ingest))];
+    let mut results = vec![("Cursor", install_cursor(&exe, &home, with_ingest, automatic))];
     if home.join(".claude").is_dir() {
         let path = home.join(".claude").join("settings.json");
-        results.push(("Claude Code", install_matcher_style(&exe, &path, "claude", with_ingest)));
+        results.push(("Claude Code", install_matcher_style(&exe, &path, "claude", with_ingest, automatic)));
     }
     if home.join(".codex").is_dir() {
         let path = home.join(".codex").join("hooks.json");
-        results.push(("Codex", install_matcher_style(&exe, &path, "codex", with_ingest)));
+        results.push(("Codex", install_matcher_style(&exe, &path, "codex", with_ingest, automatic)));
     }
     let mut failed = false;
     for (agent, result) in results {
@@ -1303,6 +1324,11 @@ pub fn install_hooks(args: &[String]) {
                 eprintln!("{} hooks failed: {}", agent, error);
             }
         }
+    }
+    if !failed {
+        let marker=hook_path(memorypilot_core::layout::Area::State,"codex-index.enabled");
+        let change=if automatic {std::fs::write(&marker,b"1")} else if marker.exists(){std::fs::remove_file(&marker)}else{Ok(())};
+        if let Err(error)=change{eprintln!("Could not update handoff state: {error}");failed=true;}
     }
     if failed {
         std::process::exit(1);
@@ -1537,11 +1563,11 @@ mod tests {
         };
 
         std::fs::write(&path, r#"{"hooks":{"Stop":[{"matcher":"*","hooks":[{"type":"command","command":"other-tool --notify"}]}]}}"#).expect("write");
-        install_matcher_style("/bin/MemoryPilot", &path, "claude", true).expect("install with ingest");
+        install_matcher_style("/bin/MemoryPilot", &path, "claude", true, false).expect("install with ingest");
         assert_eq!(commands(&path, "Stop"), ["other-tool --notify", "\"/bin/MemoryPilot\" --hook stop --agent claude"]);
         assert_eq!(commands(&path, "SessionEnd"), ["\"/bin/MemoryPilot\" --hook session-end --agent claude"]);
 
-        install_matcher_style("/bin/MemoryPilot", &path, "claude", false).expect("install");
+        install_matcher_style("/bin/MemoryPilot", &path, "claude", false, false).expect("install");
         assert_eq!(commands(&path, "Stop"), ["other-tool --notify"], "ours is removed, the user's stays");
         assert_eq!(commands(&path, "SessionEnd"), ["\"/bin/MemoryPilot\" --hook session-index --agent claude"]);
         assert_eq!(commands(&path, "UserPromptSubmit"), ["\"/bin/MemoryPilot\" --hook user-prompt --agent claude"]);
@@ -1550,10 +1576,20 @@ mod tests {
         assert!(config["hooks"]["UserPromptSubmit"][0].get("matcher").is_none());
 
         let codex = dir.join("hooks.json");
-        install_matcher_style("/bin/MemoryPilot", &codex, "codex", false).expect("codex");
+        install_matcher_style("/bin/MemoryPilot", &codex, "codex", false, false).expect("codex");
         let config = read_json_or(&codex, json!({})).expect("codex hooks");
         let events: Vec<&String> = config["hooks"].as_object().expect("hooks").keys().collect();
         assert_eq!(events, ["SessionStart"], "Codex sessions are not indexed and get no per-prompt recall");
+        install_matcher_style("/bin/MemoryPilot", &codex, "codex", false, true).unwrap();
+        install_matcher_style("/bin/MemoryPilot", &codex, "codex", false, true).unwrap();
+        let config=read_json_or(&codex,json!({})).unwrap();
+        for event in ["SessionStart","SessionEnd","Stop","UserPromptSubmit"] {
+            let entries=config["hooks"][event].as_array().unwrap();
+            assert_eq!(entries.len(),1);
+            let command=entries[0]["hooks"][0]["command"].as_str().unwrap();
+            assert!(command.ends_with("--with-handoff"));
+            assert!(!command.contains("--hook stop "));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1613,7 +1649,7 @@ mod tests {
 
         for broken in [r#"{"model":"opus", "hooks": {"#, r#"[{"model":"opus"}]"#, r#"{"hooks":[1]}"#] {
             std::fs::write(&path, broken).expect("write");
-            let error = install_matcher_style("/bin/MemoryPilot", &path, "claude", false).expect_err("must refuse");
+            let error = install_matcher_style("/bin/MemoryPilot", &path, "claude", false, false).expect_err("must refuse");
             assert!(error.contains("nothing was written"), "{error}");
             assert_eq!(std::fs::read_to_string(&path).expect("read"), broken, "the file is left as it was");
             assert_eq!(entries(&dir), 1, "no backup, no temporary file");
@@ -1621,11 +1657,11 @@ mod tests {
         let cursor_home = dir.join("home");
         std::fs::create_dir_all(cursor_home.join(".cursor")).expect("cursor dir");
         std::fs::write(cursor_home.join(".cursor").join("hooks.json"), "[]").expect("write");
-        assert!(install_cursor("/bin/MemoryPilot", &cursor_home, false).is_err(), "an array root is refused");
+        assert!(install_cursor("/bin/MemoryPilot", &cursor_home, false, false).is_err(), "an array root is refused");
 
         // A valid file: a dated backup is kept, the new content replaces it.
         std::fs::write(&path, r#"{"model":"opus"}"#).expect("write");
-        install_matcher_style("/bin/MemoryPilot", &path, "claude", false).expect("install");
+        install_matcher_style("/bin/MemoryPilot", &path, "claude", false, false).expect("install");
         let config = read_json_or(&path, json!({})).expect("settings");
         assert_eq!(config["model"], "opus", "other settings are kept");
         let backups: Vec<String> = std::fs::read_dir(&dir)

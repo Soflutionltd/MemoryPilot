@@ -1410,6 +1410,7 @@ fn print_help() {
     println!("  MemoryPilot --add-known-secret  Read one secret value on stdin, keep only its SHA-256 print so it is masked everywhere");
     println!("  MemoryPilot --http [PORT]    Start HTTP server (default: 7437, requires --features http)");
     println!("  MemoryPilot --install-hooks  Cursor + Claude Code + Codex: session-start recall, per-prompt recall (Claude Code), conversation index at session end");
+    println!("  MemoryPilot --install-hooks --with-handoff  Enable cross-client task handoffs and local Codex indexing (--without-handoff to disable)");
     println!("  MemoryPilot --install-hooks --with-ingest  Also distill each turn into memories (stop/session-end auto-ingest)");
     println!("  MemoryPilot --hook session-start|stop|session-end  (called by the agents, JSON on stdin)");
     println!("  MemoryPilot --service install [PORT] | remove | status  The local server every agent on this Mac shares: models loaded once (127.0.0.1 only, macOS)");
