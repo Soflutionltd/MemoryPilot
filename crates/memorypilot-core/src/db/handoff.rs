@@ -75,6 +75,12 @@ impl SecretFilter {
         Ok(Self(known))
     }
 
+    fn check_origin(&self, origin: &Origin) -> Result<(), String> {
+        self.check(&origin.agent)?;
+        self.check(&origin.session)?;
+        self.check(&origin.turn)
+    }
+
     fn check(&self, text: &str) -> Result<(), String> {
         let findings = match &self.0 {
             Some(known) => secrets::findings_with(text, known),
@@ -249,6 +255,8 @@ impl Database {
     /// Never pick another checkout by basename. Require a registered folder.
     pub fn handoff_project(&self, folder: &str) -> Option<String> {
         let folder = Path::new(folder).canonicalize().ok()?;
+        let root = Self::infer_project_root(folder.to_str()?);
+        let identity = Path::new(&Self::identity_root(&root)).canonicalize().ok()?;
         let mut statement=self.conn.prepare("SELECT name,path FROM projects WHERE path!='' UNION ALL SELECT project,alias FROM project_aliases WHERE kind='path'").ok()?;
         let rows = statement
             .query_map([], |row| {
@@ -261,7 +269,10 @@ impl Database {
             let Ok(root) = Path::new(&root).canonicalize() else {
                 continue;
             };
-            if root.parent().is_some() && folder.starts_with(&root) {
+            if Self::is_generic_folder(root.to_str()?) {
+                continue;
+            }
+            if folder.starts_with(&root) || identity.starts_with(&root) {
                 matches.push((root.components().count(), project));
             }
         }
@@ -297,8 +308,10 @@ impl Database {
             if origin.archived || (Utc::now() - snapshot.updated_at).num_days() >= 30 {
                 continue;
             }
+            filter.check_origin(&origin)?;
             validate_note(&snapshot.note, &filter)?;
             let task = key.rsplit(':').next().ok_or(INVALID_RECORD)?;
+            filter.check(task)?;
             cards.push(json!({"task":task,"revision":snapshot.revision,"updated_at":snapshot.updated_at,"origin":origin,"note":snapshot.note}));
         }
         cards.sort_by(|a, b| b["updated_at"].as_str().cmp(&a["updated_at"].as_str()));
@@ -335,8 +348,7 @@ impl Database {
         };
         let filter = SecretFilter::for_db(self)?;
         if let Some(source) = &origin {
-            filter.check(&source.session)?;
-            filter.check(&source.turn)?;
+            filter.check_origin(source)?;
         }
         filter.check(name)?;
         filter.check(task)?;
@@ -434,6 +446,9 @@ impl Database {
         };
         if history {
             for snapshot in &previous {
+                if let Some(origin) = &snapshot.origin {
+                    filter.check_origin(origin)?;
+                }
                 validate_note(&snapshot.note, &filter)?;
             }
             response["previous"] = json!(previous);
@@ -644,6 +659,31 @@ mod tests {
             assert_eq!(db.task_handoff(&request).unwrap_err(), INVALID_RECORD);
         }
         assert_eq!(db.get_config(key).as_deref(), Some("invalid snapshot"));
+    }
+
+    #[test]
+    fn history_rechecks_old_client_identity() {
+        let fixture = Fixture::new();
+        let db = fixture.open();
+        let mut first = publish(0, "Verify");
+        first["task"] = json!("@new");
+        let created = db.client_handoff(&first, "fictionalmountain").unwrap();
+        let mut next = publish(1, "Confirm");
+        next["task"] = created["task"].clone();
+        db.client_handoff(&next, ".net-ide").unwrap();
+        secrets::add_known_secret(
+            "fictionalmountain",
+            &fixture.0.join(secrets::KNOWN_SECRETS_FILE),
+        )
+        .unwrap();
+        assert_eq!(
+            db.active_handoffs("demo").unwrap()[0]["origin"]["agent"],
+            ".net-ide"
+        );
+        let error = db
+            .task_handoff(&json!({"project":"demo","task":created["task"],"history":true}))
+            .unwrap_err();
+        assert!(error.contains("secret") && !error.contains("fictionalmountain"));
     }
 
     #[test]
