@@ -17,6 +17,8 @@ pub(crate) fn local(text: &str) -> &str {
         "Rate a memory's usefulness" => "Évaluer l’utilité d’un souvenir",
         "Clear session notes" => "Effacer les notes de session",
         "Update a memory" => "Modifier un souvenir",
+        "Permanently delete a credential" => "Supprimer définitivement un identifiant",
+        "Archive one memory" => "Archiver un souvenir",
         "Delete a memory" => "Supprimer un souvenir",
         "Register a project" => "Enregistrer un projet",
         "Merge two projects" => "Fusionner deux projets",
@@ -47,8 +49,20 @@ pub(crate) fn local(text: &str) -> &str {
         "ask" => "Toujours demander",
         "deny" => "Refusé",
         "set recent AI corrections to" => "Régler les corrections de l’IA sur",
+        "memory" => "souvenir",
         "memories" => "souvenirs",
         "delete older update backups" => "Supprimer les anciennes sauvegardes de mise à jour",
+        "Undo a recent AI mistake" => "Annuler une erreur récente de l’IA",
+        "Archive a replaced memory" => "Archiver un souvenir remplacé",
+        "Archive an exact duplicate" => "Archiver un doublon exact",
+        "Archive one ordinary memory" => "Archiver un souvenir ordinaire",
+        "Publish a task handoff" => "Publier une passation entre agents",
+        "Rate a memory" => "Évaluer un souvenir",
+        "Replace a memory" => "Remplacer un souvenir",
+        "Merge or archive in bulk" => "Fusionner ou archiver en masse",
+        "Delete a protected memory" => "Supprimer un souvenir protégé",
+        "Purge expired items and trash" => "Purger les éléments expirés et la corbeille",
+        "Change rules through an agent" => "Modifier les règles via un agent",
         _ => text,
     }
 }
@@ -61,7 +75,10 @@ pub(crate) fn reason(title: &str, args: &Value) -> String {
         message.push_str(&format!(" ({id})"));
     }
     if let Some(count) = args["confirm"].as_u64() {
-        message.push_str(&format!(" ({count} {})", local("memories")));
+        message.push_str(&format!(
+            " ({count} {})",
+            local(if count == 1 { "memory" } else { "memories" })
+        ));
     }
     message
 }
@@ -88,18 +105,92 @@ pub(crate) fn verify(message: &str) -> bool {
 #[cfg(not(test))]
 #[cfg(target_os = "macos")]
 fn native(message: &str) -> bool {
-    unsafe extern "C" {
-        fn mp_approve(reason: *const std::ffi::c_char) -> std::ffi::c_int;
-    }
-    let Ok(reason) = std::ffi::CString::new(message) else {
-        return false;
+    mac_dialog(message).unwrap_or(false)
+}
+
+// AppKit must own the main thread. Run the signed executable in a dedicated
+// mode with private pipes, never a shell or a user-supplied helper path.
+#[cfg(all(target_os = "macos", not(test)))]
+fn mac_dialog(message: &str) -> std::io::Result<bool> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::{
+        io::Write,
+        process::{Command, Stdio},
+        time::{Duration, Instant},
     };
-    std::thread::Builder::new()
-        .spawn(move || {
-            // SAFETY: the string stays alive until the synchronous native call returns.
-            unsafe { mp_approve(reason.as_ptr()) == 1 }
-        })
-        .is_ok_and(|worker| worker.join().unwrap_or(false))
+    let path = std::env::temp_dir().join("memorypilot-approval.lock");
+    let mut lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .read(true)
+        .write(true)
+        .open(path)?;
+    if lock.try_lock().is_err() {
+        return Ok(false);
+    }
+    let meta = lock.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.mode() & 0o077 != 0 {
+        return Ok(false);
+    }
+    if meta.len() != 0 && meta.modified()?.elapsed().unwrap_or_default() < Duration::from_secs(60) {
+        return Ok(false);
+    }
+    let mut child = Command::new(std::env::current_exe()?)
+        .arg("--local-approval")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let sent = child
+        .stdin
+        .take()
+        .is_some_and(|mut pipe| pipe.write_all(message.as_bytes()).is_ok());
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if sent && status.success() && child.wait_with_output()?.stdout == b"approved\n" {
+                return Ok(true);
+            }
+            break;
+        }
+        if !sent || start.elapsed() > Duration::from_secs(70) {
+            let _ = child.kill();
+            child.wait()?;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(80));
+    }
+    lock.write_all(b"1")?;
+    Ok(false)
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
+pub(crate) fn run_window() -> ! {
+    use std::io::Read;
+    unsafe extern "C" {
+        fn mp_approve(reason: *const std::ffi::c_char, french: i32) -> i32;
+    }
+    let mut message = String::new();
+    if std::io::stdin()
+        .take(1025)
+        .read_to_string(&mut message)
+        .is_err()
+        || message.len() > 1024
+        || !message.starts_with("MemoryPilot: ")
+    {
+        std::process::exit(1);
+    }
+    let Ok(reason) = std::ffi::CString::new(&message[13..]) else {
+        std::process::exit(1)
+    };
+    let french = crate::db::user_locale().to_lowercase().starts_with("fr");
+    // SAFETY: this runs on the main thread and reason lives through the dialog.
+    if unsafe { mp_approve(reason.as_ptr(), i32::from(french)) } == 1 {
+        println!("approved");
+        std::process::exit(0);
+    }
+    std::process::exit(1)
 }
 
 #[cfg(not(test))]

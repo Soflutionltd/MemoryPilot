@@ -6,7 +6,8 @@ fn main() {
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("mp_approval");
-        for framework in ["LocalAuthentication", "Foundation"] {
+        println!("cargo:rustc-link-arg=-Wl,-weak_framework,LocalAuthenticationEmbeddedUI");
+        for framework in ["LocalAuthentication", "Foundation", "AppKit"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }

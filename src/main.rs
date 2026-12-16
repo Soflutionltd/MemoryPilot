@@ -48,6 +48,10 @@ const REMOVED_AGENTS_FLAGS: [&str; 8] = [
 ];
 
 fn main() {
+    #[cfg(all(target_os = "macos", not(test)))]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--local-approval")) {
+        approval::run_window();
+    }
     db::require_explicit_maintenance();
     protocol::install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
