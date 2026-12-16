@@ -1,8 +1,10 @@
 //! One local decision for one immutable request. No token, environment flag,
 //! or JSON field can assert approval. Only local interactive calls can request verification.
 use serde_json::Value;
+#[cfg(not(test))]
 use std::sync::Mutex;
 
+#[cfg(not(test))]
 static PROMPT: Mutex<()> = Mutex::new(());
 
 pub(crate) fn local(text: &str) -> &str {
@@ -64,6 +66,18 @@ pub(crate) fn reason(title: &str, args: &Value) -> String {
     message
 }
 
+#[cfg(test)]
+pub(crate) fn verify(_: &str) -> bool {
+    panic!("Unit tests must inject an approval decision");
+}
+
+#[test]
+#[should_panic(expected = "Unit tests must inject an approval decision")]
+fn unit_tests_cannot_prompt_the_device_owner() {
+    verify("Test request");
+}
+
+#[cfg(not(test))]
 pub(crate) fn verify(message: &str) -> bool {
     let Ok(_guard) = PROMPT.try_lock() else {
         return false;
@@ -71,6 +85,7 @@ pub(crate) fn verify(message: &str) -> bool {
     native(message)
 }
 
+#[cfg(not(test))]
 #[cfg(target_os = "macos")]
 fn native(message: &str) -> bool {
     unsafe extern "C" {
@@ -87,6 +102,7 @@ fn native(message: &str) -> bool {
         .is_ok_and(|worker| worker.join().unwrap_or(false))
 }
 
+#[cfg(not(test))]
 #[cfg(target_os = "linux")]
 fn native(message: &str) -> bool {
     use std::process::{Command, Stdio};
@@ -140,11 +156,13 @@ fn native(message: &str) -> bool {
     false
 }
 
+#[cfg(not(test))]
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 fn native(_: &str) -> bool {
     false
 }
 
+#[cfg(not(test))]
 #[cfg(target_os = "windows")]
 fn native(message: &str) -> bool {
     let reason = message.to_owned();
@@ -153,6 +171,7 @@ fn native(message: &str) -> bool {
         .is_ok_and(|worker| worker.join().unwrap_or(false))
 }
 
+#[cfg(not(test))]
 #[cfg(target_os = "windows")]
 fn windows_hello(message: &str) -> windows::core::Result<bool> {
     use std::time::{Duration, Instant};
