@@ -350,6 +350,30 @@ fn handle_prompt_hook(
 }
 
 #[cfg(feature = "http")]
+fn local_prompt_allowed(request: &tiny_http::Request) -> bool {
+    // authorize() has already verified the bearer. Do not invite desktop
+    // prompts from browser origins, URL credentials or forwarded sessions.
+    request.remote_addr().is_some_and(|peer| peer.ip().is_loopback())
+        && matches!(request.url(), "/mcp" | "/tools/call")
+        && request.headers().iter().any(|header| header.field.equiv("Authorization"))
+        && !request.headers().iter().any(|header| {
+            let field = header.field.as_str().as_str();
+            field.eq_ignore_ascii_case("origin")
+                || field.eq_ignore_ascii_case("forwarded")
+                || field.to_ascii_lowercase().starts_with("x-forwarded-")
+        })
+}
+
+#[cfg(feature = "http")]
+fn invoke(db: &crate::db::Database, name: &str, args: &serde_json::Value, local: bool) -> serde_json::Value {
+    if local {
+        crate::tools::handle_tool_call(db, name, args)
+    } else {
+        crate::tools::remote_tool_call(db, name, args)
+    }
+}
+
+#[cfg(feature = "http")]
 fn handle_tool_call(
     db: &crate::db::Database,
     request: &mut tiny_http::Request,
@@ -387,7 +411,7 @@ fn handle_tool_call(
             .with_header(content_type_json());
     }
 
-    let result = crate::tools::handle_tool_call(db, name, &args);
+    let result = invoke(db, name, &args, local_prompt_allowed(request));
     tiny_http::Response::from_string(serde_json::to_string_pretty(&result).unwrap())
         .with_header(content_type_json())
 }
@@ -426,7 +450,7 @@ fn handle_mcp_post(
 
     let is_notification = parsed.id.is_none();
     // A panic is answered to the request's own id.
-    let response = match crate::protocol::guarded(parsed.id.clone(), || handle_mcp_request(db, &parsed)) {
+    let response = match crate::protocol::guarded(parsed.id.clone(), || handle_mcp_request(db, &parsed, !is_notification && local_prompt_allowed(request))) {
         Ok(response) => response,
         Err(error) if !is_notification => return internal_error_response(&error),
         Err(_) => crate::protocol::JsonRpcResponse::success(None, serde_json::Value::Null),
@@ -447,6 +471,7 @@ fn handle_mcp_post(
 fn handle_mcp_request(
     db: &crate::db::Database,
     req: &crate::protocol::JsonRpcRequest,
+    local: bool,
 ) -> crate::protocol::JsonRpcResponse {
     use serde_json::json;
     match req.method.as_str() {
@@ -478,7 +503,7 @@ fn handle_mcp_request(
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             let args = req.params.get("arguments").cloned().unwrap_or(json!({}));
-            let result = crate::caller::calling(&req.params, || crate::tools::handle_tool_call(db, name, &args));
+            let result = crate::caller::calling(&req.params, || invoke(db, name, &args, local));
             crate::protocol::JsonRpcResponse::success(req.id.clone(), result)
         }
         "ping" => crate::protocol::JsonRpcResponse::success(req.id.clone(), json!({})),

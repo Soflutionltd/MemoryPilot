@@ -48,6 +48,17 @@ pub use external::{ExternalRequest, NewExternalRequest, EXTERNAL_REQUEST_KIND, E
 mod unverified;
 pub use unverified::{claims_an_absence, is_unverified, metadata_for_claim, UNVERIFIED};
 
+// A one-way switch for every connection, including watcher and HTTP workers.
+static EXPLICIT_MAINTENANCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
+pub fn require_explicit_maintenance() {
+    EXPLICIT_MAINTENANCE.get_or_init(|| ());
+}
+
+fn explicit_maintenance() -> bool {
+    EXPLICIT_MAINTENANCE.get().is_some()
+}
+
 /// Whether sealed credentials are decrypted on read (default no:
 /// `MEMORYPILOT_SECRETS=reveal`, or `MEMORYPILOT_HTTP_SECRETS=on` over HTTP).
 pub fn set_secret_reveal(on: bool) {
@@ -59,7 +70,7 @@ pub fn set_remote_server(on: bool) {
     vault::set_remote(on);
 }
 
-pub use vault::{already_sealed, credentials_readable, seal_text, unwrap_key, wrap_key, RevealConfirm, SEAL_PREFIX};
+pub use vault::{user_locale, already_sealed, credentials_readable, seal_text, unwrap_key, wrap_key, RevealConfirm, SEAL_PREFIX};
 
 /// Put back a vault key (base64) after checking it opens every sealed credential.
 #[cfg(target_os = "macos")]

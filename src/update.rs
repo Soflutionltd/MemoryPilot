@@ -581,7 +581,11 @@ fn check_and_install(trigger: Trigger) -> Result<Outcome, String> {
     let backup = backup_database(&data, &manifest.version)?;
     // Here and not after the install: a version whose self-test keeps failing
     // is tried again every few hours, one more copy each time.
-    prune_backups(&memory_backups_dir(&data), BACKUPS_KEPT);
+    let approve: fn(&str) -> bool = match trigger {
+        Trigger::Manual => crate::approval::verify,
+        Trigger::Automatic => |_| false,
+    };
+    prune_backups(&memory_backups_dir(&data), BACKUPS_KEPT, approve);
     self_test(&new_binary, backup.as_deref(), &work.path)?;
     let schema_before = match backup.as_deref().map(schema_version_of) {
         Some(Ok(version)) => Some(version),
@@ -992,7 +996,7 @@ fn unused_path(dir: &Path, stem: &str) -> PathBuf {
 
 /// Keeps the `keep` latest copies and removes the unfinished ones left by
 /// update attempts whose process is gone.
-fn prune_backups(dir: &Path, keep: usize) {
+fn prune_backups(dir: &Path, keep: usize, approve: fn(&str) -> bool) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     let mut backups: Vec<(SystemTime, PathBuf)> = Vec::new();
     for entry in entries.filter_map(Result::ok) {
@@ -1009,6 +1013,10 @@ fn prune_backups(dir: &Path, keep: usize) {
         }
     }
     backups.sort_by_key(|backup| std::cmp::Reverse(backup.0));
+    let count = backups.len().saturating_sub(keep);
+    if count > 0 && !approve(&format!("MemoryPilot: {} ({count})", crate::approval::local("delete older update backups"))) {
+        return;
+    }
     for (_, path) in backups.into_iter().skip(keep) {
         let _ = fs::remove_file(path);
     }
@@ -1392,6 +1400,9 @@ impl PrivateDir {
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or_default();
         let path = std::env::temp_dir().join(format!("memorypilot-update-{}-{:x}", std::process::id(), nanos));
+        #[cfg(not(unix))]
+        let builder = fs::DirBuilder::new();
+        #[cfg(unix)]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         {
@@ -1582,7 +1593,7 @@ mod tests {
         assert!(!with_suffix(&live, ".ann.usearch").exists());
         assert!(with_suffix(&aside, ".ann.usearch").exists());
         // The copies used by a later rollback are untouched and not pruned.
-        prune_backups(&backups, 0);
+        prune_backups(&backups, 0, |_| true);
         assert!(aside.exists());
     }
 
@@ -1826,7 +1837,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
             backup_database(&data.path, version).unwrap();
         }
-        prune_backups(&memory_backups_dir(&data.path), BACKUPS_KEPT);
+        prune_backups(&memory_backups_dir(&data.path), BACKUPS_KEPT, |_| false);
+        assert!(backup.exists(), "denying cleanup must keep the original copy");
+        prune_backups(&memory_backups_dir(&data.path), BACKUPS_KEPT, |_| true);
         let mut left: Vec<String> = fs::read_dir(memory_backups_dir(&data.path))
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -1876,7 +1889,7 @@ mod tests {
         let running = backups.join(format!("{}9.2.0.{}", PARTIAL_BACKUP_PREFIX, std::process::id()));
         fs::write(&dead, b"half").unwrap();
         fs::write(&running, b"half").unwrap();
-        prune_backups(&backups, BACKUPS_KEPT);
+        prune_backups(&backups, BACKUPS_KEPT, |_| true);
         assert!(!dead.exists());
         assert!(running.exists());
     }

@@ -29,8 +29,8 @@ const RELAYED: &[&str] = &[
     "find_conversation",
     "search_in_conversation",
     "add_memory",
+    "undo_add",
     "add_memories",
-    "update_memory",
 ];
 
 /// A local server that is there accepts the connection at once.
@@ -254,7 +254,7 @@ mod tests {
     fn only_the_tools_that_run_the_models_are_relayed() {
         assert!(is_relayed("search_memory", &json!({})));
         assert!(is_relayed("memory_admin", &json!({ "action": "search_memory" })));
-        for stays in ["remember_working", "recall_working", "get_memory", "delete_memory", "reveal_secret", "set_config", "changes_since"] {
+        for stays in ["remember_working", "recall_working", "get_memory", "update_memory", "delete_memory", "reveal_secret", "set_config", "changes_since"] {
             assert!(!is_relayed(stays, &json!({})), "{}", stays);
             assert!(!is_relayed("memory_admin", &json!({ "action": stays })), "{}", stays);
         }

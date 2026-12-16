@@ -3,12 +3,16 @@
 /// Hybrid search (BM25 + fastembed RRF), Temporal Knowledge Graph, GC, Project Brain, File Watcher, HTTP server.
 /// (c) SOFLUTION LTD — Apache 2.0 License
 mod active_session;
+mod approval;
 mod caller;
+mod correction;
+mod panel;
 mod conversations_cli;
 mod hooks;
 #[cfg(feature = "http")]
 mod http;
 mod migrate_layout;
+mod protection;
 mod protocol;
 mod relay;
 mod service;
@@ -44,6 +48,7 @@ const REMOVED_AGENTS_FLAGS: [&str; 8] = [
 ];
 
 fn main() {
+    db::require_explicit_maintenance();
     protocol::install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version" || a == "-v") {

@@ -101,10 +101,26 @@ impl Database {
         self.add_memory_in(explicit_id, memory, AddMode::Automatic)
     }
 
+    fn maintain_after_add(&self) -> Result<usize, String> {
+        if super::explicit_maintenance() {
+            // Expiring a temporary credential remains mandatory. Never purge the
+            // archive or other memories as a side effect of an unrelated add.
+            let mut query = self.conn.prepare(
+                "SELECT id FROM memories WHERE kind='credential' AND julianday(expires_at) < julianday('now')"
+            ).map_err(|error| error.to_string())?;
+            let ids = query.query_map([], |row| row.get::<_, String>(0))
+                .map_err(|error| error.to_string())?
+                .collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())?;
+            drop(query);
+            return if ids.is_empty() { Ok(0) } else { self.remove_memories(&ids) };
+        }
+        self.cleanup_expired()
+    }
+
     fn add_memory_in(&self, explicit_id: Option<&str>, memory: &NewMemory, mode: AddMode) -> Result<(Memory, bool), String> {
         let NewMemory { content, kind, project, tags, source, importance, expires_at, metadata, scope } = *memory;
         // Expired memories are archived on a write, never on a read.
-        if let Err(error) = self.cleanup_expired() {
+        if let Err(error) = self.maintain_after_add() {
             eprintln!("[MemoryPilot] Expired memories not archived: {}", error);
         }
         let outcome = add_memory_to(
@@ -165,6 +181,48 @@ impl Database {
 
     pub fn delete_memory(&self, id: &str) -> Result<bool, String> {
         self.remove_memory(id)
+    }
+
+    /// Re-read the preference and the row inside the write transaction.
+    pub fn replace_unlocked_text(&self, id: &str, content: &str) -> Result<Memory, String> {
+        self.atomically(|| {
+            if self.get_config("protection.replace").as_deref() != Some("off") {
+                return Err("Text replacement needs authentication.".into());
+            }
+            let memory = self.get_memory(id)?.ok_or("Memory not found")?;
+            if memory.kind == "credential" || memory.tags.iter().any(|tag| tag == "pinned") {
+                return Err("This memory requires authentication.".into());
+            }
+            let edited = self.update_memory_full(id, &MemoryEdit { content: Some(content), ..Default::default() })?
+                .ok_or("Memory not found")?;
+            if edited.kind == "credential" {
+                return Err("Changing the credential status requires authentication.".into());
+            }
+            Ok(edited)
+        })
+    }
+
+    /// Recheck policy and revision in the same SQLite snapshot as the archive.
+    pub fn undo_recent_add(&self, id: &str, revision: &str, mode: &str) -> Result<(), String> {
+        self.atomically(|| {
+            let current: String = self.conn.query_row(
+                "SELECT COALESCE((SELECT value FROM config WHERE key='protection.correction'), 'allow')",
+                [], |row| row.get(0)
+            ).map_err(|error| error.to_string())?;
+            if !matches!(mode, "ask" | "allow") || current != mode {
+                return Err("Correction policy changed. Try again.".into());
+            }
+            let memory = self.get_memory(id)?.ok_or("Memory not found")?;
+            if memory.updated_at != revision || memory.kind == "credential"
+                || memory.tags.iter().any(|tag| tag == "pinned")
+            {
+                return Err("Changed, pinned or sensitive memories cannot be undone.".into());
+            }
+            if !self.archive_and_delete(id, "manual_delete", None)? {
+                return Err("Could not archive this memory".into());
+            }
+            Ok(())
+        })
     }
 
     /// Removes a memory that compaction folded into a summary, after copying
@@ -640,6 +698,14 @@ pub fn add_memory_to<S: MemoryStore + GraphStore + ?Sized>(
         }
     }
     if let Some(existing) = find_duplicate(store, content, canonical_project.as_deref())? {
+        if super::explicit_maintenance() {
+            // A caller cannot turn an ordinary add into an overwrite, unpin,
+            // metadata replacement or expiry change through deduplication.
+            if content != existing.content {
+                return Err(format!("Similar memory {} exists. Use update_memory with local authentication.", existing.id));
+            }
+            return Ok(WriteOutcome { memory: existing, merged: true, content_changed: false });
+        }
         // Merge. The new text replaces the old one unless it is the same
         // statement (same words in the same order, case and punctuation
         // aside): a near-duplicate that changes a figure, a date or a name
@@ -794,6 +860,11 @@ pub fn update_memory_in<S: MemoryStore + GraphStore + ?Sized>(
         None => existing.expires_at.clone(),
     };
     let mut new_metadata = metadata.cloned().or_else(|| existing.metadata.clone());
+    if super::explicit_maintenance() && existing.kind != "credential"
+        && new_kind != "credential" && new_content != existing.content
+    {
+        new_metadata = Some(with_previous_version(new_metadata, &existing));
+    }
     if new_kind == "credential" && metadata.is_some() {
         // Replacing the metadata must not drop the ciphertext of the secret.
         if let Some(old) = existing.metadata.as_ref().and_then(|m| m.as_object()) {

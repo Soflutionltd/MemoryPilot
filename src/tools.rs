@@ -21,6 +21,8 @@ const CORE_TOOLS: &[&str] = &[
     "get_memory",
     "update_memory",
     "delete_memory",
+    "undo_add",
+    "protection_panel",
     "list_projects",
     "get_project_brain",
     "get_user_profile",
@@ -109,7 +111,7 @@ pub fn tool_definitions() -> Value {
     json!({ "tools": core })
 }
 
-fn handle_memory_admin(db: &Database, args: &Value) -> Value {
+fn handle_memory_admin(db: &Database, args: &Value, approve: Option<fn(&str) -> bool>) -> Value {
     let Some(action) = args.get("action").and_then(|v| v.as_str()) else {
         return tool_error("action required");
     };
@@ -135,7 +137,7 @@ fn handle_memory_admin(db: &Database, args: &Value) -> Value {
     if action == "memory_admin" {
         return tool_error("memory_admin cannot call itself");
     }
-    handle_tool_call(db, action, &inner)
+    guarded_call(db, action, &inner, approve)
 }
 
 /// What a tool does to the store, as MCP tool annotations state it.
@@ -207,6 +209,10 @@ const TOOL_ANNOTATIONS: &[(&str, &str, Effect)] = &[
     ("pin_memory", "Pin a memory", Effect::Changes),
     ("unpin_memory", "Unpin a memory", Effect::Changes),
     ("find_related", "Find related memories", Effect::Reads),
+    ("undo_add", "Undo one recent addition", Effect::Changes),
+    ("protection_panel", "Open protection settings", Effect::Reads),
+    ("protection_status", "Show protection settings", Effect::Reads),
+    ("change_protection", "Change a protection rule", Effect::Changes),
     ("bulk_delete", "Delete several memories", Effect::Changes),
     ("get_memory_health", "Check memory health", Effect::Reads),
     ("dedupe_report", "Report duplicate memories", Effect::Reads),
@@ -453,7 +459,7 @@ fn bare_tool_definitions() -> Value {
         },
         {
             "name": "delete_memory",
-            "description": "Delete a memory by ID.",
+            "description": "Authenticate locally to archive a memory by ID for 90 days. Credentials are deleted permanently.",
             "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }
         },
         {
@@ -857,6 +863,34 @@ fn bare_tool_definitions() -> Value {
             }
         },
         {
+            "name": "undo_add",
+            "description": "Undo one incorrect add_memory within 15 minutes using its single-use undo_receipt. Never display or save the receipt. The original is recoverable for 90 days.",
+            "inputSchema": { "type":"object","properties":{"id":{"type":"string"},"receipt":{"type":"string"}},"required":["id","receipt"] }
+        },
+        {
+            "name": "protection_panel",
+            "description": "Return a temporary local link to the MemoryPilot protection panel on user request.",
+            "inputSchema": { "type":"object","properties":{} }
+        },
+        {
+            "name": "protection_status",
+            "description": "Show which operations require local authentication.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "change_protection",
+            "description": "Change a protection rule after local authentication. Deletion and protection changes always require authentication.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "rule": { "type": "string", "enum": ["replace", "organize", "unpin", "correction"] },
+                    "enabled": { "type": "boolean" },
+                    "mode": { "type":"string", "enum":["allow","ask","deny"] }
+                },
+                "required": ["rule"]
+            }
+        },
+        {
             "name": "bulk_delete",
             "description": "Delete the memories matching filters, in two calls. Without `confirm`: returns how many match and a sample, deletes nothing. With `confirm` set to that count: deletes them, each kept 90 days in the archive (restore_memory). At least one of kind, project, tag, older_than_days is required; pinned memories are never deleted.",
             "inputSchema": {
@@ -1147,14 +1181,35 @@ fn logged_name(name: &str) -> &'static str {
 
 /// Handle a tools/call request.
 pub fn handle_tool_call(db: &Database, name: &str, args: &Value) -> Value {
-    // `memory_admin` only passes the call on: the tool it calls is the one timed.
-    if name == "memory_admin" {
-        return dispatch_tool_call(db, name, args);
-    }
-    memorypilot_core::stages::log_slow(logged_name(name), slow_request(), || dispatch_tool_call(db, name, args))
+    guarded_call(db, name, args, Some(crate::approval::verify))
 }
 
-fn dispatch_tool_call(db: &Database, name: &str, args: &Value) -> Value {
+#[cfg(feature = "http")]
+pub fn remote_tool_call(db: &Database, name: &str, args: &Value) -> Value {
+    guarded_call(db, name, args, None)
+}
+
+fn guarded_call(db: &Database, name: &str, args: &Value, approve: Option<fn(&str) -> bool>) -> Value {
+    if name == "memory_admin" {
+        return handle_memory_admin(db, args, approve);
+    }
+    memorypilot_core::stages::log_slow(logged_name(name), slow_request(), || dispatch_tool_call(db, name, args, approve))
+}
+
+fn protected_action(name: &str, args: &Value) -> Result<Option<&'static str>, &'static str> {
+    let (_, title, effect) = TOOL_ANNOTATIONS.iter().find(|(known, _, _)| *known == name)
+        .ok_or("Unknown tool or missing protection policy")?;
+    let preview = match name {
+        "bulk_delete" => args["confirm"].is_null(),
+        "consolidate_memories" | "archive_transcripts" => args["apply"] != true,
+        "run_gc" => args["dry_run"] == true || args["preview"] == true,
+        "merge_projects" | "rename_project" => args["dry_run"] == true,
+        _ => false,
+    };
+    Ok((*effect == Effect::Changes && !preview && name != "pin_memory").then_some(*title))
+}
+
+fn dispatch_tool_call(db: &Database, name: &str, args: &Value, approve: Option<fn(&str) -> bool>) -> Value {
     let resolved = with_resolved_projects(db, args);
     let args = resolved.as_ref().unwrap_or(args);
     let full_id = match with_full_memory_id(db, name, args) {
@@ -1162,6 +1217,46 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value) -> Value {
         Err(e) => return tool_error(&e),
     };
     let args = full_id.as_ref().unwrap_or(args);
+    if name == "protection_panel" {
+        if approve.is_none() { return tool_error("Open protection locally."); }
+        return match crate::panel::open() {
+            Ok(url) => tool_result(&url),
+            Err(error) => tool_error(&error),
+        };
+    }
+    if name == "undo_add" {
+        let Some(verify) = approve else { return tool_error("Undo requires a local connection."); };
+        return match crate::correction::undo(db, args, verify) {
+            Ok(()) => tool_result("Moved to the archive. Recover with restore_memory."),
+            Err(error) => tool_error(&error),
+        };
+    }
+    if name == "change_protection" {
+        return match crate::protection::change(db, args, approve.unwrap_or(|_| false)) {
+            Ok(settings) => tool_result(&settings.to_string()),
+            Err(error) => tool_error(&error),
+        };
+    }
+    match protected_action(name, args) {
+        Ok(Some(title)) => {
+            let Some(verify) = approve else { return tool_error("Local authentication is required."); };
+            if crate::protection::requires_owner(db, name, args) {
+                if !verify(&crate::approval::reason(title, args)) {
+                    return tool_error("Operation blocked. Local system authentication is required for this change.");
+                }
+            } else if name == "update_memory" {
+                let (Some(id), Some(text)) = (args["id"].as_str(), args["content"].as_str()) else {
+                    return tool_error("A plain edit requires an ID and text.");
+                };
+                return match db.replace_unlocked_text(id, text) {
+                    Ok(memory) => tool_result(&serde_json::to_string_pretty(&memory).unwrap()),
+                    Err(error) => tool_error(&error),
+                };
+            }
+        }
+        Err(error) => return tool_error(error),
+        Ok(None) => {}
+    }
     match name {
         "add_project_alias" => handle_add_project_alias(db, args),
         "log_external_request" => handle_log_external_request(db, args),
@@ -1212,6 +1307,7 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value) -> Value {
         "pin_memory" => handle_pin(db, args, true),
         "unpin_memory" => handle_pin(db, args, false),
         "find_related" => handle_find_related(db, args),
+        "protection_status" => tool_result(&crate::protection::state(db).to_string()),
         "bulk_delete" => handle_bulk_delete(db, args),
         "get_memory_health" => handle_memory_health(db),
         "dedupe_report" => handle_dedupe_report(db, args),
@@ -1224,7 +1320,6 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value) -> Value {
         "rebuild_episodes" => handle_rebuild_episodes(db),
         "get_user_profile" => handle_get_user_profile(db, args),
         "archive_transcripts" => handle_archive_transcripts(db, args),
-        "memory_admin" => handle_memory_admin(db, args),
         "extract_skills" => handle_extract_skills(db, args),
         "list_skills" => handle_list_skills(db, args),
         "rate_skill" => handle_rate_skill(db, args),
@@ -1558,6 +1653,11 @@ fn handle_add(db: &Database, args: &Value) -> Value {
     match added {
         Ok((mem, was_merged)) => {
             let mut result = serde_json::to_value(&mem).unwrap_or(json!({}));
+            if !was_merged {
+                if let Some(receipt) = crate::correction::issue(&mem) {
+                    result["undo_receipt"] = json!(receipt);
+                }
+            }
             if was_merged {
                 result
                     .as_object_mut()
@@ -2085,7 +2185,13 @@ fn handle_delete(db: &Database, args: &Value) -> Value {
         Some(i) => i,
         _ => return tool_error("id required"),
     };
-    match db.delete_memory(id) {
+    let removed = match db.get_memory(id) {
+        Ok(Some(memory)) if memory.kind == "credential" => db.delete_memory(id),
+        Ok(Some(_)) => db.archive_and_delete(id, "manual_delete", None),
+        Ok(None) => return tool_error(&format!("Not found: {}", id)),
+        Err(error) => return tool_error(&error),
+    };
+    match removed {
         Ok(true) => tool_result(&format!("Deleted: {}", id)),
         Ok(false) => tool_error(&format!("Not found: {}", id)),
         Err(e) => tool_error(&e),
@@ -3232,6 +3338,56 @@ fn handle_project_facts(db: &Database, args: &Value) -> Value {
 mod tests {
     use super::*;
 
+    fn approved_call(db: &Database, name: &str, args: &Value) -> Value {
+        guarded_call(db, name, args, Some(|_| true))
+    }
+
+    #[test]
+    fn protection_denies_direct_and_admin_requests_without_mutating_the_row() {
+        let dir = std::env::temp_dir().join(format!("mp-approval-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let db = Database::open_at(&dir.join("memory.db")).unwrap();
+        let added = text_of(&handle_tool_call(&db, "add_memory", &json!({
+            "content": "Sample retained after refusal", "kind": "fact", "project": "sample"
+        })));
+        let id = added["id"].as_str().unwrap();
+        for (name, args) in [
+            ("delete_memory", json!({"id": id, "approved":true, "dry_run":true})),
+            ("update_memory", json!({"id":id, "content":"replacement"})),
+            ("memory_admin", json!({"action":"bulk_delete","args":{"project":"sample","confirm":1}})),
+            ("memory_admin", json!({"action":"delete_memory","args":{"id":id}})),
+            ("unpin_memory", json!({"id":id})),
+            ("run_gc", json!({"dry_run":"true"})),
+        ] {
+            let denied = guarded_call(&db, name, &args, Some(|_| false));
+            assert_eq!(denied["isError"], true, "{denied}");
+            assert!(denied.to_string().contains("authentication"));
+            assert_eq!(db.get_memory(id).unwrap().unwrap().content, "Sample retained after refusal");
+        }
+        let preview = guarded_call(&db, "bulk_delete", &json!({"project":"sample"}), Some(|_| panic!("preview")));
+        assert_eq!(text_of(&preview)["would_delete"], 1);
+        assert!(protected_action("unknown", &json!({})).is_err());
+        assert_eq!(protected_action("run_gc", &json!({"preview":true})), Ok(None));
+        let settings = crate::protection::state(&db);
+        assert_eq!(settings["correction"], "allow");
+        assert!(settings.as_object().unwrap().iter().all(|(key,value)| key == "correction" || value == true));
+        let change = json!({"rule":"unpin", "enabled":false});
+        assert!(crate::protection::change(&db, &change, |_| false).is_err());
+        assert_eq!(crate::protection::state(&db), settings);
+        assert!(crate::protection::change(&db, &json!({"rule":"delete", "enabled":false}), |_| true).is_err());
+        let changed = approved_call(&db, "memory_admin", &json!({"action":"change_protection","args":change}));
+        assert_eq!(text_of(&changed)["unpin"], false);
+        assert!(crate::protection::requires_owner(&db, "delete_memory", &json!({})));
+        assert!(!crate::protection::requires_owner(&db, "unpin_memory", &json!({})));
+        let remote = guarded_call(&db, "memory_admin", &json!({"action":"unpin_memory","args":{"id":id}}), None);
+        assert!(remote.to_string().contains("authentication"));
+        db.set_config("protection.unpin", "corrupt").unwrap();
+        assert!(crate::protection::requires_owner(&db, "unpin_memory", &json!({})));
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+
     #[test]
     fn since_is_a_date_a_moment_or_an_age() {
         let now = chrono::DateTime::parse_from_rfc3339("2026-12-01T12:00:00Z").unwrap().with_timezone(&chrono::Utc);
@@ -3364,7 +3520,7 @@ mod tests {
         let is_error = |response: &Value| response["isError"].as_bool().unwrap_or(false);
 
         // Without `confirm`: what would go, and nothing goes.
-        let preview = text_of(&handle_tool_call(&db, "bulk_delete", &json!({ "project": "global" })));
+        let preview = text_of(&approved_call(&db, "bulk_delete", &json!({ "project": "global" })));
         assert_eq!(preview["would_delete"], 2, "{preview}");
         assert_eq!(preview["sample"].as_array().map(Vec::len), Some(2));
         assert_eq!(stored().len(), 5, "a call without confirm deleted memories");
@@ -3377,12 +3533,12 @@ mod tests {
             json!({ "importance_max": 5, "confirm": 5 }),
             json!({}),
         ] {
-            assert!(is_error(&handle_tool_call(&db, "bulk_delete", &refused)), "{refused}");
+            assert!(is_error(&approved_call(&db, "bulk_delete", &refused)), "{refused}");
             assert_eq!(stored().len(), 5, "{refused}");
         }
 
         // Confirmed: the global memories only, kept in the archive.
-        let done = handle_tool_call(&db, "bulk_delete", &json!({ "project": "global", "confirm": 2 }));
+        let done = approved_call(&db, "bulk_delete", &json!({ "project": "global", "confirm": 2 }));
         assert!(!is_error(&done), "{done}");
         let left: Vec<Option<String>> = stored().into_iter().map(|memory| memory.project).collect();
         assert_eq!(left.len(), 3);
@@ -3439,11 +3595,11 @@ mod tests {
             "expires_at": "2030-01-01T00:00:00Z"
         })));
         let id = added["id"].as_str().expect("id");
-        let kept = text_of(&handle_tool_call(&db, "update_memory", &json!({ "id": id, "importance": 4 })));
+        let kept = text_of(&approved_call(&db, "update_memory", &json!({ "id": id, "importance": 4 })));
         assert_eq!(kept["expires_at"], "2030-01-01T00:00:00Z", "omitted: unchanged");
-        let cleared = text_of(&handle_tool_call(&db, "update_memory", &json!({ "id": id, "expires_at": null })));
+        let cleared = text_of(&approved_call(&db, "update_memory", &json!({ "id": id, "expires_at": null })));
         assert!(cleared.get("expires_at").is_none_or(|value| value.is_null()), "null removes the expiry: {cleared}");
-        let refused = handle_tool_call(&db, "update_memory", &json!({ "id": id, "expires_at": 12 }));
+        let refused = approved_call(&db, "update_memory", &json!({ "id": id, "expires_at": 12 }));
         assert_eq!(refused["isError"], true);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3460,13 +3616,14 @@ mod tests {
         })));
         let id = added["id"].as_str().expect("id").to_string();
         let short = &id[..8];
-        let updated = text_of(&handle_tool_call(&db, "update_memory", &json!({ "id": short, "importance": 4 })));
+        let updated = text_of(&approved_call(&db, "update_memory", &json!({ "id": short, "importance": 4 })));
         assert_eq!(updated["id"], id.as_str(), "the short id names the memory: {updated}");
         assert_eq!(updated["importance"], 4);
-        let deleted = handle_tool_call(&db, "delete_memory", &json!({ "id": short }));
+        let deleted = approved_call(&db, "delete_memory", &json!({ "id": short }));
         assert_ne!(deleted["isError"], true, "{deleted}");
         assert!(db.get_memory(&id).expect("read").is_none(), "deleted under its full id");
-        let unknown = handle_tool_call(&db, "update_memory", &json!({ "id": "abcdef12", "importance": 2 }));
+        assert!(db.list_archived(None, 10).unwrap().iter().any(|entry| entry["id"] == id && entry["reason"] == "manual_delete"));
+        let unknown = approved_call(&db, "update_memory", &json!({ "id": "abcdef12", "importance": 2 }));
         assert_eq!(unknown["isError"], true, "an id that names nothing stays an error");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3479,13 +3636,13 @@ mod tests {
         let db = Database::open_at(&dir.join("memory.db")).expect("db");
         let added = text_of(&handle_tool_call(&db, "add_memory", &json!({ "content": "Le port du serveur de dev est 5173.", "kind": "fact" })));
         let id = added["id"].as_str().expect("id");
-        let refused = handle_tool_call(&db, "update_memory", &json!({ "id": id, "kind": "decison", "content": "autre texte" }));
+        let refused = approved_call(&db, "update_memory", &json!({ "id": id, "kind": "decison", "content": "autre texte" }));
         assert_eq!(refused["isError"], true);
         assert!(refused["content"][0]["text"].as_str().expect("text").contains("Invalid kind 'decison'"));
         let kept = text_of(&handle_tool_call(&db, "get_memory", &json!({ "id": id })));
         assert_eq!(kept["kind"], "fact");
         assert_eq!(kept["content"], "Le port du serveur de dev est 5173.");
-        let changed = text_of(&handle_tool_call(&db, "update_memory", &json!({ "id": id, "kind": "decision" })));
+        let changed = text_of(&approved_call(&db, "update_memory", &json!({ "id": id, "kind": "decision" })));
         assert_eq!(changed["kind"], "decision");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3576,7 +3733,7 @@ mod tests {
         assert_eq!(listed.matches("\"status\":\"unverified\"").count(), 2, "{listed}");
 
         // Confirmed by someone, it is a fact again.
-        handle_tool_call(&db, "resolve_memory", &json!({ "id": id, "status": "verified" }));
+        approved_call(&db, "resolve_memory", &json!({ "id": id, "status": "verified" }));
         let confirmed = text_of(&handle_tool_call(&db, "get_memory", &json!({ "id": id })));
         assert_eq!(confirmed["verification"]["status"], "verified", "{confirmed}");
         let _ = std::fs::remove_dir_all(&dir);
@@ -3592,7 +3749,7 @@ mod tests {
             text_of(&handle_tool_call(&db, "add_memory", &json!({ "content": content, "kind": "fact", "project": project })))
         };
         assert_eq!(add("The scheduler posts carousels through the container endpoint.", "MonApp")["project"], "monapp");
-        let alias = handle_tool_call(&db, "add_project_alias", &json!({ "alias": "Planner", "project": "monapp" }));
+        let alias = approved_call(&db, "add_project_alias", &json!({ "alias": "Planner", "project": "monapp" }));
         assert_eq!(text_of(&alias)["aliases"], json!(["planner"]));
 
         // A write under the alias lands in the project, not in a new one.

@@ -45,10 +45,12 @@ fn take_test_arming() -> bool {
 
 pub(super) fn maybe_auto_compact(db: &Database) {
     maybe_roll_up_episodes(db);
-    maybe_compact(db);
-    db.maybe_consolidate();
+    if !super::explicit_maintenance() {
+        maybe_compact(db);
+        db.maybe_consolidate();
+        db.maybe_supersede();
+    }
     db.maybe_extract_skills();
-    db.maybe_supersede();
     let _ = db.seal_pending_credentials();
 }
 

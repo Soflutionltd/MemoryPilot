@@ -54,6 +54,17 @@ AI coding assistants forget everything between sessions. MemoryPilot gives them 
 - **Probably not, if you only want Claude to remember things about you** in the Claude app: its built-in memory does that with nothing to install. Claude Code's own memory (`CLAUDE.md` and its auto memory) is enough for instructions and a few notes per repository; MemoryPilot adds search, memory across projects and across tools.
 - **It runs on your computer.** Apple Silicon Macs and Linux have release binaries. Intel Macs build from source. There is no Windows version. claude.ai in a web browser and the mobile apps cannot reach a program on your computer; the server that would serve them is in progress and is not released.
 
+## Local memory protection
+
+The desktop MCP enforces the same rules in direct stdio sessions and in authenticated local HTTP requests, including calls from McpHub. Ask the agent to call `protection_panel` for a loopback link valid for ten minutes. No other application is required. `memory_admin` exposes `protection_status` and `change_protection`. Every settings change needs fresh OS verification. Protected operations fail closed when verification is unavailable.
+
+- macOS uses LocalAuthentication. Windows uses Windows Hello through the desktop interop API. Linux needs a local polkit agent and the action registered by the installer. Headless sessions cannot approve changes.
+- Reads and new additions remain automatic. Replacing a similar memory via deduplication is refused. Use an authenticated update. Editing ordinary text retains up to five earlier versions. Pinning is automatic. Unpinning, replacements, and bulk organization require approval by default.
+- To undo an incorrect single addition, pass its full ID and the original `undo_receipt` as `receipt` to `undo_add`. Keep the receipt private. It is a bearer capability held by the client, valid once for 15 minutes in the process that issued it. A process restart invalidates it. Reads, duplicate additions, bulk additions, credentials and pinned memories do not grant this ability. An edit invalidates it. The default is **Always allow** for this limited undo. Choose **Ask every time** or **Deny** to restrict it. All three modes leave ordinary deletion locked.
+- Manual deletions and corrections of ordinary memories move them to the archive. They are eligible for cleanup after 90 days. Credentials are permanently removed on approved deletion or expiry. Destructive maintenance requires explicit approval. Updates keep old completed backups unless their removal is approved during a manual update.
+
+These checks cover the desktop MCP. A program with write access to the underlying files can bypass application controls. The separate hosted server has its own authorization model. A loopback connection does not identify a remote client behind an unmarked tunnel. Do not expose the local listener through a public proxy.
+
 ## Before you install
 
 - **License.** MemoryPilot is source-available, not open source: free to use, including at work, but not to fork, modify or redistribute, nor to build a competing product from it ([LICENSE](LICENSE)).
@@ -106,7 +117,7 @@ If no pre-built binary is available for your platform, it falls back to `cargo b
 A running server (stdio or `--http`) looks for a new release 2 minutes after it starts, then every 6 hours. Apart from the first model download and the connectors' refresh ([Your data](#your-data)), this is the only network call MemoryPilot makes on its own: two small HTTPS requests to `github.com` for the release manifest and its signature, carrying no identifier, then the archive when there is a new version. When there is one:
 
 1. The manifest must carry a valid minisign signature from the key compiled into the binary, and the archive must match the SHA-256 the manifest lists. On macOS the new binary must also be signed by Developer ID team `TB8CC687M3`, and on every platform it must answer `--version` with the expected version.
-2. The database is copied (`VACUUM INTO`) to `~/.MemoryPilot/backups/memory/memory-before-v<version>.db` (mode 600, the three latest copies kept; a copy is written under a temporary name first and never replaces an earlier one), and the new binary opens a second copy with its schema upgrades (`--self-test`). Any failure stops the update and nothing is replaced.
+2. The database is copied (`VACUUM INTO`) to `~/.MemoryPilot/backups/memory/memory-before-v<version>.db` (mode 600, the three latest copies kept after approved pruning; a copy is written under a temporary name first and never replaces an earlier one), and the new binary opens a second copy with its schema upgrades (`--self-test`). Any failure stops the update and nothing is replaced.
 3. The binary is replaced atomically; the previous one stays next to it as `MemoryPilot.old`. Each running server switches to the new version in place as soon as it is idle (a second without a request over stdio, a few seconds over HTTP): the IDE keeps its connection, there is nothing to restart.
 4. If the new version crashes at startup three times, the previous binary is put back and that version is skipped. A server stopped by a signal (session closed, service restarted, shutdown) is not a crash. If the new version had upgraded the database schema, the upgraded database is moved aside untouched (`backups/memory/memory-upgraded-by-v<version>.db`) and the copy from step 2, refreshed just before the upgrade, takes its place: a binary never opens a database written by a newer schema, it refuses it with a message instead.
 
@@ -433,7 +444,7 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 | Chunked RAG | Transcript auto-chunking + auto-distillation (8 types) | Conversation chunking by exchange | Session replay + JSONL import | No | LLM-based summarisation |
 | Compression | AAAK (about 3x) + Memory Capsules (5-10x on aged memories) | AAAK dialect (experimental, regresses recall to 84.2%) | 4-tier consolidation + decay | No | No |
 | Auto-Classification | Zero-shot kind/importance on insert | No | Pattern-based via hooks | No | LLM-classified entities |
-| Auto-Compaction | GC triggers automatically at 500+ memories | No | Lifecycle decay + auto-forget | No | Manual |
+| Auto-Compaction | Explicit approval required | No | Lifecycle decay + auto-forget | No | Manual |
 | Memory Capsules | Compress old memories into dense summaries | No | Tier-based consolidation | No | No |
 | Memory Pinning | Pin critical memories — always in recall, GC-proof | No | No | No | No |
 | Graph Traversal | Find related memories via KG (depth 1-3) | No | Yes (graph lane) | No | Native (Cypher / Neo4j) |
@@ -574,7 +585,7 @@ Every release is described in the [changelog](CHANGELOG.md), newest first.
 | `ingest_session` | Ingest local Claude/Cursor/session transcripts into the same MemoryPilot MCP. Defaults to `distill_only=true`, so only high-value memories are indexed. |
 | `get_memory` | Retrieve by ID. |
 | `update_memory` | Update content, kind, tags, importance, TTL. Skips re-embedding if content unchanged (hash check). |
-| `delete_memory` | Delete by ID (cascades to entities and links). |
+| `delete_memory` | Archive by ID after local approval. Credentials are permanently deleted. |
 | `list_memories` | List with project/kind filters and pagination. |
 
 #### Agent hooks (automatic memory, zero agent effort)

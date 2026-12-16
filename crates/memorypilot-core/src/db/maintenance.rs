@@ -90,8 +90,8 @@ impl Database {
         self.conn
             .execute(
                 "DELETE FROM memories_archive
-                 WHERE (reason NOT IN ('expired', 'bulk_delete') AND expires_at IS NOT NULL AND julianday(expires_at) < julianday(?1))
-                    OR (reason IN ('expired', 'bulk_delete') AND julianday(archived_at) < julianday(?1) - ?2)",
+                 WHERE (reason NOT IN ('expired', 'bulk_delete', 'manual_delete') AND expires_at IS NOT NULL AND julianday(expires_at) < julianday(?1))
+                    OR (reason IN ('expired', 'bulk_delete', 'manual_delete') AND julianday(archived_at) < julianday(?1) - ?2)",
                 params![now, REMOVED_ARCHIVE_RETENTION_DAYS],
             )
             .map_err(|e| format!("Cleanup (archive): {}", e))?;

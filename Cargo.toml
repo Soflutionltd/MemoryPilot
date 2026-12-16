@@ -30,7 +30,7 @@ dirs = "6"
 # FSEvents on macOS: kqueue holds one descriptor per watched file, which
 # exhausted the descriptor table (and broke every subprocess spawn).
 notify = "6"
-tiny_http = { version = "0.12", optional = true }
+tiny_http = "0.12"
 chacha20poly1305 = "0.10"
 # Automatic updates (src/update.rs): signed manifest, HTTPS download, digest.
 ureq = { version = "3", default-features = false, features = ["rustls"] }
@@ -46,7 +46,7 @@ signal-hook = "0.4"
 
 [features]
 default = ["http"]
-http = ["tiny_http"]
+http = []
 
 [profile.release]
 opt-level = 3
@@ -57,3 +57,10 @@ strip = true
 # (catch_unwind in the stdio loop and the HTTP workers) instead of ending
 # the server.
 panic = "unwind"
+
+[build-dependencies]
+cc = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Security_Credentials_UI", "Win32_System_WinRT", "Win32_UI_WindowsAndMessaging"] }
+windows-future = "0.3"

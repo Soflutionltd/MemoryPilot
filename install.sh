@@ -220,6 +220,43 @@ if ! command -v python3 &>/dev/null; then
     exit 1
 fi
 
+# An active local session must authenticate afresh for every protected call.
+if [ "$(uname -s)" = Linux ]; then
+    policy=/usr/share/polkit-1/actions/com.soflution.memorypilot.policy
+    if [ -x /usr/bin/pkcheck ] && [ -d /usr/share/polkit-1/actions ]; then
+        install_policy() {
+            if [ "$(id -u)" = 0 ]; then
+                /usr/bin/tee "$policy"
+            elif [ -x /usr/bin/pkexec ]; then
+                /usr/bin/pkexec /usr/bin/tee "$policy"
+            else
+                /usr/bin/sudo /usr/bin/tee "$policy"
+            fi
+        }
+        if ! install_policy >/dev/null <<'POLICY'
+<?xml version="1.0" encoding="UTF-8"?>
+<policyconfig>
+  <vendor>Soflution</vendor>
+  <action id="com.soflution.memorypilot.change">
+    <description>Authorize one protected MemoryPilot operation</description>
+    <message>Authenticate to allow $(operation)</message>
+    <message xml:lang="fr">Authentifiez-vous pour autoriser $(operation)</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+  </action>
+</policyconfig>
+POLICY
+        then
+            fail "Cannot install the MemoryPilot authentication policy. Protected changes are blocked."
+        fi
+    else
+        warn "Polkit is unavailable. Protected changes are blocked."
+    fi
+fi
+
 printf "\n${BOLD}Detecting IDEs...${NC}\n\n"
 
 # ─── Step 2: Configure each IDE ──────────────────────────────────────────────

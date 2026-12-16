@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MemoryPilot · Protection</title>
+<link rel="stylesheet" href="/panel.css">
+<script defer src="/panel.js"></script>
+</head>
+<body>
+<main>
+<header><strong>MemoryPilot</strong><span> / </span>Protection</header>
+<h1>Memory protection</h1>
+<p id="status" role="status">Reading protection settings…</p>
+<section>
+<h2>Always locked</h2>
+<div class="row"><div>Delete memories or clear the archive<small>Local authentication is required for every request.</small></div><b>Locked</b></div>
+<div class="row"><div>Change protection settings<small>Only you can approve a change on this device.</small></div><b>Locked</b></div>
+</section>
+<section>
+<h2>AI corrections</h2>
+<div class="row"><label for="correction">Undo a recent mistake<small>One original addition, within 15 minutes. Pinned, edited and sensitive memories are excluded. Recoverable for 90 days.</small></label>
+<select id="correction" disabled><option value="allow">Always allow</option><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
+</section>
+<section>
+<h2>Require authentication</h2>
+<div class="row"><label for="replace">Replace a memory<small>Only plain text edits can be exempted.</small></label><button disabled id="replace" role="switch" aria-checked="true" aria-label="Replace a memory">On</button></div>
+<div class="row"><label for="organize">Merge or archive in bulk</label><button disabled id="organize" role="switch" aria-checked="true" aria-label="Merge or archive in bulk">On</button></div>
+<div class="row"><label for="unpin">Unpin a memory</label><button disabled id="unpin" role="switch" aria-checked="true" aria-label="Unpin a memory">On</button></div>
+</section>
+<footer>These rules cover MemoryPilot requests. They do not prevent direct changes to files on disk. This local link expires after ten minutes.</footer>
+</main>
+</body>
+</html>

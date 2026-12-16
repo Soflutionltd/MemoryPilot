@@ -213,34 +213,9 @@ pub fn start_watcher(dir: &str) -> Option<Arc<Mutex<FileWatcherState>>> {
                         let _ = db.add_memory(&crate::db::NewMemory { content: &content, kind: "bug", project: None, tags: &tags, source: "auto-linter", importance: 5, expires_at: None, metadata: None, scope: &crate::db::MemoryScope::default() });
                     }
                 }
-            } else {
-                let cleared = if let Ok(mut s) = state_linter.lock() {
-                    if s.active_lint_error.is_some() {
-                        s.active_lint_error = None;
-                        true
-                    } else {
-                        false
-                    }
-                } else {
-                    false
-                };
-
-                if cleared {
-                    if let Some(ref db) = local_db {
-                        if let Ok(results) = db.search(
-                            "Auto-Linter Error",
-                            10,
-                            None,
-                            Some("bug"),
-                            Some(&tags),
-                            None,
-                        ) {
-                            for res in results {
-                                let _ = db.delete_memory(&res.memory.id);
-                            }
-                        }
-                    }
-                }
+            } else if let Ok(mut state) = state_linter.lock() {
+                // A successful lint run clears only the live diagnostic.
+                state.active_lint_error = None;
             }
         }
     });
