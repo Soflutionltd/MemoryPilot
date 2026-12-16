@@ -8,24 +8,32 @@
 //! - 100% local. No external service, no network call.
 //! - Incremental: add/remove on every memory mutation.
 //! - Persisted to disk next to the SQLite file.
-//! - Stable mapping from string memory ids to `u64` keys via a deterministic hash.
-//!   Collisions are tracked and resolved by re-checking ids during candidate
-//!   filtering — at <100k entries the FNV-64 collision probability is negligible.
+//! - Keys identify an id and its exact SQLite blob, so even a same-id
+//!   replacement after the last snapshot can be repaired incrementally.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, RwLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
+use sha2::{Digest, Sha256};
 use usearch::{Index, IndexOptions, MetricKind, ScalarKind};
 
 const DEFAULT_CAPACITY: usize = 4_096;
 const DEFAULT_RESERVE_THREADS: usize = 1;
 
 pub struct AnnIndex {
-    inner: Mutex<Index>,
-    key_map: RwLock<HashMap<u64, String>>,
+    inner: Mutex<Snapshot>,
+    ready: AtomicBool,
+    dirty: AtomicBool,
     storage_path: Option<PathBuf>,
     dim: usize,
+}
+
+struct Snapshot {
+    index: Index,
+    ids: HashMap<u64, String>,
+    keys: HashMap<String, u64>,
 }
 
 impl AnnIndex {
@@ -34,6 +42,213 @@ impl AnnIndex {
     }
 
     pub fn open_with_dim(storage_path: Option<PathBuf>, dim: usize) -> Result<Self, String> {
+        let mut snapshot = Snapshot::new(dim)?;
+        if let Some(path) = storage_path.as_deref().filter(|path| path.exists()) {
+            if let Err(error) = snapshot.load(path, dim) {
+                eprintln!("[MemoryPilot] ANN index reset: {error}");
+                snapshot = Snapshot::new(dim)?;
+            }
+        }
+        Ok(Self {
+            inner: Mutex::new(snapshot),
+            ready: AtomicBool::new(true),
+            dirty: AtomicBool::new(false),
+            storage_path,
+            dim,
+        })
+    }
+
+    pub(crate) fn invalidate(&self) {
+        self.ready.store(false, Ordering::Release);
+    }
+
+    pub(crate) fn is_ready(&self) -> bool {
+        self.ready.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn is_dirty(&self) -> bool {
+        self.dirty.load(Ordering::Acquire)
+    }
+
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Snapshot>, String> {
+        self.inner
+            .lock()
+            .map_err(|_| "ANN lock poisoned".to_string())
+    }
+
+    pub fn len(&self) -> usize {
+        if !self.is_ready() {
+            return 0;
+        }
+        self.lock().map(|snapshot| snapshot.ids.len()).unwrap_or(0)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn add(&self, id: &str, vector: &[f32]) -> Result<(), String> {
+        let blob = crate::embedding::vec_to_blob(vector);
+        self.add_if_written(id, vector, &blob, || Ok(1)).map(|_| ())
+    }
+
+    // Serialize the conditional SQL write and its publication with other
+    // writers and warm-up. A late worker cannot overwrite a newer vector.
+    pub(crate) fn add_if_written(
+        &self,
+        id: &str,
+        vector: &[f32],
+        blob: &[u8],
+        write: impl FnOnce() -> Result<usize, String>,
+    ) -> Result<usize, String> {
+        if vector.len() != self.dim {
+            return Err(format!(
+                "ANN add: vector dim {} != index dim {}",
+                vector.len(),
+                self.dim
+            ));
+        }
+        let mut snapshot = self.lock()?;
+        let written = write()?;
+        if written != 0 {
+            snapshot
+                .add(id, vector_key(id, blob), vector)
+                .inspect_err(|_| self.invalidate())?;
+            self.dirty.store(true, Ordering::Release);
+        }
+        Ok(written)
+    }
+
+    // The iterator starts its SQLite read under the lock. Only changed
+    // vectors need decoding and HNSW insertion. Any error keeps SQL in charge.
+    pub(crate) fn reconcile(
+        &self,
+        rows: impl Iterator<Item = rusqlite::Result<(String, Vec<u8>)>>,
+    ) -> Result<(), String> {
+        let mut snapshot = self.lock()?;
+        if self.is_ready() {
+            return Ok(());
+        }
+        let mut obsolete: HashSet<u64> = snapshot.ids.keys().copied().collect();
+        for row in rows {
+            let (id, blob) = row.map_err(|error| format!("ANN warm row: {error}"))?;
+            let key = vector_key(&id, &blob);
+            if snapshot.keys.get(&id) == Some(&key) {
+                obsolete.remove(&key);
+                continue;
+            }
+            let vector = crate::embedding::blob_to_vec(&blob);
+            if vector.len() != self.dim {
+                return Err(format!(
+                    "ANN warm: invalid vector dimension {}",
+                    vector.len()
+                ));
+            }
+            snapshot.add(&id, key, &vector)?;
+            self.dirty.store(true, Ordering::Release);
+        }
+        for key in obsolete {
+            if let Some(id) = snapshot.ids.get(&key).cloned() {
+                snapshot.remove(&id)?;
+                self.dirty.store(true, Ordering::Release);
+            }
+        }
+        self.ready.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    pub fn clear(&self) -> Result<(), String> {
+        let mut snapshot = self.lock()?;
+        *snapshot = Snapshot::new(self.dim)?;
+        self.dirty.store(true, Ordering::Release);
+        if let Some(path) = self.storage_path.as_ref() {
+            for file in [path.clone(), sidecar_path(path)] {
+                if let Err(error) = std::fs::remove_file(file) {
+                    if error.kind() != std::io::ErrorKind::NotFound {
+                        return Err(format!("ANN clear: {error}"));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn remove(&self, id: &str) -> Result<(), String> {
+        let mut snapshot = self.lock()?;
+        if snapshot.remove(id).inspect_err(|_| self.invalidate())? {
+            self.dirty.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    /// Return up to `top_k` candidates ranked by cosine similarity.
+    pub fn search(&self, query: &[f32], top_k: usize) -> Vec<(String, f32)> {
+        if query.len() != self.dim || top_k == 0 || !self.is_ready() {
+            return Vec::new();
+        }
+        let Ok(snapshot) = self.lock() else {
+            return Vec::new();
+        };
+        if snapshot.ids.is_empty() || !self.is_ready() {
+            return Vec::new();
+        }
+        let Ok(matches) = snapshot.index.search(query, top_k) else {
+            return Vec::new();
+        };
+        matches
+            .keys
+            .iter()
+            .zip(matches.distances.iter())
+            .filter_map(|(key, distance)| {
+                snapshot
+                    .ids
+                    .get(key)
+                    .map(|id| (id.clone(), cosine_from_distance(*distance)))
+            })
+            .collect()
+    }
+
+    pub fn persist(&self) -> Result<(), String> {
+        let Some(path) = self.storage_path.as_ref() else {
+            return Ok(());
+        };
+        let snapshot = self.lock()?;
+        if !self.is_ready() {
+            return Ok(());
+        }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| format!("ANN directory: {error}"))?;
+        }
+        // Never expose a half-written native file. A crash between renames
+        // leaves a mismatched pair, rejected by the key check on load.
+        let staging = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let keys = sidecar_path(&staging);
+        let save = || -> Result<(), String> {
+            snapshot
+                .index
+                .save(&staging.to_string_lossy())
+                .map_err(|error| format!("ANN save: {error}"))?;
+            let entries: Vec<_> = snapshot.ids.iter().collect();
+            let json = serde_json::to_vec(&entries)
+                .map_err(|error| format!("ANN sidecar serialize: {error}"))?;
+            std::fs::write(&keys, json).map_err(|error| format!("ANN sidecar write: {error}"))?;
+            std::fs::rename(&staging, path).map_err(|error| format!("ANN publish: {error}"))?;
+            std::fs::rename(&keys, sidecar_path(path))
+                .map_err(|error| format!("ANN sidecar publish: {error}"))?;
+            Ok(())
+        };
+        if let Err(error) = save() {
+            let _ = std::fs::remove_file(staging);
+            let _ = std::fs::remove_file(keys);
+            return Err(error);
+        }
+        self.dirty.store(false, Ordering::Release);
+        Ok(())
+    }
+}
+
+impl Snapshot {
+    fn new(dim: usize) -> Result<Self, String> {
         let options = IndexOptions {
             dimensions: dim,
             metric: MetricKind::Cos,
@@ -45,222 +260,71 @@ impl AnnIndex {
             .reserve_capacity_and_threads(DEFAULT_CAPACITY, DEFAULT_RESERVE_THREADS)
             .map_err(|error| format!("ANN reserve: {}", error))?;
 
-        let mut ann = Self {
-            inner: Mutex::new(index),
-            key_map: RwLock::new(HashMap::new()),
-            storage_path,
-            dim,
-        };
-
-        if let Some(path) = ann.storage_path.clone() {
-            if path.exists() {
-                if let Err(error) = ann.load_from_disk(&path) {
-                    // The on-disk index was almost certainly produced
-                    // by a different model dimension. Drop the stale
-                    // file (and its sidecar), rebuild a fresh
-                    // in-memory index at the active dim, and let the
-                    // warm-up thread hydrate it from the freshly
-                    // re-embedded SQLite blobs.
-                    eprintln!(
-                        "[MemoryPilot] ANN index reset (incompatible on-disk format: {})",
-                        error
-                    );
-                    let _ = std::fs::remove_file(path.as_path());
-                    let _ = std::fs::remove_file(sidecar_path(path.as_path()));
-                    let fresh_options = IndexOptions {
-                        dimensions: dim,
-                        metric: MetricKind::Cos,
-                        quantization: ScalarKind::I8,
-                        ..Default::default()
-                    };
-                    let fresh = Index::new(&fresh_options)
-                        .map_err(|error| format!("ANN reset init: {}", error))?;
-                    fresh
-                        .reserve_capacity_and_threads(DEFAULT_CAPACITY, DEFAULT_RESERVE_THREADS)
-                        .map_err(|error| format!("ANN reset reserve: {}", error))?;
-                    if let Ok(mut guard) = ann.inner.lock() {
-                        *guard = fresh;
-                    }
-                    if let Ok(mut map) = ann.key_map.write() {
-                        map.clear();
-                    }
-                }
-            }
-        }
-
-        Ok(ann)
+        Ok(Self {
+            index,
+            ids: HashMap::new(),
+            keys: HashMap::new(),
+        })
     }
 
-    pub fn len(&self) -> usize {
-        self.key_map.read().map(|guard| guard.len()).unwrap_or(0)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    pub fn add(&self, id: &str, vector: &[f32]) -> Result<(), String> {
-        if vector.len() != self.dim {
-            return Err(format!(
-                "ANN add: vector dim {} != index dim {}",
-                vector.len(),
-                self.dim
-            ));
+    fn add(&mut self, id: &str, key: u64, vector: &[f32]) -> Result<(), String> {
+        if let Some(existing) = self.ids.get(&key) {
+            return if existing == id {
+                Ok(())
+            } else {
+                Err("ANN key collision".to_string())
+            };
         }
-
-        let key = id_to_key(id);
-
-        {
-            let index = self
-                .inner
-                .lock()
-                .map_err(|_| "ANN lock poisoned".to_string())?;
-            let current_size = index.size();
-            let capacity = index.capacity();
-            if current_size + 1 > capacity {
-                let new_capacity = (capacity.max(DEFAULT_CAPACITY) * 2).max(current_size + 1);
-                index
-                    .reserve_capacity_and_threads(new_capacity, DEFAULT_RESERVE_THREADS)
-                    .map_err(|error| format!("ANN grow: {}", error))?;
-            }
-            // usearch refuses duplicate keys with multi=false; remove first to keep idempotent.
-            if index.contains(key) {
-                let _ = index.remove(key);
-            }
-            index
-                .add(key, vector)
-                .map_err(|error| format!("ANN add: {}", error))?;
+        self.remove(id)?;
+        let capacity = self.index.capacity();
+        if self.index.size() >= capacity {
+            self.index
+                .reserve_capacity_and_threads(
+                    capacity.max(DEFAULT_CAPACITY) * 2,
+                    DEFAULT_RESERVE_THREADS,
+                )
+                .map_err(|error| format!("ANN grow: {error}"))?;
         }
-
-        if let Ok(mut map) = self.key_map.write() {
-            map.insert(key, id.to_string());
-        }
+        self.index
+            .add(key, vector)
+            .map_err(|error| format!("ANN add: {error}"))?;
+        self.ids.insert(key, id.to_string());
+        self.keys.insert(id.to_string(), key);
         Ok(())
     }
 
-    /// Drop every vector, in memory and on disk. Used when the embedding
-    /// model changes while keeping the same dimension (e.g. e5-base →
-    /// jina-nano, both 768-dim): the stale vectors would otherwise keep
-    /// being served against queries from a different geometry.
-    pub fn clear(&self) -> Result<(), String> {
-        {
-            let index = self
-                .inner
-                .lock()
-                .map_err(|_| "ANN lock poisoned".to_string())?;
-            index
-                .reset()
-                .map_err(|error| format!("ANN reset: {}", error))?;
-            index
-                .reserve_capacity_and_threads(DEFAULT_CAPACITY, DEFAULT_RESERVE_THREADS)
-                .map_err(|error| format!("ANN reserve after reset: {}", error))?;
-        }
-        if let Ok(mut map) = self.key_map.write() {
-            map.clear();
-        }
-        if let Some(path) = self.storage_path.as_ref() {
-            let _ = std::fs::remove_file(path);
-            let _ = std::fs::remove_file(sidecar_path(path));
-        }
-        Ok(())
-    }
-
-    pub fn remove(&self, id: &str) -> Result<(), String> {
-        let key = id_to_key(id);
-        if let Ok(index) = self.inner.lock() {
-            let _ = index.remove(key);
-        }
-        if let Ok(mut map) = self.key_map.write() {
-            map.remove(&key);
-        }
-        Ok(())
-    }
-
-    /// Return up to `top_k` candidates ranked by cosine similarity.
-    /// Each entry is `(memory_id, similarity_score)` where score is in [-1, 1].
-    pub fn search(&self, query: &[f32], top_k: usize) -> Vec<(String, f32)> {
-        if query.len() != self.dim || top_k == 0 || self.is_empty() {
-            return Vec::new();
-        }
-        let matches = match self.inner.lock() {
-            Ok(index) => match index.search(query, top_k) {
-                Ok(matches) => matches,
-                Err(_) => return Vec::new(),
-            },
-            Err(_) => return Vec::new(),
+    fn remove(&mut self, id: &str) -> Result<bool, String> {
+        let Some(&key) = self.keys.get(id) else {
+            return Ok(false);
         };
-        let map = match self.key_map.read() {
-            Ok(map) => map,
-            Err(_) => return Vec::new(),
-        };
-        matches
-            .keys
-            .iter()
-            .zip(matches.distances.iter())
-            .filter_map(|(key, distance)| {
-                map.get(key)
-                    .map(|id| (id.clone(), cosine_from_distance(*distance)))
-            })
-            .collect()
+        self.index
+            .remove(key)
+            .map_err(|error| format!("ANN remove: {error}"))?;
+        self.ids.remove(&key);
+        self.keys.remove(id);
+        Ok(true)
     }
 
-    pub fn persist(&self) -> Result<(), String> {
-        let Some(path) = self.storage_path.as_ref() else {
-            return Ok(());
-        };
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+    fn load(&mut self, path: &Path, dim: usize) -> Result<(), String> {
+        let raw = std::fs::read(sidecar_path(path))
+            .map_err(|error| format!("ANN sidecar read: {error}"))?;
+        let entries: Vec<(u64, String)> =
+            serde_json::from_slice(&raw).map_err(|error| format!("ANN sidecar parse: {error}"))?;
+        self.index
+            .load(&path.to_string_lossy())
+            .map_err(|error| format!("ANN load: {error}"))?;
+        if self.index.dimensions() != dim || self.index.size() != entries.len() {
+            return Err("incompatible ANN dimensions or key count".into());
         }
-        let path_str = path.to_string_lossy().to_string();
-        let index = self
-            .inner
-            .lock()
-            .map_err(|_| "ANN lock poisoned".to_string())?;
-        index
-            .save(&path_str)
-            .map_err(|error| format!("ANN save: {}", error))?;
-
-        if let Ok(map) = self.key_map.read() {
-            let sidecar = sidecar_path(path);
-            let serialized: Vec<(u64, String)> = map.iter().map(|(k, v)| (*k, v.clone())).collect();
-            let json = serde_json::to_string(&serialized)
-                .map_err(|error| format!("ANN sidecar serialize: {}", error))?;
-            std::fs::write(&sidecar, json)
-                .map_err(|error| format!("ANN sidecar write: {}", error))?;
-        }
-        Ok(())
-    }
-
-    fn load_from_disk(&mut self, path: &Path) -> Result<(), String> {
-        let path_str = path.to_string_lossy().to_string();
-        if let Ok(index) = self.inner.lock() {
-            index
-                .load(&path_str)
-                .map_err(|error| format!("ANN load: {}", error))?;
-            let on_disk_dim = index.dimensions();
-            if on_disk_dim != self.dim {
-                // Drop the just-loaded data so the caller's recovery
-                // path can wipe the file and start over with the
-                // correct dim. Returning Err triggers exactly that.
-                let _ = index.reset();
-                return Err(format!(
-                    "on-disk dim {} ≠ active dim {}",
-                    on_disk_dim, self.dim
-                ));
+        for (key, id) in entries {
+            if !self.index.contains(key)
+                || self.ids.contains_key(&key)
+                || self.keys.contains_key(&id)
+            {
+                return Err("inconsistent ANN keys".into());
             }
-        }
-        let sidecar = sidecar_path(path);
-        if sidecar.exists() {
-            let raw = std::fs::read_to_string(&sidecar)
-                .map_err(|error| format!("ANN sidecar read: {}", error))?;
-            let entries: Vec<(u64, String)> = serde_json::from_str(&raw)
-                .map_err(|error| format!("ANN sidecar parse: {}", error))?;
-            if let Ok(mut map) = self.key_map.write() {
-                map.clear();
-                for (key, id) in entries {
-                    map.insert(key, id);
-                }
-            }
+            self.ids.insert(key, id.clone());
+            self.keys.insert(id, key);
         }
         Ok(())
     }
@@ -276,14 +340,12 @@ fn sidecar_path(path: &Path) -> PathBuf {
     sidecar
 }
 
-/// FNV-1a 64-bit hash. Deterministic mapping from memory id to ANN key.
-fn id_to_key(id: &str) -> u64 {
-    let mut hash: u64 = 0xcbf29ce484222325;
-    for byte in id.as_bytes() {
-        hash ^= *byte as u64;
-        hash = hash.wrapping_mul(0x100000001b3);
-    }
-    hash
+fn vector_key(id: &str, blob: &[u8]) -> u64 {
+    let hash = Sha256::new()
+        .chain_update(id.as_bytes())
+        .chain_update(blob)
+        .finalize();
+    u64::from_le_bytes(hash[..8].try_into().expect("eight SHA-256 bytes"))
 }
 
 /// usearch returns cosine *distance* in [0, 2]; convert back to similarity in [-1, 1].

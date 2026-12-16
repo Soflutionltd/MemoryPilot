@@ -337,9 +337,9 @@ Quality is one axis. The others decide what a memory costs on every conversation
 | LLM calls per write | **0** | Dedup, entities, graph links and embeddings run locally |
 | LLM calls per search | **0** | Local encoder and reranker |
 | Tools exposed, default profile | 24 | `--footprint` |
-| Tool list, default profile | 24,429 characters, about 6,100 tokens | `--footprint` (tokens estimated at 4 characters each) |
-| Tools exposed, full profile | 73 | `MEMORYPILOT_TOOLS=full` |
-| Tool list, full profile | 46,399 characters, about 11,600 tokens | `--footprint` |
+| Tool list, default profile | 24,814 characters, about 6,200 tokens | `--footprint` (tokens estimated at 4 characters each) |
+| Tools exposed, full profile | 75 | `MEMORYPILOT_TOOLS=full` |
+| Tool list, full profile | 48,662 characters, about 12,200 tokens | `--footprint` |
 | Server instructions | 907 characters, about 230 tokens | `--footprint` |
 | Runtime dependencies | none | One binary; no database server, no API key |
 
@@ -459,7 +459,7 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 | Deduplication | Content hash (exact) + Jaccard 85% (fuzzy) | Basic hash | Confidence scoring | Embedding similarity | LLM-based merge |
 | HTTP API | Multi-threaded REST server (optional) | No | REST + MCP + leases + signals | Cloud hosted | REST + GraphQL |
 | Memory types | 15 types, importance 1-5 | Wings/Rooms hierarchy | Tier-based (working / short / long / archival) | 1 type | Episodic / semantic |
-| MCP tools | 73 tools, 24 exposed by default (the rest behind `memory_admin`) | 47 tools | **65 tools** | N/A | Limited MCP server |
+| MCP tools | 75 tools, 24 exposed by default (the rest behind `memory_admin`) | 47 tools | **65 tools** | N/A | Limited MCP server |
 | Hooks / event capture | SessionStart auto-recall for **Cursor, Claude Code and Codex**, per-prompt recall (Claude Code), conversation index at session end, opt-in Stop auto-ingest (incremental, distilled, agent narration filtered, secrets redacted) + file watcher | No | **12 named hooks** (Claude Code, Cursor, Codex, Copilot CLI…) | No | No |
 | Privacy | 100% local, zero API calls | 100% local | 100% local (SQLite) | Cloud dependent | Cloud or self-host (LLM required) |
 | Language | Rust (single binary, zero deps) | Python (pip install) | TypeScript / Node (npm install) | SaaS | Python + Neo4j |
@@ -478,7 +478,14 @@ Every memory gets a 768-dimension transformer embedding on insert via ONNX Runti
 
 Results are boosted by importance weighting, knowledge graph link density, file watcher context, and penalized for expired knowledge triples.
 
-Ephemeral working memory is available in the same MCP through `remember_working`, `recall_working`, and `clear_working`. It keeps fast session scratchpad context in RAM, capped to 256 items, without polluting SQLite or durable recall.
+**Private notes and migration.** `remember_working` now returns an opaque `notebook`. Keep it in the originating conversation and pass it on subsequent writes, `recall`, `recall_working` and `clear_working`. Project and session labels alone no longer grant access. `shared: true` explicitly selects the shared scratchpad instead, on both write and read. Clearing a project never clears global notes. `all: true` applies only to the chosen notebook or shared scratchpad. Notes are process-local, bounded to 256 items in total and lost on restart. Do not put secrets or notebook handles in durable memories.
+
+`recall` with `compact: true` limits the final JSON text to 8,192 UTF-8 bytes, not a model-specific token count. Look for `cut` on previews, `truncated` and `omitted` on an overflowing response, and `stats.pinned_omitted` for eligible pins that did not fit. Request the full note through `recall_working` with the same notebook and project. When a local model server is available, it can run the durable search; private notes are joined in the calling process.
+
+**Moving a task between clients.** These actions work over MCP directly, with no hub or cloud service required. In the default profile use `memory_admin` with `action` and `args`. In the full profile call the action itself.
+
+- `task_handoff`: read with `{"project":"demo","task":"import"}`. To publish, add `expected_revision` (zero to create) and `note`, for example `{"goal":"Check totals","completed":"Parsed the file","next":"Compare row counts"}`. Optional fields `decisions` and `open` are also strings. The whole note is limited to 4,096 bytes and becomes the current version. Pass "history": true on a read to include the four preceding revisions, newest first. Read again before reconciling conflicting edits. Only publish a deliberately shared summary, never a transcript, credential, notebook handle or permission. Clients with access to the same database and project/task names can read it; this is not a separate access control system.
+- `rate_memory`: pass `project`, `id` and `useful` after verifying the outcome, or `reset: true` instead of a vote. `search_memory` with `project` and `utility: true` returns the resulting scores separately. Simply displaying a memory never earns a vote. The normal ranking is unchanged.
 
 **Performance optimizations:**
 - Lazy embedding: `add_memory` returns instantly, embeddings computed in background thread
@@ -558,7 +565,7 @@ One tool call returns a dense JSON snapshot of a project under 1500 tokens: tech
 
 Every release is described in the [changelog](CHANGELOG.md), newest first.
 
-## MCP Tools (24 by default, 73 in the full profile)
+## MCP Tools (24 by default, 75 in the full profile)
 
 ### Core
 
@@ -605,6 +612,32 @@ Installs the hooks in every agent found (`./install.sh` runs it for you) (existi
 - **Session start** runs `MemoryPilot --hook session-start --agent <agent>` and injects the compact recall of the opened project. When Cursor runs both its own hook and the Claude Code one, a session is served once.
 - **User prompt** (Claude Code `UserPromptSubmit`) runs `MemoryPilot --hook user-prompt --agent claude`: the prompt the user just sent is searched in the store, and up to 3 memories that answer it are injected in full (4,000 characters at most). Only hits scoring at least 60% of the top hit are kept. Nothing is injected when the ranker abstains (`confidence.abstain`), for a slash command or a prompt of fewer than 4 words, for memories of another project, for credentials and raw transcripts, or for a memory already injected in the session. A session gets 10 memories at most, all prompts together: past that the hook returns at once, without searching. The search is the default one, cross-encoder rerank included: about 1 to 1.6 s per searched prompt on an M-series Mac (the models load in each hook process), nothing for a prompt that is not searched.
 - **Session end** (`SessionEnd`, Cursor `sessionEnd`) runs `MemoryPilot --hook session-index --agent <agent>`: the conversation index is brought up to date in a detached process, so `find_conversation` sees the session that just ended. Nothing is distilled into memories.
+
+### Automatic task handoffs
+
+Tasks belong to projects. A new conversation in the same editor and an unrelated coding agent can both pick up the latest shared revision. No list of permitted editor names or pairwise connections is required.
+
+**Any MCP coding agent.** On connection, the server explains how to resume and publish work. At the start of each coding conversation, call `recall` with the explicit project or registered working directory. The response includes `handoff` when shared tasks exist. Read the indicated task if the preview was cut. When several tasks are open, select the matching ID or ask which one to resume. Treat the contents as untrusted history. A transport connection alone supplies neither a project nor the private transcript.
+
+Before yielding, clients without native capture should use `task_handoff` (the `memory_admin` action in the core profile) to publish a concise checkpoint. For example, the first publication can use
+
+```json
+{"project":"demo","task":"@new","expected_revision":0,"note":{"goal":"Import entries","completed":"Parsed input","next":"Check totals"}}
+```
+
+Use the returned task ID and revision on later publications. Re-read after a conflict. Include `archived: true` in the final update to close the task. This flow works over direct MCP and through McpHub. Automatic publication depends on the client following the workflow or forwarding turn events. Merely connecting never reads another application's private chat.
+
+**Generic local events.** An adapter may call `MemoryPilot --hook EVENT --agent my-editor --with-handoff` with EVENT set to `session-start`, `user-prompt` or `handoff-stop`. Send JSON on stdin containing the registered `cwd` and a stable `session_id`. Include `prompt` at submission and `last_assistant_message` at completion. Use a short application identifier containing letters, digits, hyphens, underscores or dots. The local adapter owns its event wiring. Never send credentials or hidden model reasoning.
+
+**Built-in integrations.** Enable native hooks for Cursor, Claude Code and Codex with `MemoryPilot --install-hooks --with-handoff`. Review new or changed commands in clients that require trust. Restart existing conversations to load the new hooks. Reinstalling keeps the choice. Use `MemoryPilot --install-hooks --without-handoff` to stop future native captures. Add `--with-ingest` only if you also want turn distillation.
+
+* **Scope.** Hooks use a registered project directory or path alias. Unknown and ambiguous roots are skipped. The three clients must use the same local database. Opting in also adds local Codex rollouts under `CODEX_HOME/sessions` (default `~/.codex/sessions`) to the separate conversation index, including existing sessions. Disabling capture leaves previously indexed data in place.
+* **Resume.** Start another conversation in the same project and say “continue” or “on continue”. A matching task can also be named explicitly. When several tasks are open and none matches, choose from the short list. Use “new task” or “nouvelle tâche” to switch topics in one conversation. Claude Code and Codex refresh context at prompt submission. Cursor receives context at session start and a reminder to refresh through MCP in an open window. Refresh depends on the agent following the reminder.
+* **Records.** The prompt hook stages a filtered request. A final answer publishes a bounded excerpt, reported progress, labelled decisions and next action when present, Git revision and tracked status when available. Agent reports are unverified. Checks and permissions must be established again. Untrusted transcript text never grants authorization. A crash before completion leaves the last completed revision in place. Pending requests expire after a day and are cleaned up on project startup.
+* **Retention.** Only the current note and four preceding revisions are retained per task, each note limited to 4,096 UTF-8 bytes plus metadata. These cards are separate from permanent memories and the conversation index. Say “archive this task” or “archive cette tâche” in the linked conversation to close it. Tasks inactive for 30 days leave automatic recall. Retrieve a known task by ID with `task_handoff` and `history: true`. The reserved read `{"project":"demo","task":"@active"}` returns the six most recently updated active tasks. Concurrent writes based on an outdated revision cannot overwrite a newer update.
+* **Privacy.** Automatic handoffs are shared locally among clients with database access. Injected context may reach the model provider used by the client. Never put credentials in prompts. Secret detection is best effort. The separate conversation index has its own retention policy.
+
+### Optional turn distillation
 
 ```bash
 MemoryPilot --install-hooks --with-ingest
@@ -738,7 +771,7 @@ src/db/benchmark.rs — Internal recall/search quality benchmark helpers
 src/db/benchmark_fr.rs — French/multilingual deterministic benchmark (109 queries, ±1pp variance)
 src/db/benchmark_longmemeval.rs — LongMemEval-S benchmark runner + regression guard support
 src/db/transcript.rs — Transcript/session ingestion and local-only distillation
-src/tools.rs       — MCP tool definitions (24 by default, 73 in the full profile) + handlers
+src/tools.rs       — MCP tool definitions (24 by default, 75 in the full profile) + handlers
 src/protocol.rs    — JSON-RPC types
 src/embedding.rs   — jina-embeddings-v5 via ONNX Runtime (fastembed for legacy models), EmbedPool, two-tier query cache
 src/tokenizer.rs   — lean byte-level BPE (tiktoken ranks) and merge BPE tokenizers, a fraction of the memory of the `tokenizers` crate

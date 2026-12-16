@@ -1244,7 +1244,7 @@ impl MemoryStore for PgStore {
         limit: usize,
         offset: usize,
     ) -> Result<(Vec<Memory>, i64), String> {
-        let mut conditions = vec![visible("m")];
+        let mut conditions = vec![visible("m"), "(m.expires_at IS NULL OR m.expires_at > now())".to_string()];
         let mut extra: Vec<Param> = Vec::new();
         for (filter, value) in [
             ("m.project =", project),
@@ -1606,7 +1606,9 @@ impl RecallStore for PgStore {
         let sql = format!(
             "SELECT DISTINCT e.entity_value FROM memory_entities e
              JOIN memories m ON m.tenant_id = e.tenant_id AND m.id = e.memory_id
-             WHERE {} AND m.project = $4 AND e.entity_kind = ANY($5) ORDER BY e.entity_value LIMIT {}",
+             WHERE {} AND m.project = $4 AND e.entity_kind = ANY($5)
+             AND (m.expires_at IS NULL OR m.expires_at > now()) AND NOT (m.tags ? 'superseded')
+             ORDER BY e.entity_value LIMIT {}",
             visible("m"),
             limit
         );
@@ -1621,6 +1623,7 @@ impl RecallStore for PgStore {
         let sql = format!(
             "SELECT m.content FROM memories m
              WHERE {} AND m.project = $4 AND m.updated_at > now() - make_interval(days => $5)
+             AND (m.expires_at IS NULL OR m.expires_at > now()) AND NOT (m.tags ? 'superseded')
              ORDER BY m.updated_at DESC LIMIT {}",
             visible("m"),
             limit
@@ -1635,7 +1638,8 @@ impl RecallStore for PgStore {
             &format!(
                 "SELECT {} FROM memories m WHERE {} AND m.importance >= $4 AND (m.project IS NULL OR m.project = $5)
                  AND (m.expires_at IS NULL OR m.expires_at > now())
-                 ORDER BY m.importance DESC, m.updated_at DESC LIMIT {}",
+                 AND NOT (m.tags ? 'superseded')
+                 ORDER BY m.importance DESC, m.updated_at DESC, m.id LIMIT {}",
                 COLUMNS,
                 visible("m"),
                 limit
@@ -1648,7 +1652,9 @@ impl RecallStore for PgStore {
     fn pinned_memories(&self) -> Result<Vec<Memory>, String> {
         self.memories(
             &format!(
-                "SELECT {} FROM memories m WHERE {} AND m.tags ? 'pinned' ORDER BY m.importance DESC, m.updated_at DESC",
+                "SELECT {} FROM memories m WHERE {} AND m.tags ? 'pinned' AND NOT (m.tags ? 'superseded')
+                 AND (m.expires_at IS NULL OR m.expires_at > now())
+                 ORDER BY m.importance DESC, m.updated_at DESC, m.id",
                 COLUMNS,
                 visible("m")
             ),

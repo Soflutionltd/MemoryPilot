@@ -27,6 +27,8 @@
 //!
 //! Hooks must never break Cursor: every failure path prints `{}` and exits 0.
 
+mod handoff;
+
 use crate::db::{Database, MemoryScope, RecallMode, SearchResult};
 use serde_json::{json, Value};
 use sha2::Digest;
@@ -63,8 +65,7 @@ const INDEX_LOCK_KEY: &str = "index-conversations";
 /// Hard cap on the text sent to the distiller per turn.
 const MAX_INGEST_BYTES: usize = 400_000;
 const STATE_FILE: &str = "cursor-hooks-state.json";
-/// Workspace → time of the last successful session-start injection. McpHub
-/// reads it to skip a second full recall in the same session.
+/// Optional local receipts for clients that can identify the current thread.
 const INJECTIONS_FILE: &str = "session-hook-injections.json";
 /// Injections older than this are dropped when the file is rewritten.
 const INJECTION_TRACE_TTL_HOURS: i64 = 24;
@@ -144,6 +145,23 @@ fn conversation_id(payload: &Value) -> Option<String> {
     str_field(payload, "conversation_id").or_else(|| str_field(payload, "session_id"))
 }
 
+/// A parent session does not prove delivery to a subagent. Never choose
+/// between conflicting ids, or coerce a malformed id into a valid one.
+fn start_identity(payload: &Value) -> Option<&str> {
+    if payload.get("agent_id").is_some() {
+        return None;
+    }
+    let id = match (payload.get("conversation_id"), payload.get("session_id")) {
+        (Some(first), Some(second)) if first != second => return None,
+        (Some(value), _) | (_, Some(value)) => value.as_str()?,
+        _ => return None,
+    };
+    (!id.is_empty()
+        && id.len() <= 128
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b)))
+        .then_some(id)
+}
+
 /// Which agent called the hook: explicit `--agent`, else inferred from the
 /// payload (only Cursor sends `workspace_roots` / `cursor_version`).
 fn detect_agent(args: &[String], payload: &Value) -> String {
@@ -176,7 +194,7 @@ fn is_cursor_running_foreign_hook(agent: &str, payload: &Value) -> bool {
         && (payload.get("cursor_version").is_some() || payload.get("workspace_roots").is_some())
 }
 
-/// Entry point for `--hook <event> [--agent cursor|claude|codex]`.
+/// Entry point for local events from native clients and external adapters.
 pub fn run_hook(event: &str, args: &[String]) {
     let payload = read_stdin_json();
     let agent = detect_agent(args, &payload);
@@ -190,13 +208,28 @@ pub fn run_hook(event: &str, args: &[String]) {
         let said = agent != "claude" || matches!(event, "user-prompt" | "userPromptSubmit" | "UserPromptSubmit");
         note_active_conversation(&agent, &payload, said);
     }
+    let automatic=args.iter().any(|a|a=="--with-handoff");
+    let context=if automatic {
+        let outcome=memorypilot_core::layout::memory_db().ok_or_else(||"Missing database path".to_owned())
+            .and_then(|path| Database::open_handoff(&path))
+            .and_then(|db|handoff::exchange(&db,&agent,event,&payload));
+        match outcome {
+            Ok(text)=>text,
+            Err(error)=>{
+                log(if error.starts_with("Task handoff conflict"){"handoff: stale revision, kept latest card"}else{"handoff: skipped unavailable or unsafe turn"});
+                String::new()
+            }
+        }
+    } else {String::new()};
     let output = match event {
         "session-start" | "sessionStart" | "SessionStart" => {
             if !claim_session_start(&hook_path(memorypilot_core::layout::Area::State, SESSION_MARKS_DIR), &payload) {
                 println!("{}", json!({}));
                 return;
             }
-            match session_start_context(&payload) {
+            let recall=session_start_context(&payload);
+            let start=if context.is_empty(){recall}else{Some(truncate_chars(&format!("{}\n{}",context,recall.unwrap_or_default()),MAX_CONTEXT_CHARS))};
+            match start {
                 // Cursor: top-level `additional_context`. Claude Code and
                 // Codex: `hookSpecificOutput.additionalContext`.
                 Some(context) if agent == "cursor" => json!({ "additional_context": context }),
@@ -211,7 +244,8 @@ pub fn run_hook(event: &str, args: &[String]) {
         }
         "user-prompt" | "userPromptSubmit" | "UserPromptSubmit" => {
             // Cursor has no per-prompt context injection.
-            match (agent != "cursor").then(|| prompt_context(&payload)).flatten() {
+            let prompt=if !context.is_empty(){Some(context)}else if agent=="claude" {prompt_context(&payload)}else{None};
+            if automatic && agent=="cursor" {json!({"continue":true})}else{match prompt {
                 Some(context) => json!({
                     "hookSpecificOutput": {
                         "hookEventName": "UserPromptSubmit",
@@ -220,7 +254,8 @@ pub fn run_hook(event: &str, args: &[String]) {
                 }),
                 None => json!({}),
             }
-        }
+        }}
+        "handoff-stop"=>json!({}),
         "stop" | "Stop" => {
             spawn_ingest(&payload);
             json!({})
@@ -240,6 +275,14 @@ pub fn run_hook(event: &str, args: &[String]) {
         }
     };
     println!("{}", output);
+    if output.get("additional_context").is_some()
+        || output.pointer("/hookSpecificOutput/hookEventName").and_then(Value::as_str) == Some("SessionStart")
+    {
+        if let (Some(workspace), Some(id)) = (first_workspace_root(&payload), start_identity(&payload)) {
+            let path = hook_path(memorypilot_core::layout::Area::State, INJECTIONS_FILE);
+            record_injection(&path, &workspace, &agent, id);
+        }
+    }
 }
 
 /// Leaves the trace `find_conversation` reads to know which conversation
@@ -255,9 +298,8 @@ fn note_active_conversation(agent: &str, payload: &Value, said: bool) {
         chrono::Utc::now(),
     );
     // The index is told a session ran today, to say so if it never reads
-    // it. Only for the agents it reads: a Codex session is never indexed,
-    // and would be reported as missing for ever.
-    if !said || !matches!(agent, "cursor" | "claude") {
+    // it. Only track Codex when its local source has been enabled.
+    if !said || !(matches!(agent, "cursor" | "claude") || (agent=="codex" && memorypilot_core::conversations::codex::enabled())) {
         return;
     }
     if let Ok(store) = memorypilot_core::conversations::ConversationStore::open_default() {
@@ -276,7 +318,7 @@ fn age_secs(path: &Path) -> Option<u64> {
 /// the first claim of `session_id` + `source` within the window. The
 /// marker is created atomically, so two hooks firing together cannot both win.
 fn claim_session_start(dir: &Path, payload: &Value) -> bool {
-    let Some(session) = conversation_id(payload) else {
+    let Some(session) = start_identity(payload) else {
         return true;
     };
     if std::fs::create_dir_all(dir).is_err() {
@@ -348,9 +390,6 @@ fn session_start_context(payload: &Value) -> Option<String> {
                 .and_then(|v| v.as_str())
                 .map(String::from)
                 .unwrap_or_else(|| ctx.to_string());
-            if let Some(workspace) = working_dir.as_deref() {
-                record_injection(workspace);
-            }
             Some(format!(
                 "MemoryPilot (your persistent memory, loaded at session start):\n{}",
                 truncate_chars(&text, MAX_CONTEXT_CHARS)
@@ -651,31 +690,51 @@ pub fn run_index() {
     crate::conversations_cli::run_index(&[]);
 }
 
-/// Notes that `workspace` just got the recall. Best effort: a lost trace
-/// only means McpHub recalls once more.
-fn record_injection(workspace: &str) {
-    let path = hook_path(memorypilot_core::layout::Area::State, INJECTIONS_FILE);
-    let now = chrono::Utc::now();
-    let mut traces = match read_json_or(&path, json!({})) {
-        Ok(Value::Object(map)) => map,
-        Ok(_) => serde_json::Map::new(),
-        Err(error) => {
-            log(&format!("session-start trace rewritten: {}", error));
-            serde_json::Map::new()
-        }
-    };
-    traces.retain(|_, at| {
-        at.as_str()
-            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-            .is_some_and(|at| now.signed_duration_since(at) < chrono::Duration::hours(INJECTION_TRACE_TTL_HOURS))
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct InjectionTrace {
+    version: u8,
+    injections: Vec<Injection>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Injection {
+    workspace: String,
+    conversation_sha256: String,
+    at_ms: i64,
+}
+
+/// v2: Unix milliseconds and lowercase SHA-256 of UTF-8
+/// `session-start:v2\0<agent>\0<id>`. No prompt, transcript or raw id.
+/// Legacy readers only accept strings at the top level, so cannot mistake
+/// another thread's receipt for a workspace-wide injection.
+fn record_injection(path: &Path, workspace: &str, agent: &str, id: &str) {
+    if !Path::new(workspace).is_absolute() || !Database::valid_handoff_client(agent) {
+        return;
+    }
+    // Best effort: never delay the hook behind another window's write.
+    let Some(_guard) = IngestLock::try_acquire_at(path.with_extension("json.lock")) else { return };
+    let mut trace = std::fs::read(path).ok()
+        .and_then(|bytes| serde_json::from_slice::<InjectionTrace>(&bytes).ok())
+        .filter(|trace| trace.version == 2)
+        .unwrap_or_else(|| InjectionTrace { version: 2, injections: Vec::new() });
+    let now = chrono::Utc::now().timestamp_millis();
+    let ttl = chrono::Duration::hours(INJECTION_TRACE_TTL_HOURS).num_milliseconds();
+    let digest = sha2::Sha256::digest(format!("session-start:v2\0{agent}\0{id}").as_bytes());
+    let conversation_sha256: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    trace.injections.retain(|entry| {
+        entry.conversation_sha256 != conversation_sha256
+            && entry.conversation_sha256.len() == 64
+            && entry.conversation_sha256.bytes().all(|b| b.is_ascii_hexdigit())
+            && (0..ttl).contains(&now.saturating_sub(entry.at_ms))
     });
-    traces.insert(
-        workspace.trim_end_matches('/').to_string(),
-        json!(now.to_rfc3339()),
-    );
-    let tmp = path.with_extension("json.tmp");
-    if std::fs::write(&tmp, Value::Object(traces).to_string()).is_ok() {
-        let _ = std::fs::rename(tmp, path);
+    trace.injections.push(Injection { workspace: workspace.into(), conversation_sha256, at_ms: now });
+    let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));
+    if let Ok(bytes) = serde_json::to_vec(&trace) {
+        if std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path)).is_err() {
+            let _ = std::fs::remove_file(tmp);
+        }
     }
 }
 
@@ -1134,44 +1193,46 @@ fn ensure_object<'a>(value: &'a mut Value, key: &str) -> Result<&'a mut serde_js
 /// Every event MemoryPilot ever installed is listed, with `None` for the
 /// ones this agent does not get, so a reinstall also removes them.
 /// The distilling hooks (`stop`, `session-end`) come only with `with_ingest`.
-/// The conversation index reads Cursor and Claude Code sessions, not Codex.
-fn wanted_hooks(agent: &str, with_ingest: bool) -> Vec<(&'static str, Option<&'static str>, &'static str, u64)> {
-    let indexed = agent != "codex";
+/// Automatic handoff enables Codex indexing independently of distillation.
+fn wanted_hooks(agent: &str, with_ingest: bool, automatic: bool) -> Vec<(&'static str, Option<&'static str>, &'static str, u64)> {
+    let indexed = automatic || agent != "codex";
     let session_end = match (with_ingest, indexed) {
         (true, _) => Some("session-end"),
         (false, true) => Some("session-index"),
         (false, false) => None,
     };
-    let stop = with_ingest.then_some("stop");
+    let stop = if with_ingest {Some("stop")} else {automatic.then_some("handoff-stop")};
     if agent == "cursor" {
         return vec![
             ("sessionStart", Some("session-start"), "", 20),
+            ("beforeSubmitPrompt", automatic.then_some("user-prompt"), "", 5),
+            ("afterAgentResponse", automatic.then_some("handoff-stop"), "", 5),
             ("stop", stop, "", 10),
             ("sessionEnd", session_end, "", 10),
         ];
     }
     vec![
         ("SessionStart", Some("session-start"), "startup|resume|clear|compact", 20),
-        ("UserPromptSubmit", (agent == "claude").then_some("user-prompt"), "", 10),
-        ("Stop", stop, "*", 10),
-        ("SessionEnd", session_end, "*", 10),
+        ("UserPromptSubmit", (agent == "claude" || automatic).then_some("user-prompt"), "", 10),
+        ("Stop", stop, if agent=="codex" {""} else {"*"}, 10),
+        ("SessionEnd", session_end, if agent=="codex" {""} else {"*"}, 10),
     ]
 }
 
 /// Cursor format: `hooks.<event> = [{command, timeout}]`.
-fn install_cursor(exe: &str, home: &Path, with_ingest: bool) -> Result<PathBuf, String> {
+fn install_cursor(exe: &str, home: &Path, with_ingest: bool, automatic: bool) -> Result<PathBuf, String> {
     let path = home.join(".cursor").join("hooks.json");
     let mut config = read_json_or(&path, json!({ "version": 1, "hooks": {} }))?;
     if config.get("version").is_none() {
         config["version"] = json!(1);
     }
     let hooks = ensure_object(&mut config, "hooks")?;
-    for (event, arg, _, timeout) in wanted_hooks("cursor", with_ingest) {
+    for (event, arg, _, timeout) in wanted_hooks("cursor", with_ingest, automatic) {
         let mut entries: Vec<Value> = hooks.get(event).and_then(|list| list.as_array()).cloned().unwrap_or_default();
         entries.retain(|h| !is_memorypilot_command(h.get("command").and_then(|c| c.as_str())));
         if let Some(arg) = arg {
             entries.push(json!({
-                "command": format!("\"{}\" --hook {} --agent cursor", exe, arg),
+                "command": format!("\"{}\" --hook {} --agent cursor{}", exe, arg, if automatic {" --with-handoff"}else{""}),
                 "timeout": timeout
             }));
         }
@@ -1187,10 +1248,10 @@ fn install_cursor(exe: &str, home: &Path, with_ingest: bool) -> Result<PathBuf, 
 
 /// Claude Code and Codex format: `hooks.<Event> = [{matcher, hooks:[{type,
 /// command, timeout}]}]`. Other settings and hooks are preserved.
-fn install_matcher_style(exe: &str, path: &Path, agent: &str, with_ingest: bool) -> Result<PathBuf, String> {
+fn install_matcher_style(exe: &str, path: &Path, agent: &str, with_ingest: bool, automatic: bool) -> Result<PathBuf, String> {
     let mut config = read_json_or(path, json!({}))?;
     let hooks = ensure_object(&mut config, "hooks")?;
-    for (event, arg, matcher, timeout) in wanted_hooks(agent, with_ingest) {
+    for (event, arg, matcher, timeout) in wanted_hooks(agent, with_ingest, automatic) {
         let mut groups: Vec<Value> = hooks.get(event).and_then(|list| list.as_array()).cloned().unwrap_or_default();
         // Drop our previous entries, then groups left empty.
         for group in groups.iter_mut() {
@@ -1208,7 +1269,7 @@ fn install_matcher_style(exe: &str, path: &Path, agent: &str, with_ingest: bool)
             let mut group = json!({
                 "hooks": [{
                     "type": "command",
-                    "command": format!("\"{}\" --hook {} --agent {}", exe, arg, agent),
+                    "command": format!("\"{}\" --hook {} --agent {}{}", exe, arg, agent, if automatic {" --with-handoff"}else{""}),
                     "timeout": timeout
                 }]
             });
@@ -1232,6 +1293,7 @@ fn install_matcher_style(exe: &str, path: &Path, agent: &str, with_ingest: bool)
 /// `--install-cursor-hooks`): Cursor always, Claude Code and Codex when their
 /// config folder exists.
 pub fn install_hooks(args: &[String]) {
+    let automatic=args.iter().any(|a|a=="--with-handoff") || (memorypilot_core::conversations::codex::enabled() && !args.iter().any(|a|a=="--without-handoff"));
     let with_ingest = args.iter().any(|a| a == "--with-ingest");
     let exe = match std::env::current_exe().and_then(|p| p.canonicalize()) {
         Ok(exe) => exe.to_string_lossy().to_string(),
@@ -1244,14 +1306,14 @@ pub fn install_hooks(args: &[String]) {
         eprintln!("Cannot find home directory");
         std::process::exit(1);
     };
-    let mut results = vec![("Cursor", install_cursor(&exe, &home, with_ingest))];
+    let mut results = vec![("Cursor", install_cursor(&exe, &home, with_ingest, automatic))];
     if home.join(".claude").is_dir() {
         let path = home.join(".claude").join("settings.json");
-        results.push(("Claude Code", install_matcher_style(&exe, &path, "claude", with_ingest)));
+        results.push(("Claude Code", install_matcher_style(&exe, &path, "claude", with_ingest, automatic)));
     }
     if home.join(".codex").is_dir() {
         let path = home.join(".codex").join("hooks.json");
-        results.push(("Codex", install_matcher_style(&exe, &path, "codex", with_ingest)));
+        results.push(("Codex", install_matcher_style(&exe, &path, "codex", with_ingest, automatic)));
     }
     let mut failed = false;
     for (agent, result) in results {
@@ -1262,6 +1324,11 @@ pub fn install_hooks(args: &[String]) {
                 eprintln!("{} hooks failed: {}", agent, error);
             }
         }
+    }
+    if !failed {
+        let marker=hook_path(memorypilot_core::layout::Area::State,"codex-index.enabled");
+        let change=if automatic {std::fs::write(&marker,b"1")} else if marker.exists(){std::fs::remove_file(&marker)}else{Ok(())};
+        if let Err(error)=change{eprintln!("Could not update handoff state: {error}");failed=true;}
     }
     if failed {
         std::process::exit(1);
@@ -1496,11 +1563,11 @@ mod tests {
         };
 
         std::fs::write(&path, r#"{"hooks":{"Stop":[{"matcher":"*","hooks":[{"type":"command","command":"other-tool --notify"}]}]}}"#).expect("write");
-        install_matcher_style("/bin/MemoryPilot", &path, "claude", true).expect("install with ingest");
+        install_matcher_style("/bin/MemoryPilot", &path, "claude", true, false).expect("install with ingest");
         assert_eq!(commands(&path, "Stop"), ["other-tool --notify", "\"/bin/MemoryPilot\" --hook stop --agent claude"]);
         assert_eq!(commands(&path, "SessionEnd"), ["\"/bin/MemoryPilot\" --hook session-end --agent claude"]);
 
-        install_matcher_style("/bin/MemoryPilot", &path, "claude", false).expect("install");
+        install_matcher_style("/bin/MemoryPilot", &path, "claude", false, false).expect("install");
         assert_eq!(commands(&path, "Stop"), ["other-tool --notify"], "ours is removed, the user's stays");
         assert_eq!(commands(&path, "SessionEnd"), ["\"/bin/MemoryPilot\" --hook session-index --agent claude"]);
         assert_eq!(commands(&path, "UserPromptSubmit"), ["\"/bin/MemoryPilot\" --hook user-prompt --agent claude"]);
@@ -1509,10 +1576,20 @@ mod tests {
         assert!(config["hooks"]["UserPromptSubmit"][0].get("matcher").is_none());
 
         let codex = dir.join("hooks.json");
-        install_matcher_style("/bin/MemoryPilot", &codex, "codex", false).expect("codex");
+        install_matcher_style("/bin/MemoryPilot", &codex, "codex", false, false).expect("codex");
         let config = read_json_or(&codex, json!({})).expect("codex hooks");
         let events: Vec<&String> = config["hooks"].as_object().expect("hooks").keys().collect();
         assert_eq!(events, ["SessionStart"], "Codex sessions are not indexed and get no per-prompt recall");
+        install_matcher_style("/bin/MemoryPilot", &codex, "codex", false, true).unwrap();
+        install_matcher_style("/bin/MemoryPilot", &codex, "codex", false, true).unwrap();
+        let config=read_json_or(&codex,json!({})).unwrap();
+        for event in ["SessionStart","SessionEnd","Stop","UserPromptSubmit"] {
+            let entries=config["hooks"][event].as_array().unwrap();
+            assert_eq!(entries.len(),1);
+            let command=entries[0]["hooks"][0]["command"].as_str().unwrap();
+            assert!(command.ends_with("--with-handoff"));
+            assert!(!command.contains("--hook stop "));
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1572,7 +1649,7 @@ mod tests {
 
         for broken in [r#"{"model":"opus", "hooks": {"#, r#"[{"model":"opus"}]"#, r#"{"hooks":[1]}"#] {
             std::fs::write(&path, broken).expect("write");
-            let error = install_matcher_style("/bin/MemoryPilot", &path, "claude", false).expect_err("must refuse");
+            let error = install_matcher_style("/bin/MemoryPilot", &path, "claude", false, false).expect_err("must refuse");
             assert!(error.contains("nothing was written"), "{error}");
             assert_eq!(std::fs::read_to_string(&path).expect("read"), broken, "the file is left as it was");
             assert_eq!(entries(&dir), 1, "no backup, no temporary file");
@@ -1580,11 +1657,11 @@ mod tests {
         let cursor_home = dir.join("home");
         std::fs::create_dir_all(cursor_home.join(".cursor")).expect("cursor dir");
         std::fs::write(cursor_home.join(".cursor").join("hooks.json"), "[]").expect("write");
-        assert!(install_cursor("/bin/MemoryPilot", &cursor_home, false).is_err(), "an array root is refused");
+        assert!(install_cursor("/bin/MemoryPilot", &cursor_home, false, false).is_err(), "an array root is refused");
 
         // A valid file: a dated backup is kept, the new content replaces it.
         std::fs::write(&path, r#"{"model":"opus"}"#).expect("write");
-        install_matcher_style("/bin/MemoryPilot", &path, "claude", false).expect("install");
+        install_matcher_style("/bin/MemoryPilot", &path, "claude", false, false).expect("install");
         let config = read_json_or(&path, json!({})).expect("settings");
         assert_eq!(config["model"], "opus", "other settings are kept");
         let backups: Vec<String> = std::fs::read_dir(&dir)
@@ -1697,6 +1774,45 @@ not json
         assert!(claim_session_start(&dir, &json!({"session_id": "other"})));
         assert!(claim_session_start(&dir, &json!({})), "no id: always served");
         assert!(claim_session_start(&dir, &json!({})));
+        for ambiguous in [
+            json!({"session_id": "abc", "conversation_id": "other"}),
+            json!({"session_id": "abc", "conversation_id": null}),
+            json!({"session_id": "abc", "agent_id": "child"}),
+            json!({"session_id": "  "}),
+            json!({"session_id": "not an id"}),
+        ] {
+            assert_eq!(start_identity(&ambiguous), None);
+            assert!(claim_session_start(&dir, &ambiguous));
+            assert!(claim_session_start(&dir, &ambiguous));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn session_start_receipts_preserve_two_windows_without_recording_their_ids() {
+        let dir = std::env::temp_dir().join(format!("mp-receipts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(INJECTIONS_FILE);
+        let workspace = dir.to_str().unwrap();
+        std::fs::write(&path, json!({workspace: chrono::Utc::now().to_rfc3339()}).to_string()).unwrap();
+        for id in ["window-one", "window-two", "window-one"] {
+            let payload = json!({"session_id": id, "prompt": "private text"});
+            record_injection(&path, workspace, "claude", start_identity(&payload).unwrap());
+        }
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("window-") && !raw.contains("private text"));
+        let trace: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(trace["version"], 2);
+        assert!(trace.as_object().unwrap().values().all(|field| !field.is_string()), "old readers skip v2");
+        let receipts = trace["injections"].as_array().unwrap();
+        assert_eq!(receipts.len(), 2);
+        assert_ne!(receipts[0]["conversation_sha256"], receipts[1]["conversation_sha256"]);
+        assert_eq!(receipts[1]["conversation_sha256"], "3bc81dfac0c82777b1380e8d89b19bf4ff08a65ff18bedfd6e5f06fa10cd6e47");
+        assert_eq!(receipts[1]["workspace"], workspace);
+        assert!(receipts[1]["at_ms"].is_u64());
+        record_injection(&path, workspace, "cursor", "window-one");
+        let trace: InjectionTrace = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(trace.injections.len(), 3, "ids are namespaced by agent");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

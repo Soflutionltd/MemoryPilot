@@ -1399,7 +1399,10 @@ impl PrivateDir {
             .duration_since(UNIX_EPOCH)
             .map(|elapsed| elapsed.as_nanos())
             .unwrap_or_default();
-        let path = std::env::temp_dir().join(format!("memorypilot-update-{}-{:x}", std::process::id(), nanos));
+        // The system clock can return the same instant to concurrent callers.
+        static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("memorypilot-update-{}-{nanos:x}-{sequence:x}", std::process::id()));
         #[cfg(not(unix))]
         let builder = fs::DirBuilder::new();
         #[cfg(unix)]

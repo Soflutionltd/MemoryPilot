@@ -46,6 +46,8 @@ mod external;
 pub use external::{ExternalRequest, NewExternalRequest, EXTERNAL_REQUEST_KIND, EXTERNAL_STATUSES};
 #[path = "db/unverified.rs"]
 mod unverified;
+#[path = "db/utility.rs"]
+mod utility;
 pub use unverified::{claims_an_absence, is_unverified, metadata_for_claim, UNVERIFIED};
 
 // A one-way switch for every connection, including watcher and HTTP workers.
@@ -93,6 +95,7 @@ mod changes;
 pub use changes::{journal_time, MemoryChange};
 #[path = "db/git_identity.rs"]
 mod git_identity;
+mod handoff;
 #[path = "db/migrations.rs"]
 mod migrations;
 #[path = "db/project_admin.rs"]

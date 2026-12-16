@@ -2,6 +2,10 @@
 
 use super::*;
 
+#[cfg(test)]
+#[path = "recall_pin_tests.rs"]
+mod pin_tests;
+
 /// Longest memory text on one compact recall line.
 const COMPACT_LINE_BYTES: usize = 200;
 /// Id prefix shown on a cut line; `get_memory` accepts it.
@@ -21,6 +25,17 @@ pub struct RecallRequest<'a> {
     pub explain: bool,
     pub compact: bool,
     pub scope: &'a MemoryScope,
+}
+
+impl RecallMode {
+    /// The store enforces tenant visibility; recall additionally needs the
+    /// resolved project. An unresolved project never means "all projects".
+    pub fn pinned_for_project(self, store: &impl RecallStore, project: Option<&str>) -> Result<Vec<Memory>, String> {
+        let project = Database::canonical_project(project);
+        let mut pins = store.pinned_memories()?;
+        pins.retain(|memory| Database::should_include_in_context(memory, project.as_deref(), self));
+        Ok(pins)
+    }
 }
 
 impl Database {
@@ -255,6 +270,9 @@ impl Database {
             self.list_memories(Some(&canonical_project), Some("architecture"), None, 10, 0)?;
         let mut arch_content = Vec::new();
         for m in core_arch {
+            if !Self::should_include_in_context(&m, Some(&canonical_project), RecallMode::Safe) {
+                continue;
+            }
             if current_chars + m.content.len() > max_chars {
                 break;
             }
@@ -266,6 +284,9 @@ impl Database {
             self.list_memories(Some(&canonical_project), Some("decision"), None, 10, 0)?;
         let mut dec_content = Vec::new();
         for m in decisions {
+            if !Self::should_include_in_context(&m, Some(&canonical_project), RecallMode::Safe) {
+                continue;
+            }
             if current_chars + m.content.len() > max_chars {
                 break;
             }
@@ -276,7 +297,7 @@ impl Database {
         let (bugs, _) = self.list_memories(Some(&canonical_project), Some("bug"), None, 10, 0)?;
         let mut bug_content = Vec::new();
         for m in bugs {
-            if verification::is_closed(&m) {
+            if !Self::should_include_in_context(&m, Some(&canonical_project), RecallMode::Safe) {
                 continue;
             }
             let line = match self.verification(&m, false) {
@@ -378,6 +399,19 @@ impl Database {
         Ok(brain)
     }
 
+    /// A known folder contradicting the requested project is ambiguous.
+    /// A guessed slug for an unregistered folder is not evidence of a conflict.
+    fn context_project(&self, project: Option<&str>, working_dir: Option<&str>) -> Result<Option<String>, String> {
+        let named = project.and_then(|name| self.resolve_project(name));
+        let detected = working_dir.map(|dir| self.detect_project(dir)).transpose()?.flatten();
+        if let (Some(name), Some(folder)) = (&named, &detected) {
+            if name != folder && self.project_path(folder).is_some() {
+                return Ok(None);
+            }
+        }
+        Ok(named.or(detected))
+    }
+
     pub fn get_project_context(
         &self,
         project: Option<&str>,
@@ -385,13 +419,7 @@ impl Database {
         mode: RecallMode,
         scope: &MemoryScope,
     ) -> Result<serde_json::Value, String> {
-        let proj_name = match Self::canonical_project(project) {
-            Some(p) => Some(p),
-            None => match working_dir {
-                Some(wd) => self.detect_project(wd)?,
-                None => None,
-            },
-        };
+        let proj_name = self.context_project(project, working_dir)?;
         let proj_ref = proj_name.as_deref();
         let (proj_memories, proj_total) = if let Some(p) = proj_ref {
             let (memories, total) =
@@ -399,25 +427,18 @@ impl Database {
             (
                 memories
                     .into_iter()
-                    .filter(|memory| Self::should_include_in_context(memory, mode))
+                    .filter(|memory| Self::should_include_in_context(memory, proj_ref, mode))
                     .collect::<Vec<_>>(),
                 total,
             )
         } else {
             (vec![], 0)
         };
-        let (prefs, _) = self.list_memories(None, Some("preference"), None, 50, 0)?;
-        let prefs = prefs
-            .into_iter()
-            .filter(|memory| memory.project.is_none())
-            .collect::<Vec<_>>();
-        let (patterns, _) = self.list_memories(None, Some("pattern"), None, 50, 0)?;
-        let patterns = patterns
-            .into_iter()
-            .filter(|memory| memory.project.is_none())
-            .collect::<Vec<_>>();
+        let prefs = self.global_context_memories("preference", 50)?;
+        let patterns = self.global_context_memories("pattern", 50)?;
         let (snippets, _) = self.list_memories(None, Some("snippet"), None, 20, 0)?;
-        let scope_memories = self.list_scope_memories(proj_ref, scope, 20)?;
+        let snippets = snippets.into_iter().filter(|memory| Self::should_include_in_context(memory, proj_ref, mode));
+        let scope_memories = self.list_scope_memories(proj_ref, scope, mode, 20)?;
 
         Ok(serde_json::json!({
             "mode": mode.as_str(),
@@ -430,35 +451,12 @@ impl Database {
                 "project": proj_memories.iter().map(|m| serde_json::json!({"kind":m.kind,"content":m.content,"tags":m.tags,"importance":m.importance})).collect::<Vec<_>>(),
                 "preferences": prefs.iter().map(|m| &m.content).collect::<Vec<_>>(),
                 "patterns": patterns.iter().map(|m| serde_json::json!({"content":m.content,"tags":m.tags})).collect::<Vec<_>>(),
-                "snippets": snippets.iter().map(|m| serde_json::json!({"content":m.content,"tags":m.tags})).collect::<Vec<_>>(),
+                "snippets": snippets.map(|m| serde_json::json!({"content":m.content,"tags":m.tags})).collect::<Vec<_>>(),
             }
         }))
     }
 
     // ─── RECALL (auto-context loader) ─────────────────
-
-    /// One-shot context loader for new conversations.
-    /// Combines: project context, global prompt, critical memories, and optional hint search.
-    /// Whether a memory may appear in a recall scoped to `project`.
-    pub(super) fn recall_project_compatible(memory: &Memory, project: Option<&str>) -> bool {
-        let Some(current) = project else { return true };
-        match memory.project.as_deref() {
-            None => true,
-            Some(own) if own == current => true,
-            Some(_) => {
-                // The other project's memory must be ABOUT the current one:
-                // named in its opening (the subject) or mentioned repeatedly,
-                // not a passing reference at the end.
-                let needle = current.to_lowercase();
-                if needle.len() < 3 {
-                    return false;
-                }
-                let lower = memory.content.to_lowercase();
-                let head: String = lower.chars().take(200).collect();
-                head.contains(&needle) || lower.matches(needle.as_str()).count() >= 2
-            }
-        }
-    }
 
     /// The context of a session. When its hints were searched without the
     /// embedding model, the answer says so, as `search_memory` does.
@@ -481,14 +479,7 @@ impl Database {
         /// Requests without an answer listed at the top of a recall.
         const MAX_WAITING_RECALLED: usize = 5;
 
-        // Auto-detect project
-        let proj_name = match Self::canonical_project(project) {
-            Some(p) => Some(p),
-            None => match working_dir {
-                Some(wd) => self.detect_project(wd)?,
-                None => None,
-            },
-        };
+        let proj_name = self.context_project(project, working_dir)?;
         let proj_ref = proj_name.as_deref();
         let hint_terms: Vec<String> = hints
             .unwrap_or_default()
@@ -505,48 +496,33 @@ impl Database {
 
         let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut used_chars: usize = 0;
-        let link_boosts = if explain {
-            self.build_link_boosts()
-        } else {
-            std::collections::HashMap::new()
-        };
-        let mut selected_memories_for_explain: Vec<serde_json::Value> = Vec::new();
-        let credentials_hidden = if mode.includes_credentials() {
-            0
-        } else {
-            self.memory_count(Some("credential"))
+        let mut fits = |memory: &Memory| {
+            let cost = Self::recall_cost(&memory.content, compact);
+            if cost > TOKEN_BUDGET_CHARS - used_chars || !seen_ids.insert(memory.id.clone()) {
+                return false;
+            }
+            used_chars += cost;
+            true
         };
 
-        // Helper: check budget and dedup, returns true if item should be included
-        macro_rules! budget_check {
-            ($id:expr, $content:expr) => {{
-                if seen_ids.contains($id) {
-                    false
-                } else if used_chars + Self::recall_cost($content, compact) > TOKEN_BUDGET_CHARS {
-                    false
-                } else {
-                    seen_ids.insert($id.to_string());
-                    used_chars += Self::recall_cost($content, compact);
-                    true
-                }
-            }};
-        }
+        // A pin has one route into the answer. Only eligible pins that
+        // missed the budget count as omitted, never pins we may not show.
+        let mut pinned_memories = mode.pinned_for_project(self, proj_ref)?;
+        let eligible_pins = pinned_memories.len();
+        pinned_memories.retain(&mut fits);
+        let pinned_omitted = eligible_pins - pinned_memories.len();
+        let is_pin = |memory: &Memory| memory.tags.iter().any(|tag| tag == "pinned");
+        let ordinary = |memory: &Memory| {
+            !is_pin(memory) && Self::should_include_in_context(memory, proj_ref, mode)
+        };
 
-        // 1. Hint-based search first: the memories that answer the current task
-        // claim their place (and budget) before the generic critical ones.
+        // Task-specific results take precedence over generic critical notes.
         let hint_results: Vec<SearchResult> = if let Some(h) = hints {
             if !h.trim().is_empty() {
                 crate::reranking::with_forced_rerank(|| self.search(h, 10, proj_ref, None, None, None))
                     .unwrap_or_default()
                     .into_iter()
-                    .filter(|result| result.memory.kind != "transcript")
-                    // Project isolation: when the project is known, a memory
-                    // from ANOTHER project only gets in if it explicitly
-                    // mentions the current one (shared infra, sister apps).
-                    // Global memories (no project) stay eligible.
-                    .filter(|result| Self::recall_project_compatible(&result.memory, proj_ref))
-                    .filter(|result| Self::should_include_in_context(&result.memory, mode))
-                    .filter(|r| budget_check!(&r.memory.id, &r.memory.content))
+                    .filter(|hit| ordinary(&hit.memory) && fits(&hit.memory))
                     .collect()
             } else {
                 vec![]
@@ -561,7 +537,7 @@ impl Database {
             let mut candidates: Vec<(i32, Memory)> = self
                 .important_memories(4, proj_ref, 30)?
                 .into_iter()
-                .filter(|memory| Self::should_include_in_context(memory, mode))
+                .filter(ordinary)
                 .filter(|memory| !Self::is_extracted_skill(memory))
                 .map(|memory| {
                     let lowered_content = memory.content.to_ascii_lowercase();
@@ -622,28 +598,17 @@ impl Database {
                 .into_iter()
                 .filter(|(score, _)| *score > 0 || (proj_ref.is_none() && !has_contextual_hint))
                 .map(|(_, memory)| memory)
+                .filter(&mut fits)
                 .take(critical_limit)
-                .filter(|memory| budget_check!(&memory.id, &memory.content))
                 .collect()
-        };
-
-        // 1b. Pinned memories — always included regardless of score/hints
-        let pinned_memories: Vec<Memory> = {
-            let result: Vec<Memory> = self
-                .pinned_memories()?
-                .into_iter()
-                .filter(|m| Self::should_include_in_context(m, mode))
-                .filter(|m| budget_check!(&m.id, &m.content))
-                .collect();
-            result
         };
 
         // 3. Scope memories from the same session / thread / window
         let scope_memories = self
-            .list_scope_memories(proj_ref, scope, 15)?
+            .list_scope_memories(proj_ref, scope, mode, 15)?
             .into_iter()
-            .filter(|memory| Self::should_include_in_context(memory, mode))
-            .filter(|memory| budget_check!(&memory.id, &memory.content))
+            .filter(|memory| !is_pin(memory))
+            .filter(&mut fits)
             .collect::<Vec<_>>();
 
         // 4. Project memories (excluding transcripts — too verbose)
@@ -651,9 +616,9 @@ impl Database {
             let (all, total) = self.list_memories(Some(p), None, Some("transcript"), 50, 0)?;
             let filtered: Vec<Memory> = all
                 .into_iter()
-                .filter(|memory| Self::should_include_in_context(memory, mode))
+                .filter(ordinary)
                 .filter(|memory| !Self::is_extracted_skill(memory))
-                .filter(|m| budget_check!(&m.id, &m.content))
+                .filter(&mut fits)
                 .collect();
             (filtered, total)
         } else {
@@ -661,186 +626,110 @@ impl Database {
         };
 
         // 5. Global preferences + patterns + decisions (with remaining budget)
-        let (prefs, _) = self.list_memories(None, Some("preference"), None, 20, 0)?;
-        let prefs: Vec<Memory> = Self::select_global_context_memories(
-            prefs
-                .into_iter()
-                .filter(|memory| memory.project.is_none())
-                .collect(),
-            &hint_terms,
-            &hint_entity_keys,
-            proj_ref,
-            12,
-        )
-        .into_iter()
-        .filter(|m| budget_check!(&m.id, &m.content))
-        .collect();
-
-        let (patterns, _) = self.list_memories(None, Some("pattern"), None, 15, 0)?;
-        let patterns: Vec<Memory> = Self::select_global_context_memories(
-            patterns
-                .into_iter()
-                .filter(|memory| memory.project.is_none())
-                .collect(),
-            &hint_terms,
-            &hint_entity_keys,
-            proj_ref,
-            10,
-        )
-        .into_iter()
-        .filter(|m| budget_check!(&m.id, &m.content))
-        .collect();
-
-        let (decisions, _) = self.list_memories(None, Some("decision"), None, 15, 0)?;
-        let decisions: Vec<Memory> = Self::select_global_context_memories(
-            decisions
-                .into_iter()
-                .filter(|memory| memory.project.is_none())
-                .collect(),
-            &hint_terms,
-            &hint_entity_keys,
-            proj_ref,
-            10,
-        )
-        .into_iter()
-        .filter(|m| budget_check!(&m.id, &m.content))
-        .collect();
-
-        // 6. Global prompt — lazy: only load if budget allows and file exists
-        let global_prompt = if used_chars < TOKEN_BUDGET_CHARS {
-            self.get_global_prompt(proj_ref, working_dir)
-        } else {
-            None
+        let mut global = |kind, candidates, limit| -> Result<Vec<Memory>, String> {
+            let mut memories = self.global_context_memories(kind, candidates)?;
+            memories.retain(ordinary);
+            let mut selected = Self::select_global_context_memories(
+                memories, &hint_terms, &hint_entity_keys, proj_ref, limit,
+            );
+            selected.retain(&mut fits);
+            Ok(selected)
         };
+        let prefs = global("preference", 20, 12)?;
+        let patterns = global("pattern", 15, 10)?;
+        let decisions = global("decision", 15, 10)?;
 
-        // 7. Stats (cheap, always included)
+        // Instructions are not memories. Filling the memory budget must not suppress them.
+        let global_prompt = self.get_global_prompt(proj_ref, working_dir.filter(|_| proj_ref.is_some()));
         let total: i64 = self.memory_count(None);
         let projects_count: i64 = self.project_count();
-        let project_context_memories_count = proj_memories.len();
 
-        if explain {
-            for result in &hint_results {
-                let mut explanation = self.recall_explanation(
-                    &result.memory,
-                    "hint",
-                    proj_ref,
-                    mode,
-                    Some(result.score),
-                    &link_boosts,
-                );
-                if let Some(object) = explanation.as_object_mut() {
-                    object.insert(
-                        "retrieval_sources".into(),
-                        serde_json::json!(result.sources),
-                    );
+        // Alerts are outside the memory budget. They must not disclose an
+        // omitted pin, even when the alert would only show its subject.
+        let may_alert = |memory: &Memory| {
+            Self::should_include_in_context(memory, proj_ref, mode)
+                && (!is_pin(memory) || seen_ids.contains(&memory.id))
+        };
+        let mut waiting = Vec::new();
+        let mut waiting_memories = Vec::new();
+        for request in self.external_requests(None, true)? {
+            if request.project.is_some() && request.project.as_deref() != proj_ref {
+                continue;
+            }
+            let Some(memory) = self.get_memory(&request.id)? else { continue };
+            if may_alert(&memory) {
+                waiting.push(request);
+                waiting_memories.push(memory);
+                if waiting.len() == MAX_WAITING_RECALLED {
+                    break;
                 }
-                selected_memories_for_explain.push(explanation);
-            }
-            for memory in &scope_memories {
-                selected_memories_for_explain.push(self.recall_explanation(
-                    memory,
-                    "scope",
-                    proj_ref,
-                    mode,
-                    None,
-                    &link_boosts,
-                ));
-            }
-            for memory in &proj_memories {
-                selected_memories_for_explain.push(self.recall_explanation(
-                    memory,
-                    "project",
-                    proj_ref,
-                    mode,
-                    None,
-                    &link_boosts,
-                ));
-            }
-            for memory in &critical {
-                selected_memories_for_explain.push(self.recall_explanation(
-                    memory,
-                    "critical",
-                    proj_ref,
-                    mode,
-                    None,
-                    &link_boosts,
-                ));
-            }
-            for memory in &prefs {
-                selected_memories_for_explain.push(self.recall_explanation(
-                    memory,
-                    "preference",
-                    proj_ref,
-                    mode,
-                    None,
-                    &link_boosts,
-                ));
-            }
-            for memory in &patterns {
-                selected_memories_for_explain.push(self.recall_explanation(
-                    memory,
-                    "pattern",
-                    proj_ref,
-                    mode,
-                    None,
-                    &link_boosts,
-                ));
-            }
-            for memory in &decisions {
-                selected_memories_for_explain.push(self.recall_explanation(
-                    memory,
-                    "decision",
-                    proj_ref,
-                    mode,
-                    None,
-                    &link_boosts,
-                ));
             }
         }
-
-        let secrets = vault::secret_references(
-            hint_results
-                .iter()
-                .map(|r| &r.memory)
-                .chain(&critical)
-                .chain(&pinned_memories)
-                .chain(&scope_memories)
-                .chain(&proj_memories)
-                .chain(&prefs)
-                .chain(&patterns)
-                .chain(&decisions),
-        );
-        // Ids of the memories this recall shows, so the caller can leave out
-        // what it would repeat (episode lines). Internal: `recall` callers
-        // strip it before answering the agent.
-        let memory_ids: Vec<&str> = hint_results
-            .iter()
-            .map(|r| &r.memory)
-            .chain(&critical)
-            .chain(&pinned_memories)
-            .chain(&scope_memories)
-            .chain(&proj_memories)
-            .chain(&prefs)
-            .chain(&patterns)
-            .chain(&decisions)
-            .map(|m| m.id.as_str())
-            .collect();
-        // What still waits for an answer from a third party, said first:
-        // nobody thinks of asking for it.
-        let waiting: Vec<_> = self
-            .external_requests(None, true)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|request| proj_ref.is_none() || request.project.is_none() || request.project.as_deref() == proj_ref)
-            .collect();
         let waiting_lines = external::waiting_lines(&waiting, MAX_WAITING_RECALLED);
         // What is about to leave, so that someone can keep it: a short list
         // outside the budget, each line a warning more than a context.
         let expiring: Vec<Memory> = self
             .expiring_memories(proj_ref, EXPIRING_WITHIN_DAYS, MAX_EXPIRING_RECALLED)?
             .into_iter()
-            .filter(|memory| Self::should_include_in_context(memory, mode))
+            .filter(may_alert)
             .collect();
+
+        // One inventory for episode deduplication, secret references and
+        // diagnostics. Alerts can repeat a memory, never count it twice.
+        let mut selected: Vec<_> = pinned_memories.iter().map(|memory| (memory, "pinned")).collect();
+        selected.extend(hint_results.iter().map(|hit| (&hit.memory, "hint")));
+        for (source, memories) in [
+            ("critical", &critical), ("scope", &scope_memories), ("project", &proj_memories),
+            ("preference", &prefs), ("pattern", &patterns), ("decision", &decisions),
+        ] {
+            selected.extend(memories.iter().map(|memory| (memory, source)));
+        }
+        for (source, alerts) in [("waiting", &waiting_memories), ("expiring", &expiring)] {
+            selected.extend(alerts.iter().filter(|memory| seen_ids.insert(memory.id.clone())).map(|memory| (memory, source)));
+        }
+        let secrets = vault::secret_references(selected.iter().map(|(memory, _)| *memory));
+        let memory_ids: Vec<&str> = selected.iter().map(|(memory, _)| memory.id.as_str()).collect();
+        let mut response = serde_json::json!({
+            "memory_ids": memory_ids,
+            "status": "recalled",
+            "mode": mode.as_str(),
+            "project": proj_ref.unwrap_or("none"),
+            "stats": { "total_memories": total, "projects": projects_count, "pinned_omitted": pinned_omitted },
+        });
+        if explain {
+            let link_boosts = self.build_link_boosts();
+            let mut explanations = Vec::with_capacity(selected.len());
+            for &(memory, source) in &selected {
+                let hit = hint_results.iter().find(|hit| hit.memory.id == memory.id);
+                let mut explanation = self.recall_explanation(
+                    memory, source, proj_ref, mode, hit.map(|hit| hit.score), &link_boosts,
+                );
+                if let Some(hit) = hit {
+                    explanation["retrieval_sources"] = serde_json::json!(hit.sources);
+                }
+                explanations.push(explanation);
+            }
+            response["explain"] = serde_json::json!({
+                "budget_chars_used": used_chars,
+                "budget_chars_limit": TOKEN_BUDGET_CHARS,
+                "selected_count": selected.len(),
+                "project_detected": proj_ref,
+                "credentials_hidden_in_safe_mode": if mode.includes_credentials() { 0 } else { self.memory_count(Some("credential")) },
+                "category_counts": {
+                    "critical": critical.len(),
+                    "pinned": pinned_memories.len(),
+                    "hint": hint_results.len(),
+                    "scope": scope_memories.len(),
+                    "project": proj_memories.len(),
+                    "preferences": prefs.len(),
+                    "patterns": patterns.len(),
+                    "decisions": decisions.len(),
+                    "waiting": selected.iter().filter(|(_, source)| *source == "waiting").count(),
+                    "expiring": selected.iter().filter(|(_, source)| *source == "expiring").count(),
+                },
+                "selected_memories": explanations,
+            });
+        }
         if compact {
             let mut lines = Vec::new();
             lines.push(format!(
@@ -850,12 +739,6 @@ impl Database {
             ));
             if !waiting_lines.is_empty() {
                 lines.push(format!("--- waiting on third parties ---\n{}", waiting_lines.join("\n")));
-            }
-            if !critical.is_empty() {
-                lines.push(format!(
-                    "--- critical ---\n{}",
-                    Self::compress_memories(&critical)
-                ));
             }
             if !pinned_memories.is_empty() {
                 lines.push(format!(
@@ -868,6 +751,12 @@ impl Database {
                 lines.push(format!(
                     "--- hints ---\n{}",
                     Self::compress_memories(&hint_mems)
+                ));
+            }
+            if !critical.is_empty() {
+                lines.push(format!(
+                    "--- critical ---\n{}",
+                    Self::compress_memories(&critical)
                 ));
             }
             if !scope_memories.is_empty() {
@@ -931,22 +820,12 @@ impl Database {
                     .collect();
                 lines.push(format!("--- secrets (values never shown) ---\n{}", refs.join("\n")));
             }
-            return Ok(serde_json::json!({
-                "status": "recalled",
-                "mode": mode.as_str(),
-                "project": proj_ref.unwrap_or("none"),
-                "compact": lines.join("\n"),
-                "stats": { "total_memories": total, "projects": projects_count },
-                "memory_ids": memory_ids,
-            }));
+            response["compact"] = serde_json::json!(lines.join("\n"));
+            return Ok(response);
         }
 
-        let mut response = serde_json::json!({
-            "memory_ids": memory_ids,
-            "status": "recalled",
-            "mode": mode.as_str(),
-            "project": proj_ref.unwrap_or("none"),
-            "stats": { "total_memories": total, "projects": projects_count, "project_memories": proj_total },
+        response["stats"]["project_memories"] = serde_json::json!(proj_total);
+        let sections = serde_json::json!({
             "hint_results": hint_results.iter().map(|r| serde_json::json!({
                 "content": r.memory.content, "kind": r.memory.kind, "project": r.memory.project
             })).collect::<Vec<_>>(),
@@ -969,6 +848,9 @@ impl Database {
             "decisions": decisions.iter().map(|m| m.content.as_str()).collect::<Vec<_>>(),
             "global_prompt": global_prompt.as_deref().unwrap_or(""),
         });
+        if let (Some(object), serde_json::Value::Object(sections)) = (response.as_object_mut(), sections) {
+            object.extend(sections);
+        }
         if !expiring.is_empty() {
             response["expiring_soon"] = serde_json::json!(expiring
                 .iter()
@@ -979,36 +861,10 @@ impl Database {
                 .collect::<Vec<_>>());
         }
         if !waiting.is_empty() {
-            response["waiting_on_third_parties"] = serde_json::json!(waiting.iter().take(MAX_WAITING_RECALLED).collect::<Vec<_>>());
+            response["waiting_on_third_parties"] = serde_json::json!(waiting);
         }
         if let (Some(secrets), Some(object)) = (secrets, response.as_object_mut()) {
             object.insert("secrets".into(), secrets);
-        }
-
-        if explain {
-            if let Some(object) = response.as_object_mut() {
-                object.insert(
-                    "explain".into(),
-                    serde_json::json!({
-                        "budget_chars_used": used_chars,
-                        "budget_chars_limit": TOKEN_BUDGET_CHARS,
-                        "selected_count": selected_memories_for_explain.len(),
-                        "project_detected": proj_ref,
-                        "credentials_hidden_in_safe_mode": credentials_hidden,
-                        "category_counts": {
-                            "critical": critical.len(),
-                            "pinned": pinned_memories.len(),
-                            "hint": hint_results.len(),
-                            "scope": scope_memories.len(),
-                            "project": project_context_memories_count,
-                            "preferences": prefs.len(),
-                            "patterns": patterns.len(),
-                            "decisions": decisions.len(),
-                        },
-                        "selected_memories": selected_memories_for_explain,
-                    }),
-                );
-            }
         }
 
         Ok(response)

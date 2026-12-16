@@ -11,6 +11,8 @@ pub(crate) fn local(text: &str) -> &str {
         return text;
     }
     match text {
+        "Read or publish a task handoff" => "Publier une passation de tâche",
+        "Rate a memory's usefulness" => "Évaluer l’utilité d’un souvenir",
         "Clear session notes" => "Effacer les notes de session",
         "Update a memory" => "Modifier un souvenir",
         "Delete a memory" => "Supprimer un souvenir",

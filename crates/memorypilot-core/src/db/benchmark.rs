@@ -19,6 +19,22 @@ struct BenchmarkScenarioRun {
     expected_memory: Memory,
 }
 
+fn count_cross_project_leaks(selected: &[serde_json::Value], project: Option<&str>) -> usize {
+    selected.iter().filter(|item| {
+        let owner = item["project"].as_str();
+        owner.is_some() && owner != project
+    }).count()
+}
+
+#[test]
+fn recall_benchmark_detects_a_foreign_pin_after_the_top_five() {
+    let mut selected = vec![serde_json::json!({ "project": null }); 5];
+    selected.push(serde_json::json!({ "project": "orchard", "selection_source": "pinned" }));
+    assert_eq!(count_cross_project_leaks(&selected, Some("orchard")), 0);
+    assert_eq!(count_cross_project_leaks(&selected, Some("meadow")), 1);
+    assert_eq!(count_cross_project_leaks(&selected, None), 1);
+}
+
 impl Database {
     fn benchmark_query_for_memory(memory: &Memory) -> Option<String> {
         let mut terms: Vec<String> = Vec::new();
@@ -369,16 +385,9 @@ impl Database {
         for scenario in scenarios {
             let recall = self.recall(&crate::db::RecallRequest { project: scenario.expected_memory.project.as_deref(), working_dir: None, hints: Some(&scenario.query), mode: scenario.mode, explain: true, compact: false, scope: &MemoryScope::default() })?;
 
-            let explain_block = recall
-                .get("explain")
-                .and_then(|value| value.as_object())
-                .cloned()
-                .unwrap_or_default();
-            let selected = explain_block
-                .get("selected_memories")
-                .and_then(|value| value.as_array())
-                .cloned()
-                .unwrap_or_default();
+            let selected = recall["explain"]["selected_memories"]
+                .as_array()
+                .ok_or("Recall benchmark: missing selection diagnostics")?;
 
             let selected_ids: Vec<String> = selected
                 .iter()
@@ -400,22 +409,7 @@ impl Database {
                 hits_top5 += 1;
             }
 
-            let cross_leak_count = selected
-                .iter()
-                .take(5)
-                .filter(|value| {
-                    let selected_project =
-                        value.get("project").and_then(|project| project.as_str());
-                    scenario
-                        .expected_memory
-                        .project
-                        .as_deref()
-                        .map(|expected_project| {
-                            selected_project.is_some() && selected_project != Some(expected_project)
-                        })
-                        .unwrap_or(false)
-                })
-                .count();
+            let cross_leak_count = count_cross_project_leaks(selected, scenario.expected_memory.project.as_deref());
             if cross_leak_count > 0 {
                 cross_project_leaks += 1;
             }
@@ -458,7 +452,7 @@ impl Database {
                 "top5_hit": top5_hit,
                 "cross_project_leak_count": cross_leak_count,
                 "credential_leak_count_safe": credential_leak_count,
-                "selected_memory_ids": selected_ids.into_iter().take(5).collect::<Vec<_>>(),
+                "selected_memory_ids": selected_ids,
             }));
         }
 

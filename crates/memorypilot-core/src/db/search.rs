@@ -2,6 +2,8 @@
 
 use super::*;
 
+const ANN_SOURCE: &str = "vector_ann";
+
 impl Database {
     pub fn search(
         &self,
@@ -386,8 +388,8 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     // multilingual, already bridge the two languages.
 
     // 2a. Optional ANN pre-filter. Marks candidates with `vector_ann` so the
-    // explain output exposes which retrieval stage surfaced them. The full
-    // scan below stays authoritative for ranking — ANN only annotates here.
+    // explain output exposes which retrieval stage surfaced them. A warming
+    // SQLite index returns no hits, so it cannot restrict the scan below.
     let ann_hits: Vec<(String, f32)> = query_emb
         .as_deref()
         .map(|query_emb| store.approximate_neighbours(query_emb, 200))
@@ -396,7 +398,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
         candidate_sources
             .entry(id.clone())
             .or_default()
-            .insert("vector_ann".to_string());
+            .insert(ANN_SOURCE.to_string());
     }
 
     // 2b. Vector Search (read pool connection, scoped). When the ANN index is
@@ -468,7 +470,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
         t.candidates_total_unique = all_memories.len();
         t.candidates_ann = candidate_sources
             .values()
-            .filter(|set| set.iter().any(|src| src == "ann"))
+            .filter(|set| set.contains(ANN_SOURCE))
             .count();
         t.kg_expansion_terms = kg_expansion.len();
     }

@@ -220,11 +220,11 @@ impl Looker {
         }
         let changed = match self.synced {
             Some((before, at)) if at.elapsed() < self.sync_at_least_every => {
-                Sources { cursor: before.cursor != seen.cursor, claude: before.claude != seen.claude }
+                Sources { cursor: before.cursor != seen.cursor, claude: before.claude != seen.claude, codex: before.codex != seen.codex }
             }
             _ => Sources::ALL,
         };
-        if !changed.cursor && !changed.claude {
+        if !changed.cursor && !changed.claude && !changed.codex {
             self.upkeep.mark_current();
             return;
         }
@@ -278,6 +278,7 @@ fn stamp(path: &Path) -> String {
 struct Seen {
     cursor: u64,
     claude: u64,
+    codex: u64,
 }
 
 fn look_at_sources() -> Seen {
@@ -306,7 +307,7 @@ fn look_at_sources() -> Seen {
         seen.push_str(&file.version);
         seen.push(';');
     }
-    Seen { cursor, claude: super::hash_key(&seen) }
+    Seen { cursor, claude: super::hash_key(&seen), codex: super::codex::fingerprint() }
 }
 
 fn sync_index(path: &Path, sources: Sources) -> Result<SyncReport, String> {
@@ -397,14 +398,14 @@ pub fn start(path: PathBuf) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const CLAUDE_ONLY: Sources = Sources { cursor: false, claude: true };
+    const CLAUDE_ONLY: Sources = Sources { cursor: false, claude: true, codex: false };
 
     fn failed(error: &str) -> SyncReport {
         SyncReport { errors: vec![error.to_string()], ..SyncReport::default() }
     }
 
     fn seen(cursor: u64, claude: u64) -> Seen {
-        Seen { cursor, claude }
+        Seen { cursor, claude, codex: 0 }
     }
 
     #[test]
@@ -413,7 +414,8 @@ mod tests {
         let mut looker = Looker::new(Arc::clone(&upkeep));
         assert_eq!(upkeep.state(), State::Off, "nothing looked yet");
         let mut read = Vec::new();
-        for now in [seen(1, 1), seen(1, 1), seen(1, 2), seen(1, 2), seen(2, 3)] {
+        for now in [seen(1, 1), seen(1, 1), seen(1, 2), seen(1, 2), seen(2, 3),
+            Seen { codex: 1, ..seen(2, 3) }, Seen { codex: 2, ..seen(3, 4) }] {
             looker.look(now, |sources| {
                 read.push(sources);
                 assert_eq!(upkeep.state(), State::CatchingUp, "a first sync in progress is said");
@@ -423,7 +425,12 @@ mod tests {
             // Forgotten, so that the next sync is seen as a first one.
             *upkeep.current_at.lock().unwrap() = None;
         }
-        assert_eq!(read, [Sources::ALL, CLAUDE_ONLY, Sources::ALL], "everything at first, then what moved");
+        assert_eq!(read, [
+            Sources::ALL, CLAUDE_ONLY,
+            Sources { cursor: true, claude: true, codex: false },
+            Sources { cursor: false, claude: false, codex: true },
+            Sources::ALL
+        ], "everything at first, then what moved");
     }
 
     #[test]

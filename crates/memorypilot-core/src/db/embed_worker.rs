@@ -1,6 +1,6 @@
 use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 
 use super::content_hash;
 use crate::ann::AnnIndex;
@@ -21,7 +21,8 @@ struct EmbedJob {
 static EMBED_QUEUE: OnceLock<Mutex<Vec<EmbedJob>>> = OnceLock::new();
 static EMBED_DB_PATH: OnceLock<PathBuf> = OnceLock::new();
 static EMBED_WORKER_STARTED: OnceLock<()> = OnceLock::new();
-static EMBED_ANN_INDEX: OnceLock<RwLock<Option<Arc<AnnIndex>>>> = OnceLock::new();
+// The worker must not keep a closed database's snapshot alive on reopen.
+static EMBED_ANN_INDEX: OnceLock<RwLock<Option<Weak<AnnIndex>>>> = OnceLock::new();
 
 struct EmbedCache {
     entries: Vec<(String, Vec<f32>)>,
@@ -116,14 +117,14 @@ pub(super) fn embed_db_path() -> Option<&'static Path> {
 pub(super) fn set_embed_ann_index(ann: Option<Arc<AnnIndex>>) {
     let slot = EMBED_ANN_INDEX.get_or_init(|| RwLock::new(None));
     if let Ok(mut guard) = slot.write() {
-        *guard = ann;
+        *guard = ann.as_ref().map(Arc::downgrade);
     }
 }
 
 fn embed_ann_index() -> Option<Arc<AnnIndex>> {
     EMBED_ANN_INDEX
         .get()
-        .and_then(|slot| slot.read().ok().and_then(|guard| guard.clone()))
+        .and_then(|slot| slot.read().ok().and_then(|guard| guard.as_ref()?.upgrade()))
 }
 
 pub(super) fn queue_embedding_job(id: &str, content: &str, embed_text: &str) {
@@ -297,12 +298,26 @@ const EMBED_SLICE: usize = 32;
 
 /// Writes a computed vector only if the row still holds the text it was
 /// computed from and has no vector yet. Returns the rows written (0 or 1).
-pub(super) fn store_embedding(conn: &Connection, id: &str, content: &str, blob: &[u8], hash: &str) -> usize {
+fn try_store_embedding(conn: &Connection, id: &str, content: &str, blob: &[u8], hash: &str) -> Result<usize, String> {
     conn.execute(
         "UPDATE memories SET embedding = ?1, content_hash = ?2 WHERE id = ?3 AND embedding IS NULL AND content = ?4",
         params![blob, hash, id, content],
     )
-    .unwrap_or(0)
+    .map_err(|error| format!("Embedding write: {error}"))
+}
+
+#[cfg(test)]
+pub(super) fn store_embedding(conn: &Connection, id: &str, content: &str, blob: &[u8], hash: &str) -> usize {
+    try_store_embedding(conn, id, content, blob, hash).expect("embedding write")
+}
+
+fn persist_if_due(index: &AnnIndex, last: &mut std::time::Instant) {
+    if index.is_ready() && index.is_dirty() && last.elapsed() >= std::time::Duration::from_secs(5) {
+        *last = std::time::Instant::now();
+        if let Err(error) = index.persist() {
+            eprintln!("[MemoryPilot] ANN persistence: {error}");
+        }
+    }
 }
 
 /// Jobs taken for a batch that could not be embedded go back to the head of
@@ -317,6 +332,7 @@ const EMBED_RETRY: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn embed_worker_loop() {
     let mut backlog = false;
+    let mut last_persist = std::time::Instant::now() - std::time::Duration::from_secs(5);
     let mut model_down_since: Option<std::time::Instant> = None;
     loop {
         // With a backlog, pause just long enough for a waiting `recall`
@@ -368,6 +384,11 @@ fn embed_worker_loop() {
         flush_access_queue(&conn);
 
         if jobs.is_empty() {
+            // Flush the last batch even if no more jobs arrive. A process
+            // that exits sooner is covered by reconciliation on next open.
+            if let Some(index) = embed_ann_index() {
+                persist_if_due(&index, &mut last_persist);
+            }
             std::thread::sleep(std::time::Duration::from_millis(500));
             continue;
         }
@@ -386,52 +407,25 @@ fn embed_worker_loop() {
         };
 
         let ann = embed_ann_index();
-        let mut ann_pushed = 0usize;
         for (job, embedding) in jobs.iter().zip(embeddings.iter()) {
             let blob = crate::embedding::vec_to_blob(embedding);
             let hash = content_hash(&job.content);
             // Only for the text this vector was computed from: a memory
             // edited while its batch was embedding keeps NULL until the job
             // queued by that edit writes the right vector.
-            if store_embedding(&conn, &job.id, &job.content, &blob, &hash) == 0 {
-                continue;
-            }
-            if let Some(index) = ann.as_ref() {
-                if index.add(&job.id, embedding).is_ok() {
-                    ann_pushed += 1;
-                }
+            let write = || try_store_embedding(&conn, &job.id, &job.content, &blob, &hash);
+            let stored = match ann.as_ref() {
+                Some(index) => index.add_if_written(&job.id, embedding, &blob, write),
+                None => write(),
+            };
+            if let Err(error) = stored {
+                eprintln!("[MemoryPilot] Embedding worker: {error}");
             }
         }
-        if ann_pushed > 0 {
-            if let Some(index) = ann.as_ref() {
-                // Debounce ANN persistence so the embed worker does not
-                // serialize every batch onto disk, which used to block
-                // concurrent searches on the WAL writer lock. We persist
-                // at most once every 5 seconds; the in-memory index is
-                // always up to date for searches.
-                let should_persist = {
-                    let mut last = last_ann_persist().lock().expect("ann persist lock");
-                    if last.elapsed() >= std::time::Duration::from_secs(5) {
-                        *last = std::time::Instant::now();
-                        true
-                    } else {
-                        false
-                    }
-                };
-                if should_persist {
-                    let _ = index.persist();
-                }
-            }
+        if let Some(index) = ann.as_ref() {
+            persist_if_due(index, &mut last_persist);
         }
     }
-}
-
-fn last_ann_persist() -> &'static std::sync::Mutex<std::time::Instant> {
-    static LAST: std::sync::OnceLock<std::sync::Mutex<std::time::Instant>> =
-        std::sync::OnceLock::new();
-    LAST.get_or_init(|| {
-        std::sync::Mutex::new(std::time::Instant::now() - std::time::Duration::from_secs(60))
-    })
 }
 
 impl EmbedCache {
@@ -466,6 +460,66 @@ fn embed_cache() -> &'static Mutex<EmbedCache> {
 #[cfg(test)]
 mod requeue_tests {
     use super::{put_back_first, EmbedJob};
+
+    #[test]
+    fn ann_idle_flush_persists_the_tail_and_deletions() {
+        use std::time::{Duration, Instant};
+
+        let folder = std::env::temp_dir().join(format!("ann-idle-{}", uuid::Uuid::new_v4()));
+        let path = folder.join("test.usearch");
+        let open = || super::AnnIndex::open_with_dim(Some(path.clone()), 4).unwrap();
+        let index = open();
+        let mut last = Instant::now() - Duration::from_secs(5);
+        index.add("first", &[1.0, 0.0, 0.0, 0.0]).unwrap();
+        super::persist_if_due(&index, &mut last);
+        index.add("second", &[0.0, 1.0, 0.0, 0.0]).unwrap();
+        super::persist_if_due(&index, &mut last);
+        assert_eq!(open().len(), 1);
+        last -= Duration::from_secs(5);
+        super::persist_if_due(&index, &mut last);
+        assert_eq!(open().len(), 2);
+        index.remove("first").unwrap();
+        last -= Duration::from_secs(5);
+        super::persist_if_due(&index, &mut last);
+        assert_eq!(open().len(), 1);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn ann_telemetry_counts_the_vector_ann_source() {
+        // The telemetry sink is process-global. Use a fresh test process
+        // with a private log and a synthetic query, without loading a model.
+        const CHILD: &str = "MEMORYPILOT_TEST_ANN_TELEMETRY_DIR";
+        if let Some(dir) = std::env::var_os(CHILD) {
+            let db = crate::db::Database::open_at(&std::path::PathBuf::from(dir).join("test.db")).unwrap();
+            let query = "synthetic vector candidate";
+            let mut vector = vec![0.0; crate::embedding::vector_dim()];
+            vector[0] = 1.0;
+            super::embed_cache().lock().unwrap().insert(query.into(), vector.clone());
+            db.conn.execute(
+                "INSERT INTO memories (id,content,embedding,created_at,updated_at)
+                 VALUES ('candidate',?1,?2,'2025-01-01','2025-01-01')",
+                rusqlite::params![query, crate::embedding::vec_to_blob(&vector)],
+            ).unwrap();
+            db.ann_index().unwrap().add("candidate", &vector).unwrap();
+            let hits = db.search(query, 1, None, None, None, None).unwrap();
+            assert!(hits[0].sources.iter().any(|source| source == "vector_ann"));
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("ann-trace-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let log = dir.join("trace.jsonl");
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg(std::thread::current().name().unwrap())
+            .env(CHILD, &dir)
+            .env("MEMORYPILOT_TELEMETRY", &log)
+            .status().unwrap();
+        assert!(status.success());
+        let trace: serde_json::Value = serde_json::from_slice(&std::fs::read(&log).unwrap()).unwrap();
+        assert_eq!(trace["trace"]["candidates_ann"], 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     fn job(id: &str) -> EmbedJob {
         EmbedJob { id: id.to_string(), content: id.to_string(), embed_text: id.to_string() }
