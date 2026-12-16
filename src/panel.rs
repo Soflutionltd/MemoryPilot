@@ -90,10 +90,10 @@ fn route(request: &mut Request, host: &str) -> (u16, &'static str, String) {
                 return (503, JSON, "{}".into());
             };
             if args == serde_json::json!({}) {
-                return (200, JSON, protection::state(&db).to_string());
+                return (200, JSON, protection::modes(&db).to_string());
             }
             match protection::change(&db, &args, approval::verify) {
-                Ok(settings) => (200, JSON, settings.to_string()),
+                Ok(_) => (200, JSON, protection::modes(&db).to_string()),
                 Err(_) => refused,
             }
         }

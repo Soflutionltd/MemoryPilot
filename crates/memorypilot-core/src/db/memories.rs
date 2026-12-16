@@ -190,7 +190,7 @@ impl Database {
                 return Err("Text replacement needs authentication.".into());
             }
             let memory = self.get_memory(id)?.ok_or("Memory not found")?;
-            if memory.kind == "credential" || memory.tags.iter().any(|tag| tag == "pinned") {
+            if memory.requires_strict_protection() {
                 return Err("This memory requires authentication.".into());
             }
             let edited = self.update_memory_full(id, &MemoryEdit { content: Some(content), ..Default::default() })?
@@ -213,11 +213,11 @@ impl Database {
                 return Err("Correction policy changed. Try again.".into());
             }
             let memory = self.get_memory(id)?.ok_or("Memory not found")?;
-            if memory.updated_at != revision || memory.kind == "credential"
-                || memory.tags.iter().any(|tag| tag == "pinned")
+            if memory.updated_at != revision || memory.requires_strict_protection()
             {
                 return Err("Changed, pinned or sensitive memories cannot be undone.".into());
             }
+            if mode == "allow" { self.charge_removal()?; }
             if !self.archive_and_delete(id, "manual_delete", None)? {
                 return Err("Could not archive this memory".into());
             }

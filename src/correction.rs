@@ -17,7 +17,7 @@ struct Receipt {
 static RECEIPTS: LazyLock<Mutex<HashMap<String, Receipt>>> = LazyLock::new(Default::default);
 
 pub fn issue(memory: &Memory) -> Option<String> {
-    if memory.kind == "credential" || memory.tags.iter().any(|tag| tag == "pinned") {
+    if memory.requires_strict_protection() {
         return None;
     }
     let mut receipts = RECEIPTS.lock().ok()?;

@@ -1,25 +1,31 @@
 const french = {
   "Memory protection": "Protection de la mémoire",
   "Reading protection settings…": "Lecture des règles de protection…",
-  "Always locked": "Toujours verrouillé",
-  "Delete memories or clear the archive": "Supprimer des souvenirs ou vider la corbeille",
-  "Local authentication is required for every request.": "Une authentification locale est requise à chaque demande.",
-  "Locked": "Verrouillé",
-  "Change protection settings": "Modifier les règles de protection",
-  "Only you can approve a change on this device.": "Chaque modification doit être validée sur cet appareil.",
-  "AI corrections": "Corrections de l’IA",
-  "Undo a recent mistake": "Annuler une erreur récente",
-  "One original addition, within 15 minutes. Pinned, edited and sensitive memories are excluded. Recoverable for 90 days.": "Un seul ajout dans les 15 minutes. Les souvenirs épinglés, modifiés et les identifiants sont exclus. Récupération possible pendant 90 jours.",
+  "Automatic maintenance": "Entretien automatique",
+  "Edits and organization": "Modifications et organisation",
+  "Sensitive operations": "Opérations sensibles",
+  "Automatic removals are recoverable for 90 days. All agents share a limit of 3 in 10 minutes and 10 in 24 hours.": "Les retraits automatiques sont récupérables pendant 90 jours. Tous les agents partagent une limite de 3 retraits en 10 minutes et de 10 en 24 heures.",
+  "Only unchanged additions from the last 15 minutes.": "Uniquement les ajouts inchangés des 15 dernières minutes.",
+  "Plain text only. Protected memories still require authentication.": "Texte simple uniquement. Les souvenirs protégés exigent toujours une authentification.",
+  "Pinned, critical or maximum importance. Credentials are deleted permanently.": "Souvenirs épinglés, critiques ou d’importance maximale. Les identifiants sont supprimés définitivement.",
+  "Every rule change requires authentication. Denying agent changes keeps this panel available.": "Chaque modification exige une authentification. Ce panneau reste accessible si tu refuses les modifications par les agents.",
+  "The original stays accessible through the archive.": "L’original reste accessible dans la corbeille.",
+  "Undo a recent AI mistake": "Annuler une erreur récente de l’IA",
+  "Archive a replaced memory": "Archiver un souvenir remplacé",
+  "Archive an exact duplicate": "Archiver un doublon exact",
+  "Archive one ordinary memory": "Archiver un souvenir ordinaire",
+  "Publish a task handoff": "Publier une passation entre agents",
+  "Rate a memory": "Évaluer un souvenir",
+  "Replace a memory": "Remplacer un souvenir",
+  "Merge or archive in bulk": "Fusionner ou archiver en masse",
+  "Unpin a memory": "Retirer une épingle",
+  "Delete a protected memory": "Supprimer un souvenir protégé",
+  "Delete several memories": "Supprimer plusieurs souvenirs",
+  "Purge expired items and trash": "Purger les éléments expirés et la corbeille",
+  "Change rules through an agent": "Modifier les règles via un agent",
   "Always allow": "Toujours autorisé",
   "Ask every time": "Toujours demander",
   "Deny": "Refusé",
-  "Require authentication": "Demander une authentification",
-  "Replace a memory": "Remplacer un souvenir",
-  "Only plain text edits can be exempted.": "Seules les modifications de texte simple peuvent être dispensées.",
-  "Merge or archive in bulk": "Fusionner ou archiver en masse",
-  "Unpin a memory": "Retirer une épingle",
-  "On": "Activé",
-  "Off": "Désactivé",
   "These rules cover MemoryPilot requests. They do not prevent direct changes to files on disk. This local link expires after ten minutes.": "Ces règles couvrent les demandes adressées à MemoryPilot. Elles ne bloquent pas les modifications directes des fichiers sur disque. Le lien local expire après dix minutes.",
   "Confirm this change on your device.": "Confirme la modification sur ton appareil.",
   "Change refused. Your settings were kept.": "Modification refusée. Les réglages restent inchangés.",
@@ -36,21 +42,16 @@ if (useFrench) {
     const label = node.nodeValue.trim();
     if (Object.hasOwn(french, label)) node.nodeValue = translate(label);
   }
-  for (const button of document.querySelectorAll('[aria-label]')) {
-    button.setAttribute('aria-label', translate(button.getAttribute('aria-label')));
-  }
 }
 
 const statusLine = document.querySelector('#status');
-const controls = [...document.querySelectorAll('button, select')];
-const correction = document.querySelector('#correction');
+const controls = [...document.querySelectorAll('select')];
 let current;
 
 function render(settings) {
-  correction.value = settings.correction;
-  for (const button of document.querySelectorAll('button')) {
-    button.setAttribute('aria-checked', String(settings[button.id]));
-    button.textContent = translate(settings[button.id] ? 'On' : 'Off');
+  for (const select of controls) {
+    select.value = settings[select.id];
+    if (!select.value) throw new Error('Invalid setting');
   }
 }
 
@@ -85,8 +86,7 @@ async function apply(change) {
     controls.forEach(control => { control.disabled = !current; });
   }
 }
-correction.addEventListener('change', () => apply({rule:'correction', mode:correction.value}));
-for (const button of document.querySelectorAll('button')) {
-  button.addEventListener('click', () => apply({rule:button.id, enabled:!current[button.id]}));
+for (const select of controls) {
+  select.addEventListener('change', () => apply({rule:select.id, mode:select.value}));
 }
 apply({});

@@ -110,6 +110,7 @@ mod ranking;
 mod setup;
 #[path = "db/memories.rs"]
 mod memories;
+mod removal_guard;
 #[path = "db/knowledge.rs"]
 mod knowledge;
 #[path = "db/search.rs"]

@@ -431,8 +431,10 @@ impl Database {
 
         // The tag is matched whole, in the parsed list.
         let mut candidates = Vec::new();
+        let exclude_critical = !matches!(self.protection_value("critical")?.as_deref(), None | Some("ask"));
         for id in ids {
             let Some(memory) = self.get_memory(&id)? else { continue };
+            if exclude_critical && memory.requires_strict_protection() { continue; }
             if tag.is_none_or(|wanted| memory.tags.iter().any(|t| t == wanted)) {
                 candidates.push(memory);
             }
@@ -453,26 +455,31 @@ impl Database {
         importance_max: Option<i32>,
         expected: usize,
     ) -> Result<usize, String> {
-        let candidates = self.bulk_delete_candidates(kind, project, tag, older_than_days, importance_max)?;
-        if candidates.len() != expected {
-            return Err(format!(
-                "These filters now match {} memories, not {}: nothing was deleted. Call again without confirm to see them.",
-                candidates.len(),
-                expected
-            ));
-        }
-        let mut deleted = 0;
-        for memory in &candidates {
-            let removed = if memory.kind == "credential" {
-                self.delete_memory(&memory.id)?
-            } else {
-                self.archive_and_delete(&memory.id, "bulk_delete", None)?
-            };
-            if removed {
-                deleted += 1;
+        self.atomically(|| {
+            if !matches!(self.protection_value("bulk")?.as_deref(), None | Some("ask")) {
+                return Err("Bulk deletion denied by protection policy.".into());
             }
-        }
-        Ok(deleted)
+            let candidates = self.bulk_delete_candidates(kind, project, tag, older_than_days, importance_max)?;
+            if candidates.len() != expected {
+                return Err(format!(
+                    "These filters now match {} memories, not {}: nothing was deleted. Call again without confirm to see them.",
+                    candidates.len(),
+                    expected
+                ));
+            }
+            let mut deleted = 0;
+            for memory in &candidates {
+                let removed = if memory.kind == "credential" {
+                    self.delete_memory(&memory.id)?
+                } else {
+                    self.archive_and_delete(&memory.id, "bulk_delete", None)?
+                };
+                if removed {
+                    deleted += 1;
+                }
+            }
+            Ok(deleted)
+        })
     }
 
     // ─── MEMORY HEALTH REPORT ────────────────────────

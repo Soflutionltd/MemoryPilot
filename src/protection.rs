@@ -9,16 +9,84 @@ const RULES: [(&str, &str); 3] = [
     ("unpin", "Require approval to unpin a memory"),
 ];
 
-fn enabled(db: &Database, rule: &str) -> bool {
-    db.get_config(&format!("protection.{rule}")).as_deref() != Some("off")
+const MODES: &[(&str, &str, &str)] = &[
+    ("correction", "Undo a recent AI mistake", "allow"),
+    ("replaced", "Archive a replaced memory", "allow"),
+    ("duplicate", "Archive an exact duplicate", "allow"),
+    ("single", "Archive one ordinary memory", "allow"),
+    ("handoff", "Publish a task handoff", "allow"),
+    ("rating", "Rate a memory", "allow"),
+    ("replace", "Replace a memory", "ask"),
+    ("organize", "Merge or archive in bulk", "ask"),
+    ("unpin", "Unpin a memory", "ask"),
+    ("critical", "Delete a protected memory", "ask"),
+    ("bulk", "Delete several memories", "ask"),
+    ("purge", "Purge expired items and trash", "ask"),
+    ("settings", "Change rules through an agent", "ask"),
+];
+
+fn mandatory(rule: &str) -> bool {
+    matches!(
+        rule,
+        "organize" | "critical" | "bulk" | "purge" | "settings"
+    )
 }
 
-pub fn correction_mode(db: &Database) -> &'static str {
-    match db.get_config("protection.correction").as_deref() {
-        None | Some("allow") => "allow",
-        Some("ask") => "ask",
-        _ => "deny",
+pub fn mode(db: &Database, rule: &str) -> &'static str {
+    let Some((_, _, default)) = MODES.iter().find(|entry| entry.0 == rule) else {
+        return "deny";
+    };
+    match db.protection_value(rule) {
+        Ok(None) => default,
+        Ok(Some(value)) => match value.as_str() {
+            "off" if rule == "organize" => "ask",
+            "on" | "ask" => "ask",
+            "off" | "allow" if !mandatory(rule) => "allow",
+            _ => "deny",
+        },
+        Err(_) => "deny",
     }
+}
+
+pub fn modes(db: &Database) -> Value {
+    let mut settings = json!({});
+    for (name, _, _) in MODES {
+        settings[*name] = json!(mode(db, name));
+    }
+    settings
+}
+
+fn enabled(db: &Database, rule: &str) -> bool {
+    mode(db, rule) != "allow"
+}
+pub fn correction_mode(db: &Database) -> &'static str {
+    mode(db, "correction")
+}
+
+pub fn rule_for(name: &str) -> Option<&'static str> {
+    match name {
+        "task_handoff" => Some("handoff"),
+        "rate_memory" => Some("rating"),
+        "update_memory" => Some("replace"),
+        "unpin_memory" => Some("unpin"),
+        "bulk_delete" => Some("bulk"),
+        "cleanup_expired" | "run_gc" => Some("purge"),
+        "merge_projects"
+        | "consolidate_memories"
+        | "archive_transcripts"
+        | "compact_memories"
+        | "supersede_outdated" => Some("organize"),
+        "change_protection" => Some("settings"),
+        _ => None,
+    }
+}
+
+pub fn denied(db: &Database, name: &str) -> bool {
+    let Some(rule) = rule_for(name) else {
+        return false;
+    };
+    mode(db, rule) == "deny"
+        || (matches!(rule, "organize" | "purge") && mode(db, "critical") == "deny")
 }
 
 pub fn state(db: &Database) -> Value {
@@ -32,6 +100,8 @@ pub fn state(db: &Database) -> Value {
 
 pub fn requires_owner(db: &Database, name: &str, args: &Value) -> bool {
     match name {
+        "task_handoff" => enabled(db, "handoff"),
+        "rate_memory" => enabled(db, "rating"),
         "unpin_memory" => enabled(db, "unpin"),
         "update_memory" if !enabled(db, "replace") => {
             let Some(id) = args["id"].as_str() else {
@@ -45,7 +115,7 @@ pub fn requires_owner(db: &Database, name: &str, args: &Value) -> bool {
                 });
             !plain_edit
                 || !matches!(db.get_memory(id), Ok(Some(memory))
-                if memory.kind != "credential" && !memory.tags.iter().any(|tag| tag == "pinned"))
+                if !memory.requires_strict_protection())
         }
         "merge_projects" | "consolidate_memories" | "archive_transcripts" => {
             enabled(db, "organize")
@@ -55,38 +125,41 @@ pub fn requires_owner(db: &Database, name: &str, args: &Value) -> bool {
 }
 
 pub fn change(db: &Database, args: &Value, approve: fn(&str) -> bool) -> Result<Value, String> {
-    if args["rule"] == "correction" {
-        let mode = args["mode"]
-            .as_str()
-            .filter(|m| matches!(*m, "allow" | "ask" | "deny"))
-            .ok_or("Invalid correction mode")?;
-        if !approve(&format!(
-            "MemoryPilot: {} {}",
-            local("set recent AI corrections to"),
-            local(mode)
-        )) {
-            return Err("Protection unchanged. Local system authentication is required.".into());
-        }
-        db.set_config("protection.correction", mode)?;
-        return Ok(state(db));
-    }
-    let Some((name, label)) = RULES.iter().find(|(key, _)| args["rule"] == *key) else {
-        return Err("Unknown or mandatory protection rule".into());
+    let Some(&(rule, label, _)) = MODES.iter().find(|entry| args["rule"] == entry.0) else {
+        return Err("Unknown protection rule".into());
     };
-    let required = args["enabled"]
-        .as_bool()
-        .ok_or("Expected a boolean for enabled")?;
-    let change = if required { "Enable" } else { "Disable" };
+    let legacy = RULES.iter().any(|entry| entry.0 == rule);
+    let desired = match (args.get("mode"), args.get("enabled")) {
+        (Some(Value::String(value)), None)
+            if matches!(value.as_str(), "ask" | "allow" | "deny") =>
+        {
+            value.as_str()
+        }
+        (None, Some(Value::Bool(value))) if legacy => {
+            if *value {
+                "ask"
+            } else {
+                "allow"
+            }
+        }
+        _ => return Err("Invalid protection setting".into()),
+    };
+    if mandatory(rule) && desired == "allow" {
+        return Err("Authentication is mandatory.".into());
+    }
     if !approve(&format!(
-        "MemoryPilot: {} “{}”",
-        local(change),
-        local(label)
+        "MemoryPilot: {} · {} · {}",
+        local("Change a protection rule"),
+        local(label),
+        local(desired)
     )) {
         return Err("Protection unchanged. Local system authentication is required.".into());
     }
-    db.set_config(
-        &format!("protection.{name}"),
-        if required { "on" } else { "off" },
-    )?;
+    let stored = match (legacy, desired) {
+        (true, "allow") => "off",
+        (true, "ask") => "on",
+        _ => desired,
+    };
+    db.set_config(&format!("protection.{rule}"), stored)?;
     Ok(state(db))
 }

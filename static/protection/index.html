@@ -12,21 +12,41 @@
 <header><strong>MemoryPilot</strong><span> / </span>Protection</header>
 <h1>Memory protection</h1>
 <p id="status" role="status">Reading protection settings…</p>
+<p>Automatic removals are recoverable for 90 days. All agents share a limit of 3 in 10 minutes and 10 in 24 hours.</p>
 <section>
-<h2>Always locked</h2>
-<div class="row"><div>Delete memories or clear the archive<small>Local authentication is required for every request.</small></div><b>Locked</b></div>
-<div class="row"><div>Change protection settings<small>Only you can approve a change on this device.</small></div><b>Locked</b></div>
-</section>
-<section>
-<h2>AI corrections</h2>
-<div class="row"><label for="correction">Undo a recent mistake<small>One original addition, within 15 minutes. Pinned, edited and sensitive memories are excluded. Recoverable for 90 days.</small></label>
+<h2>Automatic maintenance</h2>
+<div class="row"><label for="correction">Undo a recent AI mistake<small>Only unchanged additions from the last 15 minutes.</small></label>
 <select id="correction" disabled><option value="allow">Always allow</option><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
+<div class="row"><label for="replaced">Archive a replaced memory<small>The original stays accessible through the archive.</small></label>
+<select id="replaced" disabled><option value="allow">Always allow</option><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
+<div class="row"><label for="duplicate">Archive an exact duplicate</label>
+<select id="duplicate" disabled><option value="allow">Always allow</option><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
+<div class="row"><label for="single">Archive one ordinary memory</label>
+<select id="single" disabled><option value="allow">Always allow</option><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
+<div class="row"><label for="handoff">Publish a task handoff</label>
+<select id="handoff" disabled><option value="allow">Always allow</option><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
+<div class="row"><label for="rating">Rate a memory</label>
+<select id="rating" disabled><option value="allow">Always allow</option><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
 </section>
 <section>
-<h2>Require authentication</h2>
-<div class="row"><label for="replace">Replace a memory<small>Only plain text edits can be exempted.</small></label><button disabled id="replace" role="switch" aria-checked="true" aria-label="Replace a memory">On</button></div>
-<div class="row"><label for="organize">Merge or archive in bulk</label><button disabled id="organize" role="switch" aria-checked="true" aria-label="Merge or archive in bulk">On</button></div>
-<div class="row"><label for="unpin">Unpin a memory</label><button disabled id="unpin" role="switch" aria-checked="true" aria-label="Unpin a memory">On</button></div>
+<h2>Edits and organization</h2>
+<div class="row"><label for="replace">Replace a memory<small>Plain text only. Protected memories still require authentication.</small></label>
+<select id="replace" disabled><option value="allow">Always allow</option><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
+<div class="row"><label for="organize">Merge or archive in bulk</label>
+<select id="organize" disabled><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
+<div class="row"><label for="unpin">Unpin a memory</label>
+<select id="unpin" disabled><option value="allow">Always allow</option><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
+</section>
+<section>
+<h2>Sensitive operations</h2>
+<div class="row"><label for="critical">Delete a protected memory<small>Pinned, critical or maximum importance. Credentials are deleted permanently.</small></label>
+<select id="critical" disabled><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
+<div class="row"><label for="bulk">Delete several memories</label>
+<select id="bulk" disabled><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
+<div class="row"><label for="purge">Purge expired items and trash</label>
+<select id="purge" disabled><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
+<div class="row"><label for="settings">Change rules through an agent<small>Every rule change requires authentication. Denying agent changes keeps this panel available.</small></label>
+<select id="settings" disabled><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
 </section>
 <footer>These rules cover MemoryPilot requests. They do not prevent direct changes to files on disk. This local link expires after ten minutes.</footer>
 </main>

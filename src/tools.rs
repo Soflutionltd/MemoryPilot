@@ -472,8 +472,8 @@ fn bare_tool_definitions() -> Value {
         },
         {
             "name": "delete_memory",
-            "description": "Authenticate locally to archive a memory by ID for 90 days. Credentials are deleted permanently.",
-            "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }
+            "description": "Archive one memory for 90 days. Set archive=true for routine reversible removal under local rules. Protected memories require authentication. Credentials are permanently deleted only with authentication.",
+            "inputSchema": { "type": "object", "properties": { "id": { "type": "string" }, "archive": {"type":"boolean"} }, "required": ["id"] }
         },
         {
             "name": "list_archived",
@@ -892,11 +892,11 @@ fn bare_tool_definitions() -> Value {
         },
         {
             "name": "change_protection",
-            "description": "Change a protection rule after local authentication. Deletion and protection changes always require authentication.",
+            "description": "Change a protection rule after local authentication. Protection changes always require authentication.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "rule": { "type": "string", "enum": ["replace", "organize", "unpin", "correction"] },
+                    "rule": { "type": "string", "enum": ["correction","replaced","duplicate","single","handoff","rating","replace","organize","unpin","critical","bulk","purge","settings"] },
                     "enabled": { "type": "boolean" },
                     "mode": { "type":"string", "enum":["allow","ask","deny"] }
                 },
@@ -1258,7 +1258,7 @@ fn protected_action(name: &str, args: &Value) -> Result<Option<&'static str>, &'
     let preview = match name {
         "bulk_delete" => args["confirm"].is_null(),
         "task_handoff" => args.get("note").is_none() && args.get("archived").is_none(),
-        "consolidate_memories" | "archive_transcripts" => args["apply"] != true,
+        "supersede_outdated" | "consolidate_memories" | "archive_transcripts" => args["apply"] != true,
         "run_gc" => args["dry_run"] == true || args["preview"] == true,
         "merge_projects" | "rename_project" => args["dry_run"] == true,
         _ => false,
@@ -1288,7 +1288,11 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value, approve: Option<f
             Err(error) => tool_error(&error),
         };
     }
+    if name == "delete_memory" {
+        return handle_delete(db, args, approve);
+    }
     if name == "change_protection" {
+        if crate::protection::mode(db, "settings") == "deny" { return tool_error("Agent changes are denied."); }
         return match crate::protection::change(db, args, approve.unwrap_or(|_| false)) {
             Ok(settings) => tool_result(&settings.to_string()),
             Err(error) => tool_error(&error),
@@ -1297,8 +1301,11 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value, approve: Option<f
     match protected_action(name, args) {
         Ok(Some(title)) => {
             let Some(verify) = approve else { return tool_error("Local authentication is required."); };
+            if crate::protection::denied(db, name) {
+                return tool_error("Action denied by protection policy.");
+            }
             if crate::protection::requires_owner(db, name, args) {
-                if !verify(&crate::approval::reason(title, args)) {
+                if !verify(&crate::approval::reason(title, args)) || crate::protection::denied(db, name) {
                     return tool_error("Operation blocked. Local system authentication is required for this change.");
                 }
             } else if name == "update_memory" {
@@ -1329,7 +1336,6 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value, approve: Option<f
         "search_memory" => handle_search(db, args),
         "get_memory" => handle_get(db, args),
         "update_memory" => handle_update(db, args),
-        "delete_memory" => handle_delete(db, args),
         "list_archived" => handle_list_archived(db, args),
         "restore_memory" => handle_restore(db, args),
         "list_memories" => handle_list(db, args),
@@ -1364,7 +1370,11 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value, approve: Option<f
         "pin_memory" => handle_pin(db, args, true),
         "unpin_memory" => handle_pin(db, args, false),
         "find_related" => handle_find_related(db, args),
-        "protection_status" => tool_result(&crate::protection::state(db).to_string()),
+        "protection_status" => {
+            let mut state = crate::protection::state(db);
+            state["rules"] = crate::protection::modes(db);
+            tool_result(&state.to_string())
+        },
         "bulk_delete" => handle_bulk_delete(db, args),
         "get_memory_health" => handle_memory_health(db),
         "dedupe_report" => handle_dedupe_report(db, args),
@@ -2253,21 +2263,27 @@ fn handle_update(db: &Database, args: &Value) -> Value {
     }
 }
 
-fn handle_delete(db: &Database, args: &Value) -> Value {
-    let id = match args.get("id").and_then(|v| v.as_str()) {
-        Some(i) => i,
-        _ => return tool_error("id required"),
-    };
-    let removed = match db.get_memory(id) {
-        Ok(Some(memory)) if memory.kind == "credential" => db.delete_memory(id),
-        Ok(Some(_)) => db.archive_and_delete(id, "manual_delete", None),
-        Ok(None) => return tool_error(&format!("Not found: {}", id)),
+fn handle_delete(db: &Database, args: &Value, approve: Option<fn(&str) -> bool>) -> Value {
+    let Some(verify) = approve else { return tool_error("Local authentication is required."); };
+    let Some(id) = args["id"].as_str() else { return tool_error("id required"); };
+    let target = match db.removal_target(id) {
+        Ok(target) => target,
         Err(error) => return tool_error(&error),
     };
-    match removed {
-        Ok(true) => tool_result(&format!("Deleted: {}", id)),
-        Ok(false) => tool_error(&format!("Not found: {}", id)),
-        Err(e) => tool_error(&e),
+    let credential = matches!(db.get_memory(id), Ok(Some(memory)) if memory.kind == "credential");
+    if credential && args["archive"] == true {
+        return tool_error("Credentials cannot be archived.");
+    }
+    let title = if credential { "Permanently delete a credential" } else { "Archive one memory" };
+    let mode = crate::protection::mode(db, target.0);
+    if mode == "deny" { return tool_error("Removal denied by protection policy."); }
+    let automatic = args["archive"] == true && mode == "allow" && target.0 != "critical";
+    if !automatic && !verify(&crate::approval::reason(title, &json!({"id":id}))) {
+        return tool_error("Operation blocked. Local authentication is required.");
+    }
+    match db.remove_checked(id, &target, mode, !automatic) {
+        Ok(()) => tool_result(&format!("Deleted: {}", id)),
+        Err(error) => tool_error(&error),
     }
 }
 
@@ -4032,3 +4048,6 @@ mod tests {
         assert_eq!(first_sentence("Resynchronise the full-text index with the memories table (orphan rows).", 44), "Resynchronise the full-text index with the");
     }
 }
+
+#[cfg(test)]
+mod removal_policy_tests;
