@@ -85,7 +85,7 @@ mod tests {
 
     #[test]
     fn only_a_fresh_unchanged_addition_can_be_undone_once() {
-        let dir = std::env::temp_dir().join(format!("mp-receipts-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("mp-correction-receipts-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let db = Database::open_at(&dir.join("memory.db")).unwrap();
         let insert = |content: &str| {
