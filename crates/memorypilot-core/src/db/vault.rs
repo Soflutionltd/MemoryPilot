@@ -461,6 +461,7 @@ impl RevealConfirm {
     }
 }
 
+#[cfg(target_os = "macos")]
 const DIALOG_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The words of the confirmation dialog.
@@ -469,7 +470,9 @@ struct DialogTexts {
     project: &'static str,
     no_project: &'static str,
     reason: &'static str,
+    #[cfg(any(target_os = "macos", test))]
     deny: &'static str,
+    #[cfg(any(target_os = "macos", test))]
     reveal: &'static str,
 }
 
@@ -478,7 +481,9 @@ const DIALOG_ENGLISH: DialogTexts = DialogTexts {
     project: "Project:",
     no_project: "none",
     reason: "Reason:",
+    #[cfg(any(target_os = "macos", test))]
     deny: "Deny",
+    #[cfg(any(target_os = "macos", test))]
     reveal: "Reveal",
 };
 
@@ -487,7 +492,9 @@ const DIALOG_FRENCH: DialogTexts = DialogTexts {
     project: "Projet :",
     no_project: "aucun",
     reason: "Motif :",
+    #[cfg(any(target_os = "macos", test))]
     deny: "Refuser",
+    #[cfg(any(target_os = "macos", test))]
     reveal: "Révéler",
 };
 
@@ -503,13 +510,26 @@ fn dialog_texts(locale: &str) -> &'static DialogTexts {
 
 /// The user's locale: `LC_ALL`, `LC_MESSAGES`, `LANG`, then the macOS setting
 /// (a server started by a desktop app has none of the variables).
-fn user_locale() -> String {
+pub fn user_locale() -> String {
     let from_environment = ["LC_ALL", "LC_MESSAGES", "LANG"]
         .iter()
         .filter_map(|variable| std::env::var(variable).ok())
         .find(|value| !value.trim().is_empty() && value != "C" && value != "POSIX");
     if let Some(locale) = from_environment {
         return locale;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetUserDefaultLocaleName(buffer: *mut u16, count: i32) -> i32;
+        }
+        let mut buffer = [0u16; 85];
+        // SAFETY: count is the writable length in UTF-16 code units.
+        let count = unsafe { GetUserDefaultLocaleName(buffer.as_mut_ptr(), buffer.len() as i32) };
+        if count > 1 {
+            return String::from_utf16_lossy(&buffer[..count as usize - 1]);
+        }
     }
     #[cfg(target_os = "macos")]
     {

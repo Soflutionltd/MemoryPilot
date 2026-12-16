@@ -29,7 +29,9 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 const GH_LIMIT: &str = "40";
 const MAX_LISTED: usize = 8;
 const SUPABASE_API: &str = "https://api.supabase.com/v1/projects";
+#[cfg(target_os = "macos")]
 const KEYCHAIN_SERVICE: &str = "MemoryPilot";
+#[cfg(target_os = "macos")]
 const SUPABASE_KEYCHAIN_ACCOUNT: &str = "supabase-access-token";
 const ENV_FILES: &[&str] = &[".env", ".env.local", ".env.production", ".env.development"];
 
