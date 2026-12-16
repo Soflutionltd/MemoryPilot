@@ -1240,7 +1240,12 @@ pub fn remote_tool_call(db: &Database, name: &str, args: &Value) -> Value {
     guarded_call(db, name, args, None)
 }
 
-pub(crate) fn guarded_call(db: &Database, name: &str, args: &Value, approve: Option<fn(&str) -> bool>) -> Value {
+#[cfg(test)]
+pub(crate) fn approved_call(db: &Database, name: &str, args: &Value) -> Value {
+    guarded_call(db, name, args, Some(|_| true))
+}
+
+fn guarded_call(db: &Database, name: &str, args: &Value, approve: Option<fn(&str) -> bool>) -> Value {
     if name == "memory_admin" {
         return handle_memory_admin(db, args, approve);
     }
@@ -3407,10 +3412,6 @@ fn handle_project_facts(db: &Database, args: &Value) -> Value {
 mod tests {
     use super::*;
 
-    fn approved_call(db: &Database, name: &str, args: &Value) -> Value {
-        guarded_call(db, name, args, Some(|_| true))
-    }
-
     #[test]
     fn protection_denies_direct_and_admin_requests_without_mutating_the_row() {
         let dir = std::env::temp_dir().join(format!("mp-approval-{}", std::process::id()));
@@ -3563,7 +3564,7 @@ mod tests {
             .unwrap();
         let call = |client: &str, tool: &str, args: Value| {
             let meta = json!({"_meta":{"com.soflution.mcphub/session":{"client":client}}});
-            crate::caller::calling(&meta, || handle_tool_call(&db, tool, &args))
+            crate::caller::calling(&meta, || approved_call(&db, tool, &args))
         };
         let publish = |client: &str, task: &str, revision: u64, goal: &str, archive: bool| {
             call(

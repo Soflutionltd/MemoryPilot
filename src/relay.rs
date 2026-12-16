@@ -383,7 +383,7 @@ mod tests {
             assert_eq!(received["working_context"][0]["content"] == "local draft", include_note);
             assert!(merged["content"][0]["text"].as_str().unwrap().len() <= 8192);
         }
-        crate::tools::guarded_call(&db, "clear_working", &json!({"notebook":notebook,"all":true}), Some(|_|true));
+        crate::tools::approved_call(&db, "clear_working", &json!({"notebook":notebook,"all":true}));
         drop(db);
         std::fs::remove_dir_all(dir).expect("remove test database");
     }
