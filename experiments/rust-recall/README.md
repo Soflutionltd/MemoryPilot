@@ -158,3 +158,37 @@ Repeat that procedure with `scenarios reserved` for the final 24
 questions, written after freezing the retrieval binary. Each set has
 12 answerable questions and 12 missing facts. They test new questions
 on known documents. Do not pool these results with the development set.
+
+## Relations within a note
+
+The ranked lane checks the direction of explicit actions, basic negation,
+the requested value type, and co-occurrence of names and numbers within
+coordinated clauses. Currency queries with a numeric constraint can exclude
+a different transaction before reranking. For direct containment questions
+the verifier follows explicit, unambiguous edges within the selected note,
+keeping the supporting text. It rejects cycles and conflicting destinations.
+This is a bounded bilingual heuristic. It does not join different users,
+projects or documents, resolve arbitrary pronouns, or prove entailment.
+Terms outside the supported grammar can still cause incorrect answers
+and false refusals.
+
+Reproduce each comparison in a separate empty directory with the local
+models and segment inputs described above. Use the same index contents
+for the baseline (5297d51) and the candidate. Keep reference answers out
+of both retrieval processes.
+
+* Run `scenarios known`, encode the 160 notes, then use
+  `scenarios fresh-distinct` and the million-entry neural build for the
+  358 previous questions in one workload. The earlier smaller indexes
+  have a different background, so compare only paired runs.
+* Run `scenarios relations`, encode the 152 notes, then use
+  `scenarios relations-distinct` and the same neural build for 16 new
+  documents and 32 paired questions. Pipe each ranked log into both
+  `score` and `passages relations`. A document hit alone need not contain
+  the required excerpt. These are regression fixtures after publication.
+* The initial paired run exposed missing evidence across sentences.
+  After changing the verifier, use a separate `scenarios relations-blind`
+  directory with the identical relations index for 16 more independent
+  questions on those same notes. Use `score` and `passages relations-blind`.
+  Distinguish eight answerable cases from eight unsupported requests.
+  This small check cannot certify general accuracy.

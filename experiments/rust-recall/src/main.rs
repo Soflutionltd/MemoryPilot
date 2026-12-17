@@ -13,6 +13,7 @@ mod fixture;
 mod neural;
 mod pair;
 mod proof;
+mod relations;
 mod semantic;
 mod sparse;
 mod timeline;
@@ -445,7 +446,7 @@ impl Engine {
                 / unique.len().max(1) as f32;
             let literal = body.to_lowercase().contains(&normalized);
             let temporal = if reranker.is_some() {
-                if !timeline::compatible(&tokens, &words) {
+                if !timeline::compatible(&tokens, &words) || !relations::compatible(&tokens, body) {
                     continue;
                 }
                 overlap.add(id, &words);

@@ -22,8 +22,13 @@ fn passage<'a>(text: &'a str, span: &Span) -> Option<&'a str> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let pairs: Vec<(String, String, String, String)> =
-        serde_json::from_str(include_str!("../fixtures/fresh.json"))?;
+    let mode = std::env::args().nth(1);
+    let fixture = match mode.as_deref() {
+        None => include_str!("../fixtures/fresh.json"),
+        Some("relations" | "relations-blind") => include_str!("../fixtures/relations.json"),
+        _ => return Err("unknown passage workload".into()),
+    };
+    let pairs: Vec<(String, String, String, String)> = serde_json::from_str(fixture)?;
     let queries: Vec<String> = serde_json::from_slice(&std::fs::read("workload1000000.json")?)?;
     let notes = std::fs::read_to_string("notes")?;
     let notes: Vec<_> = notes.lines().collect();
@@ -32,7 +37,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .checked_sub(pairs.len())
         .ok_or("missing notes")?;
     let followup: Vec<(String, Option<String>)> =
-        serde_json::from_str(include_str!("../fixtures/followup.json"))?;
+        serde_json::from_str(if mode.as_deref() == Some("relations-blind") {
+            include_str!("../fixtures/relations-blind.json")
+        } else {
+            include_str!("../fixtures/followup.json")
+        })?;
     let reserved: Vec<(String, Option<String>)> =
         serde_json::from_str(include_str!("../fixtures/reserved.json"))?;
     let followup = if queries.iter().eq(reserved.iter().map(|row| &row.0)) {

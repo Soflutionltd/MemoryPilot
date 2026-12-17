@@ -1,0 +1,98 @@
+[
+  [
+    "Pour le concert de Rochebrise, Maéline a prêté son violon à Soléane. En échange, Soléane lui a confié sa housse rigide jusqu’au dimanche suivant.",
+    "Qui a reçu le violon de Maéline pour le concert de Rochebrise ?",
+    "Qui a fabriqué le violon que Maéline a prêté pour le concert ?",
+    "à Soléane"
+  ],
+  [
+    "Le 12 février 2025, Aurélis a quitté la présidence du jardin partagé de Valmousse. Sa secrétaire, Coralise, a repris cette fonction dès le lendemain.",
+    "Qui présidait le jardin partagé de Valmousse le 14 février 2025 ?",
+    "Qui a remplacé Coralise au secrétariat du jardin partagé après le départ d’Aurélis ?",
+    "Coralise, a repris cette fonction"
+  ],
+  [
+    "Les clés de la maison de campagne de Floriane sont confiées à Éloïse. Pour les récupérer en semaine, il faut passer à la librairie où cette dernière travaille.",
+    "Où puis-je retrouver en semaine la personne qui garde les clés de Floriane ?",
+    "À quelle heure ferme la librairie où je dois récupérer les clés de Floriane ?",
+    "à la librairie"
+  ],
+  [
+    "La randonnée de Brumelande était prévue au départ du pont des Saules. Après la crue, le guide Timorin a déplacé le rendez-vous devant la chapelle sans modifier l’heure de départ.",
+    "Quel était le point de rassemblement de Brumelande avant la crue ?",
+    "À quelle heure Timorin attend-il les marcheurs devant la chapelle ?",
+    "au départ du pont des Saules"
+  ],
+  [
+    "Dans le projet Azurienne, le service de facturation transmet les événements au collecteur Boréalys. Celui-ci les conserve dans une file avant de prévenir le service comptable.",
+    "Quel composant d’Azurienne avertit le service comptable après avoir mis les événements en attente ?",
+    "Quel protocole Azurienne utilise-t-il pour envoyer les événements de facturation à Boréalys ?",
+    "au collecteur Boréalys"
+  ],
+  [
+    "Jusqu’au 30 juin 2025 inclus, les archives de Nacrelis étaient stockées dans la région Est. À compter du 1er juillet, tous les nouveaux dépôts sont dirigés vers la région Ouest. Les anciennes archives n’ont pas été déplacées.",
+    "Dans quelle région se trouve encore une archive Nacrelis déposée le 20 juin 2025 ?",
+    "Quelle capacité de stockage reste disponible dans la région Est de Nacrelis ?",
+    "dans la région Est"
+  ],
+  [
+    "Pour Verdelune, l’équipe de validation produit un manifeste signé. L’équipe de publication doit contrôler cette signature avant de transférer le paquet vers le dépôt public.",
+    "Quelle équipe vérifie le manifeste de Verdelune avant la mise à disposition du paquet ?",
+    "Quel algorithme l’équipe de validation emploie-t-elle pour signer le manifeste de Verdelune ?",
+    "L’équipe de publication"
+  ],
+  [
+    "Le processus Argenval lit les données de la réplique Liseron et écrit les résultats dans le registre Ombrelac. En cas d’indisponibilité de Liseron, Argenval suspend les calculs sans modifier le registre.",
+    "Quel registre reste intact lorsque la source de lecture d’Argenval devient indisponible ?",
+    "Au bout de combien de secondes Argenval reprend-il ses calculs après le retour de Liseron ?",
+    "le registre Ombrelac"
+  ],
+  [
+    "For the Wintermere trip, Elswyn booked the train tickets while Maribel reserved the rooms. The hotel sent its confirmation to the person who arranged the accommodation.",
+    "Who received the hotel confirmation for the Wintermere trip?",
+    "Which hotel did Maribel book for the Wintermere trip?",
+    "Maribel reserved the rooms"
+  ],
+  [
+    "The Oakenshade swimming lessons moved from the indoor pool to the outdoor pool on 15 May 2025. On 2 June 2025 they returned indoors because the outdoor filtration system needed repairs.",
+    "Where did the Oakenshade swimming lessons take place on 25 May 2025?",
+    "Who repaired the outdoor filtration system at Oakenshade in June 2025?",
+    "to the outdoor pool"
+  ],
+  [
+    "Perrinelle gave her neighbour Tavian a spare greenhouse key. Tavian keeps it inside a ceramic jar beside the kitchen window, separate from his own house keys.",
+    "What container holds the greenhouse key that Perrinelle gave away?",
+    "What colour is the ceramic jar containing Perrinelle’s greenhouse key?",
+    "a ceramic jar"
+  ],
+  [
+    "At the Silverfen charity auction, the landscape painting was donated by Roswyn and purchased by Edric. The auction proceeds went to the village reading room.",
+    "Who acquired the landscape painting that Roswyn donated at Silverfen?",
+    "How much did Edric pay for the landscape painting at Silverfen?",
+    "purchased by Edric"
+  ],
+  [
+    "The Emberquill gateway passes incoming requests to the Briarlink queue. A separate worker called Mistforge reads from that queue and writes completed records to the archive.",
+    "Which component consumes the requests that Emberquill sends to Briarlink?",
+    "How many Mistforge workers are assigned to the Briarlink queue?",
+    "Mistforge reads from that queue"
+  ],
+  [
+    "Before 8 September 2024, Lumenridge generated reports from the live database. On that date it switched to a nightly snapshot created by the Willowgrid scheduler. The original database remains the source for interactive dashboards.",
+    "Which source did Lumenridge use for reports on 10 September 2024?",
+    "At what time each night does Willowgrid produce the snapshot for Lumenridge?",
+    "a nightly snapshot"
+  ],
+  [
+    "The Thornvale deployment controller asks Glassbrook to validate the release manifest. If validation fails, Thornvale leaves the currently running version untouched and sends the failure report to Nightjar.",
+    "Which service receives the report when Glassbrook rejects a Thornvale release?",
+    "Which version was running when Glassbrook last rejected a Thornvale release?",
+    "to Nightjar"
+  ],
+  [
+    "In the Hollowcrest pipeline, the decoder converts compressed packets into plain records. The deduplication stage then removes repeated records before handing the remainder to the search indexer.",
+    "What happens to duplicate records after decompression and before indexing in Hollowcrest?",
+    "Which compression algorithm does the Hollowcrest decoder support?",
+    "The deduplication stage then removes repeated records"
+  ]
+]

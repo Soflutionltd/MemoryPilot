@@ -344,7 +344,46 @@ pub fn locate_query(query: &str, q: &[String], body: &str) -> Option<Support> {
     } else {
         requested(q)
     };
-    locate_kind(kind, q, body)
+    use crate::relations::{self, Path};
+    if kind == Kind::Place && !contains_missing(&body.to_lowercase()) {
+        match relations::containment(query, body) {
+            Path::Linked(start, end) => return Some(Support { start, end, kind }),
+            Path::Ambiguous => return None,
+            Path::Absent => {}
+        }
+    }
+    if kind == Kind::Person {
+        let mut start = 0;
+        for sentence in body.split_inclusive(['.', ';', '\n']) {
+            if !contains_missing(&sentence.to_lowercase()) && relations::transfer(q, sentence) {
+                return Some(Support {
+                    start,
+                    end: start + sentence.len(),
+                    kind: Kind::Recipient,
+                });
+            }
+            start += sentence.len();
+        }
+    }
+    let mut support = locate_kind(kind, q, body)?;
+    if matches!(kind, Kind::Passage | Kind::Attribute)
+        && !contains_missing(&body.to_lowercase())
+        && relations::bridge(q, body)
+    {
+        support.start = 0;
+        support.end = body.len();
+    }
+    let scalar = matches!(
+        kind,
+        Kind::Price | Kind::Quantity | Kind::Duration | Kind::Time
+    );
+    relations::supported(
+        q,
+        &body[support.start..support.end],
+        scalar,
+        kind == Kind::Person,
+    )
+    .then_some(support)
 }
 
 #[cfg(test)]
