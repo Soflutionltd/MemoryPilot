@@ -58,12 +58,12 @@ fn main() {
     db::require_explicit_maintenance();
     protocol::install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().any(|arg| arg == "--isolated-stdio") {
+    if args.iter().any(|arg| arg == "--isolated-stdio" || arg == "--isolated-review") {
         if args.len() != 2 {
             eprintln!("Private stdio cannot be combined with other options");
             std::process::exit(2);
         }
-        if let Err(message) = isolated::run() {
+        if let Err(message) = isolated::run(args[1] == "--isolated-review") {
             eprintln!("Private stdio: {message}");
             std::process::exit(1);
         }
