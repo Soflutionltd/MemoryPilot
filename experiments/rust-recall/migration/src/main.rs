@@ -116,7 +116,7 @@ fn run() -> Result<()> {
     store.seal(&entries)?;
     drop(store);
     let bytes = file.metadata()?.len();
-    let store = Transfer::from_file(file, &key)?;
+    let store = Transfer::from_file(file.try_clone()?, &key)?;
     let reopened = store.manifest()?;
     if reopened != entries {
         return Err("Manifest mismatch".into());
@@ -168,9 +168,10 @@ fn run() -> Result<()> {
         lookups[format!("{name}.{field}")] =
             serde_json::json!({"keys":index.keys().count(),"checked_rows":checked});
     }
+    let access = verify_access(store, file, &key, &snapshots[0])?;
     println!(
         "{}",
-        serde_json::json!({"lookups":lookups,"verified":counts,"encrypted_bytes":bytes})
+        serde_json::json!({"access":access,"lookups":lookups,"verified":counts,"encrypted_bytes":bytes})
     );
     Ok(())
 }
@@ -183,6 +184,117 @@ fn main() {
         }
         std::process::exit(1)
     }
+}
+
+fn verify_access(
+    store: Transfer,
+    file: std::fs::File,
+    key: &[u8; 32],
+    db: &Connection,
+) -> Result<serde_json::Value> {
+    use memorypilot_transfer::vault::{Change, Scope, Vault};
+    use std::collections::{BTreeMap, BTreeSet};
+    let mut expected = BTreeMap::<Scope, BTreeSet<String>>::new();
+    for table in ["memories", "memories_archive"] {
+        let mut stmt=db.prepare(&format!("SELECT project,id FROM {table} WHERE lower(trim(kind)) NOT IN ('secret','credential') AND (expires_at IS NULL OR julianday(expires_at)>julianday('now')) AND trim(content) NOT LIKE '🔒%'"))?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let project = row
+                .get::<_, Option<String>>(0)?
+                .map_or(Scope::Global, Scope::Project);
+            expected.entry(project).or_default().insert(row.get(1)?);
+        }
+    }
+    let mut vault = Vault::provision(store, "owner")?;
+    let reader_key = vault.connect("reader")?;
+    let writer_key = vault.connect("writer")?;
+    let summary_key = vault.connect("summary")?;
+    if vault.session("owner", "unknown", &reader_key).is_ok() {
+        return Err("Unregistered app accepted".into());
+    }
+    let mut checked = 0;
+    let mut revisions = 0;
+    let mut visible_links = 0;
+    for (project, ids) in &expected {
+        vault.grant("reader", project.clone(), Some(false))?;
+        vault.grant("summary", project.clone(), Some(false))?;
+        if vault.session("owner", "summary", &reader_key).is_ok() {
+            return Err("App impersonation accepted".into());
+        }
+        if vault.session("stranger", "reader", &reader_key).is_ok() {
+            return Err("Wrong user accepted".into());
+        }
+        {
+            let session = vault.session("owner", "reader", &reader_key)?;
+            let visible = session
+                .list(false)
+                .chain(session.list(true))
+                .map(|m| m.id.clone())
+                .collect::<BTreeSet<_>>();
+            if &visible != ids {
+                return Err("Access mismatch".into());
+            }
+            for m in session.list(false) {
+                revisions += session.revisions(&m.id).ok_or("Missing revisions")?.len();
+                visible_links += session.related(&m.id).len();
+                if session
+                    .related(&m.id)
+                    .iter()
+                    .any(|other| !ids.contains(&other.id) || other.archived)
+                {
+                    return Err("Out-of-scope relationship".into());
+                }
+            }
+            checked += ids.len();
+        }
+        vault.grant("reader", project.clone(), None)?;
+        if vault.session("owner", "reader", &reader_key).is_ok() {
+            return Err("Revocation failed".into());
+        }
+    }
+    let scope = Scope::Project("rehearsal-private".into());
+    if expected.contains_key(&scope) {
+        return Err("Test scope collision".into());
+    }
+    vault.grant("writer", scope.clone(), Some(true))?;
+    let (id, note_id) = {
+        let mut session = vault.session("owner", "writer", &writer_key)?;
+        let id = session.add(scope, "note", "first")?;
+        session.change(&id, 1, Change::Replace("second"))?;
+        session.change(&id, 2, Change::Archive)?;
+        let note=session.notes(&serde_json::json!({"action":"create","project":"rehearsal-private","title":"Sample","body":"local only"}))?;
+        (id, note["id"].clone())
+    };
+    let request = serde_json::json!({"action":"read","id":note_id});
+    drop(vault);
+    let mut vault = Vault::open(Transfer::from_file(file.try_clone()?, key)?, "owner")?;
+    {
+        let mut summary = vault.session("owner", "summary", &summary_key)?;
+        if summary.notes(&request).is_ok()
+            || summary.get(&id).is_some()
+            || summary.list(false).count() + summary.list(true).count() != checked
+        {
+            return Err("Summary scope mismatch".into());
+        }
+    }
+    vault
+        .session("owner", "writer", &writer_key)?
+        .change(&id, 3, Change::Restore)?;
+    drop(vault);
+    let mut vault = Vault::open(Transfer::from_file(file, key)?, "owner")?;
+    let mut writer = vault.session("owner", "writer", &writer_key)?;
+    if writer.notes(&request)?["body"] != "local only"
+        || writer.list(false).count() != 1
+        || writer
+            .get(&id)
+            .is_none_or(|m| m.archived || m.content != "second")
+        || writer.revisions(&id).map(<[_]>::len) != Some(4)
+    {
+        return Err("Recovery mismatch".into());
+    }
+    Ok(
+        serde_json::json!({"scopes":expected.len(),"records":checked,"reopens":2,"versions":revisions,"links":visible_links}),
+    )
 }
 
 #[cfg(test)]

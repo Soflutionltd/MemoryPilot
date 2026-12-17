@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use std::fs::File;
 use zeroize::Zeroizing;
 mod lookup;
+pub mod vault;
 pub use lookup::Lookup;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const BLOCKS: TableDefinition<u64, &[u8]> = TableDefinition::new("memorypilot-transfer-v1");
@@ -53,20 +54,8 @@ impl Transfer {
         })
     }
     fn put<T: Serialize + ?Sized>(&self, id: u64, value: &T) -> Result<()> {
-        let raw = Zeroizing::new(bincode::serialize(value)?);
-        let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
-        let sealed = self
-            .key
-            .encrypt(
-                &nonce,
-                Payload {
-                    msg: &raw,
-                    aad: &aad(id),
-                },
-            )
-            .map_err(|_| "Encryption failed")?;
+        let payload = self.encrypt(&aad(id), value)?;
         let tx = self.db.begin_write()?;
-        let payload = [nonce.as_slice(), sealed.as_slice()].concat();
         if tx
             .open_table(BLOCKS)?
             .insert(id, payload.as_slice())?
@@ -77,11 +66,28 @@ impl Transfer {
         tx.commit()?;
         Ok(())
     }
+    fn encrypt<T: Serialize + ?Sized>(&self, context: &[u8], value: &T) -> Result<Vec<u8>> {
+        let raw = Zeroizing::new(bincode::serialize(value)?);
+        let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+        let sealed = self
+            .key
+            .encrypt(
+                &nonce,
+                Payload {
+                    msg: &raw,
+                    aad: context,
+                },
+            )
+            .map_err(|_| "Encryption failed")?;
+        Ok([nonce.as_slice(), sealed.as_slice()].concat())
+    }
     fn read<T: serde::de::DeserializeOwned>(&self, id: u64) -> Result<T> {
         let tx = self.db.begin_read()?;
         let table = tx.open_table(BLOCKS)?;
         let value = table.get(id)?.ok_or("Missing block")?;
-        let bytes = value.value();
+        self.decrypt(&aad(id), value.value())
+    }
+    fn decrypt<T: serde::de::DeserializeOwned>(&self, context: &[u8], bytes: &[u8]) -> Result<T> {
         if bytes.len() < 40 {
             return Err("Truncated block".into());
         }
@@ -91,7 +97,7 @@ impl Transfer {
                     XNonce::from_slice(&bytes[..24]),
                     Payload {
                         msg: &bytes[24..],
-                        aad: &aad(id),
+                        aad: context,
                     },
                 )
                 .map_err(|_| "Invalid authentication tag")?,
@@ -253,4 +259,8 @@ mod tests {
         drop(store);
         std::fs::remove_file(path).unwrap();
     }
+}
+
+pub mod secrets {
+    include!("../../../../crates/memorypilot-core/src/secrets/filter.rs");
 }

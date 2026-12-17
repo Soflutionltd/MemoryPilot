@@ -1,0 +1,638 @@
+//! An owner-only launcher holds the key and authenticates the application.
+//! Never obtain identity, grants or vault handles from MCP request metadata.
+use super::*;
+mod notes;
+use redb::ReadableTable;
+use std::collections::{BTreeMap, BTreeSet};
+const LOG: TableDefinition<u64, &[u8]> = TableDefinition::new("mp-vault-v1");
+const HEAD: u64 = u64::MAX;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Scope {
+    Global,
+    Project(String),
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Memory {
+    pub id: String,
+    pub scope: Scope,
+    pub kind: String,
+    pub content: String,
+    pub revision: u64,
+    pub archived: bool,
+    pub status: Option<String>,
+    pub superseded: bool,
+}
+#[derive(Serialize, Deserialize)]
+enum Event {
+    Note(String),
+    Register {
+        app: String,
+        digest: [u8; 32],
+    },
+    Owner(String),
+    Access {
+        app: String,
+        scope: Scope,
+        write: Option<bool>,
+    },
+    Change {
+        app: String,
+        record: Memory,
+    },
+}
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    previous: [u8; 32],
+    event: Event,
+}
+#[derive(Default)]
+struct State {
+    notes: Vec<String>,
+    owner: String,
+    credentials: BTreeMap<String, [u8; 32]>,
+    access: BTreeMap<String, BTreeMap<Scope, bool>>,
+    records: BTreeMap<String, Vec<Memory>>,
+    reserved: BTreeSet<String>,
+    expiry: BTreeMap<String, chrono::DateTime<chrono::Utc>>,
+    edges: BTreeMap<String, BTreeSet<String>>,
+}
+pub struct Vault {
+    base: Transfer,
+    binding: [u8; 32],
+    head: (u64, [u8; 32]),
+    state: State,
+}
+/// Opaque per-connection capability. Not serializable, never passed in tool arguments.
+pub struct Application(Zeroizing<[u8; 32]>);
+pub struct Session<'a> {
+    vault: &'a mut Vault,
+    app: String,
+}
+fn valid(s: &str) -> bool {
+    !s.is_empty() && s.trim() == s && s.len() <= 1024 && !s.chars().any(char::is_control)
+}
+fn permitted(scope: &Scope) -> bool {
+    match scope {
+        Scope::Project(name) => valid(name),
+        Scope::Global => true,
+    }
+}
+fn clean(content: &str) -> String {
+    secrets::redact_with(content, &secrets::KnownSecrets::default()).into_owned()
+}
+fn restricted(kind: &str, text: &str) -> bool {
+    matches!(
+        kind.trim().to_ascii_lowercase().as_str(),
+        "credential" | "secret"
+    ) || text.trim_start().starts_with("🔒")
+}
+fn column(relation: &Relation, name: &str) -> Result<usize> {
+    relation
+        .fields
+        .iter()
+        .position(|v| v == name)
+        .ok_or("Missing field".into())
+}
+fn text(cell: &Cell) -> Result<&str> {
+    match cell {
+        Cell::Text(bytes) => Ok(std::str::from_utf8(bytes)?),
+        _ => Err("Expected text".into()),
+    }
+}
+fn scope(cell: &Cell) -> Result<Scope> {
+    match cell {
+        Cell::Null => Ok(Scope::Global),
+        _ => Ok(Scope::Project(text(cell)?.into())),
+    }
+}
+fn context(binding: &[u8; 32], seq: u64) -> Vec<u8> {
+    [b"mp-journal-v1".as_slice(), binding, &seq.to_le_bytes()].concat()
+}
+impl State {
+    fn apply(&mut self, event: Event) {
+        match event {
+            Event::Note(note) => self.notes.push(note),
+            Event::Register { app, digest } => {
+                self.credentials.insert(app, digest);
+            }
+            Event::Owner(owner) => self.owner = owner,
+            Event::Access { app, scope, write } => {
+                let grants = self.access.entry(app).or_default();
+                if let Some(flag) = write {
+                    grants.insert(scope, flag);
+                } else {
+                    grants.remove(&scope);
+                }
+            }
+            Event::Change { record, .. } => {
+                self.reserved.insert(record.id.clone());
+                self.records
+                    .entry(record.id.clone())
+                    .or_default()
+                    .push(record);
+            }
+        }
+    }
+    fn live(&self, id: &str) -> bool {
+        self.expiry.get(id).is_none_or(|t| {
+            *t > chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+        })
+    }
+    fn links(&mut self, base: &Transfer, relation: &Relation) -> Result<()> {
+        let from = column(relation, "source_id")?;
+        let to = column(relation, "target_id")?;
+        let start = column(relation, "valid_from")?;
+        let end = column(relation, "valid_to")?;
+        base.visit(relation, |row| {
+            if row[start] == Cell::Null && row[end] == Cell::Null {
+                self.edges
+                    .entry(text(&row[from])?.into())
+                    .or_default()
+                    .insert(text(&row[to])?.into());
+            }
+            Ok(())
+        })
+    }
+    fn history(&mut self, base: &Transfer, relation: &Relation) -> Result<()> {
+        let id = column(relation, "memory_id")?;
+        let seq = column(relation, "seq")?;
+        let project = column(relation, "project")?;
+        let kind = column(relation, "kind")?;
+        let body = column(relation, "content")?;
+        let status = column(relation, "status")?;
+        let successor = column(relation, "successor")?;
+        let mut old = BTreeMap::<String, Vec<Memory>>::new();
+        base.visit(relation, |row| {
+            let key = text(&row[id])?;
+            let Some(current) = self.records.get(key).and_then(|v| v.last()) else {
+                return Ok(());
+            };
+            let kind = text(&row[kind])?;
+            let content = text(&row[body])?;
+            if current.scope != scope(&row[project])? || restricted(kind, content) {
+                return Ok(());
+            }
+            let Cell::Int(number) = row[seq] else {
+                return Err("Invalid sequence".into());
+            };
+            old.entry(key.to_string()).or_default().push(Memory {
+                id: key.into(),
+                scope: current.scope.clone(),
+                revision: number.try_into()?,
+                kind: kind.into(),
+                content: clean(content),
+                archived: false,
+                status: if row[status] == Cell::Null {
+                    None
+                } else {
+                    Some(text(&row[status])?.into())
+                },
+                superseded: row[successor] != Cell::Null,
+            });
+            Ok(())
+        })?;
+        for (id, mut versions) in old {
+            versions.sort_by_key(|v| v.revision);
+            let current = self.records.get_mut(&id).ok_or("Missing current memory")?;
+            let last = versions.last().ok_or("Empty history")?;
+            current[0].revision = last.revision;
+            if last != &current[0] {
+                current[0].revision = last.revision.checked_add(1).ok_or("Revision overflow")?;
+                versions.append(current);
+            }
+            *current = versions;
+        }
+        Ok(())
+    }
+    fn load(&mut self, base: &Transfer, relation: &Relation) -> Result<()> {
+        let metadata = column(relation, "metadata")?;
+        let archived = relation.name == "0.memories_archive";
+        let [id, project, kind, content, expires] =
+            ["id", "project", "kind", "content", "expires_at"].map(|v| column(relation, v));
+        let (id, project, kind, content, expires) = (id?, project?, kind?, content?, expires?);
+        base.visit(relation, |row| {
+            let id = text(&row[id])?.to_owned();
+            if !self.reserved.insert(id.clone()) {
+                return Err("Duplicate memory key".into());
+            }
+            let kind = text(&row[kind])?;
+            let content = text(&row[content])?;
+
+            if let Cell::Text(stamp) = &row[expires] {
+                let date = chrono::DateTime::parse_from_rfc3339(std::str::from_utf8(stamp)?)?;
+                self.expiry.insert(id.clone(), date.to_utc());
+            } else if row[expires] != Cell::Null {
+                return Err("Invalid expiration type".into());
+            }
+            if restricted(kind, content) {
+                return Ok(());
+            }
+            let scope = scope(&row[project])?;
+            if !permitted(&scope) || !valid(&id) {
+                return Ok(());
+            }
+            let meta = if row[metadata] == Cell::Null {
+                serde_json::Value::Null
+            } else {
+                serde_json::from_str(text(&row[metadata])?)?
+            };
+            self.records.insert(
+                id.clone(),
+                vec![Memory {
+                    id,
+                    scope,
+                    kind: kind.into(),
+                    content: clean(content),
+                    status: meta["status"].as_str().map(String::from),
+                    superseded: !meta["superseded_by"].is_null(),
+                    revision: 1,
+                    archived,
+                }],
+            );
+            Ok(())
+        })
+    }
+}
+impl Vault {
+    fn prepare(base: Transfer) -> Result<Self> {
+        let manifest = base.manifest()?;
+        let binding = Sha256::digest(bincode::serialize(&manifest)?).into();
+        let mut state = State::default();
+        for relation in &manifest {
+            if relation.name == "0.notebook_versions" {
+                state.load_notes(&base, relation)?;
+            }
+            if matches!(relation.name.as_str(), "0.memories" | "0.memories_archive") {
+                state.load(&base, relation)?;
+            } else if relation.name == "0.memory_links" {
+                state.links(&base, relation)?;
+            }
+        }
+        if let Some(history) = manifest.iter().find(|r| r.name == "0.memory_revisions") {
+            state.history(&base, history)?
+        }
+        Ok(Self {
+            base,
+            binding,
+            head: (0, [0; 32]),
+            state,
+        })
+    }
+    /// Provision exactly once, by the trusted local owner.
+    pub fn provision(base: Transfer, owner: &str) -> Result<Self> {
+        if !valid(owner) {
+            return Err("Invalid principal".into());
+        }
+        let mut vault = Self::prepare(base)?;
+        vault.append(Event::Owner(owner.into()))?;
+        Ok(vault)
+    }
+    fn append(&mut self, event: Event) -> Result<()> {
+        let seq = self.head.0;
+        let entry = Entry {
+            previous: self.head.1,
+            event,
+        };
+        let raw = self.base.encrypt(&context(&self.binding, seq), &entry)?;
+        let next = (
+            seq.checked_add(1).ok_or("Full journal")?,
+            <[u8; 32]>::from(Sha256::digest(&raw)),
+        );
+        let head = self.base.encrypt(&context(&self.binding, HEAD), &next)?;
+        let tx = self.base.db.begin_write()?;
+        {
+            let mut table = tx.open_table(LOG)?;
+            if table.len()? != seq + u64::from(seq > 0) {
+                return Err("Unexpected log length".into());
+            }
+            if seq > 0 {
+                let stored = table.get(HEAD)?.ok_or("Missing journal head")?;
+                let current: (u64, [u8; 32]) = self
+                    .base
+                    .decrypt(&context(&self.binding, HEAD), stored.value())?;
+                if current != self.head {
+                    return Err("Stale journal".into());
+                }
+            }
+            if table.insert(seq, raw.as_slice())?.is_some() {
+                return Err("Duplicate event".into());
+            }
+            table.insert(HEAD, head.as_slice())?;
+        }
+        tx.commit()?;
+        self.head = next;
+        self.state.apply(entry.event);
+        Ok(())
+    }
+    pub fn open(base: Transfer, owner: &str) -> Result<Self> {
+        let mut vault = Self::prepare(base)?;
+        {
+            let tx = vault.base.db.begin_read()?;
+            let table = tx.open_table(LOG)?;
+            let raw = table.get(HEAD)?.ok_or("Missing journal head")?;
+            let head: (u64, [u8; 32]) = vault
+                .base
+                .decrypt(&context(&vault.binding, HEAD), raw.value())?;
+            if head.0 == 0 || head.0 != table.len()?.saturating_sub(1) {
+                return Err("Incomplete journal".into());
+            }
+            for seq in 0..head.0 {
+                let bytes = table.get(seq)?.ok_or("Missing event")?;
+                let entry: Entry = vault
+                    .base
+                    .decrypt(&context(&vault.binding, seq), bytes.value())?;
+                if entry.previous != vault.head.1
+                    || (seq == 0) != matches!(entry.event, Event::Owner(_))
+                {
+                    return Err("Invalid event chain".into());
+                }
+                if let Event::Owner(name) = &entry.event {
+                    if name != owner {
+                        return Err("Access denied".into());
+                    }
+                }
+                vault.head = (seq + 1, Sha256::digest(bytes.value()).into());
+                vault.state.apply(entry.event);
+            }
+            if head != vault.head {
+                return Err("Invalid journal head".into());
+            }
+        }
+        Ok(vault)
+    }
+    /// The host must authenticate the peer before issuing a capability.
+    /// Rotation invalidates the previous connection, including after a reopen.
+    pub fn connect(&mut self, app: &str) -> Result<Application> {
+        use chacha20poly1305::aead::rand_core::RngCore;
+        if !valid(app) {
+            return Err("Invalid principal".into());
+        }
+        let mut secret = Zeroizing::new([0; 32]);
+        OsRng
+            .try_fill_bytes(&mut *secret)
+            .map_err(|_| "Entropy unavailable")?;
+        self.append(Event::Register {
+            app: app.into(),
+            digest: Sha256::digest(secret.as_slice()).into(),
+        })?;
+        Ok(Application(secret))
+    }
+    /// Only available to the host. None revokes, Some(false) grants read only.
+    pub fn grant(&mut self, app: &str, scope: Scope, write: Option<bool>) -> Result<()> {
+        if !valid(app) || !permitted(&scope) {
+            return Err("Invalid grant".into());
+        }
+        self.append(Event::Access {
+            app: app.into(),
+            scope,
+            write,
+        })
+    }
+    pub fn session(
+        &mut self,
+        owner: &str,
+        app: &str,
+        capability: &Application,
+    ) -> Result<Session<'_>> {
+        use subtle::ConstantTimeEq;
+        let digest: [u8; 32] = Sha256::digest(capability.0.as_slice()).into();
+        if !self
+            .state
+            .credentials
+            .get(app)
+            .is_some_and(|expected| bool::from(expected.ct_eq(&digest)))
+        {
+            return Err("Access denied".into());
+        }
+
+        if owner != self.state.owner || !self.state.access.get(app).is_some_and(|s| !s.is_empty()) {
+            return Err("Access denied".into());
+        }
+        Ok(Session {
+            vault: self,
+            app: app.into(),
+        })
+    }
+}
+impl Session<'_> {
+    fn allowed(&self, scope: &Scope, write: bool) -> bool {
+        self.vault
+            .state
+            .access
+            .get(&self.app)
+            .and_then(|a| a.get(scope))
+            .is_some_and(|&can_write| !write || can_write)
+    }
+    pub fn list(&self, archived: bool) -> impl Iterator<Item = &Memory> {
+        self.vault
+            .state
+            .records
+            .values()
+            .filter_map(|v| v.last())
+            .filter(move |m| {
+                m.archived == archived
+                    && self.vault.state.live(&m.id)
+                    && self.allowed(&m.scope, false)
+            })
+    }
+    pub fn get(&self, id: &str) -> Option<&Memory> {
+        self.vault
+            .state
+            .records
+            .get(id)?
+            .last()
+            .filter(|m| self.vault.state.live(id) && self.allowed(&m.scope, false))
+    }
+    /// Return only edges with two visible active endpoints, never raw IDs.
+    pub fn related(&self, id: &str) -> Vec<&Memory> {
+        if self.get(id).is_none_or(|m| !m.reliable()) {
+            return Vec::new();
+        }
+        self.vault
+            .state
+            .edges
+            .get(id)
+            .into_iter()
+            .flatten()
+            .filter_map(|other| self.get(other))
+            .filter(|m| m.reliable())
+            .collect()
+    }
+    pub fn revisions(&self, id: &str) -> Option<&[Memory]> {
+        self.get(id)?;
+        Some(self.vault.state.records.get(id)?.as_slice())
+    }
+    fn save(&mut self, record: Memory) -> Result<()> {
+        if !self.allowed(&record.scope, true)
+            || record.content.trim().is_empty()
+            || record.content.len() > 65536
+            || restricted(&record.kind, &record.content)
+            || clean(&record.content) != record.content
+        {
+            return Err("Invalid or unauthorized change".into());
+        }
+        self.vault.append(Event::Change {
+            app: self.app.clone(),
+            record,
+        })
+    }
+    pub fn add(&mut self, scope: Scope, kind: &str, content: &str) -> Result<String> {
+        let id = new_id()?;
+        if !valid(kind) || self.vault.state.reserved.contains(&id) {
+            return Err("Invalid new memory".into());
+        }
+        self.save(Memory {
+            id: id.clone(),
+            scope,
+            kind: kind.into(),
+            content: content.into(),
+            revision: 1,
+            archived: false,
+            status: None,
+            superseded: false,
+        })?;
+        Ok(id)
+    }
+    pub fn change(&mut self, id: &str, revision: u64, action: Change<'_>) -> Result<()> {
+        let mut m = self.get(id).ok_or("Unavailable")?.clone();
+        if m.revision != revision {
+            return Err("Stale revision".into());
+        }
+        match action {
+            Change::Replace(value) if !m.archived => m.content = value.into(),
+            Change::Archive if !m.archived => m.archived = true,
+            Change::Restore if m.archived => m.archived = false,
+            _ => return Err("Invalid transition".into()),
+        }
+        m.revision = m.revision.checked_add(1).ok_or("Revision overflow")?;
+        self.save(m)
+    }
+}
+impl Memory {
+    pub fn reliable(&self) -> bool {
+        !self.archived && !self.superseded && self.status.as_deref().is_none_or(|s| s == "verified")
+    }
+}
+pub enum Change<'a> {
+    Replace(&'a str),
+    Archive,
+    Restore,
+}
+
+fn new_id() -> Result<String> {
+    use chacha20poly1305::aead::rand_core::RngCore;
+    let mut bytes = [0u8; 16];
+    OsRng
+        .try_fill_bytes(&mut bytes)
+        .map_err(|_| "Entropy unavailable")?;
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    let hex = format!("{:032x}", u128::from_be_bytes(bytes));
+    let id = format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    );
+    Ok(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn file(label: &str) -> Result<File> {
+        let path = std::env::temp_dir().join(format!("mp-{label}-{}", std::process::id()));
+        let f = File::create_new(&path)?;
+        std::fs::remove_file(path)?;
+        Ok(f)
+    }
+    fn base(f: &File) -> Result<Transfer> {
+        Transfer::from_file(f.try_clone()?, &[4; 32])
+    }
+    #[test]
+    fn scoped_permissions_are_durable_and_cannot_be_forged() -> Result<()> {
+        let f = file("permissions")?;
+        let source = base(&f)?;
+        source.seal(&[])?;
+        let mut vault = Vault::provision(source, "owner")?;
+        let a = Scope::Project("A".into());
+        let b = Scope::Project("B".into());
+        let writer = vault.connect("writer")?;
+        let reader = vault.connect("reader")?;
+        assert!(vault.session("owner", "writer", &writer).is_err());
+        vault.grant("writer", a.clone(), Some(true))?;
+        vault.grant("reader", b.clone(), Some(false))?;
+        assert!(vault.session("owner", "writer", &reader).is_err());
+        assert!(vault.session("other", "writer", &writer).is_err());
+        let id = {
+            let mut s = vault.session("owner", "writer", &writer)?;
+            assert!(s.add(b, "fact", "wrong project").is_err());
+            assert!(s.add(Scope::Global, "fact", "private").is_err());
+            assert!(s.add(a.clone(), "CREDENTIAL", "blocked").is_err());
+            let id = s.add(a.clone(), "fact", "original")?;
+            s.change(&id, 1, Change::Replace("edited"))?;
+            assert!(s.change(&id, 1, Change::Archive).is_err());
+            s.change(&id, 2, Change::Archive)?;
+            assert!(s.list(false).next().is_none());
+            assert!(s.change(&id, 3, Change::Replace("hidden")).is_err());
+            id
+        };
+        {
+            let session = vault.session("owner", "reader", &reader)?;
+            assert!(session.get(&id).is_none());
+            assert!(session.revisions(&id).is_none());
+            assert!(session.list(true).next().is_none());
+        }
+        vault.grant("reader", a.clone(), Some(false))?;
+        assert!(vault
+            .session("owner", "reader", &reader)?
+            .change(&id, 3, Change::Restore)
+            .is_err());
+        drop(vault);
+        assert!(Vault::open(base(&f)?, "other").is_err());
+        assert!(Vault::provision(base(&f)?, "other").is_err());
+        let mut vault = Vault::open(base(&f)?, "owner")?;
+        vault
+            .session("owner", "writer", &writer)?
+            .change(&id, 3, Change::Restore)?;
+        let history = vault.session("owner", "reader", &reader)?;
+        assert_eq!(history.revisions(&id).unwrap()[0].content, "original");
+        assert_eq!(history.get(&id).unwrap().revision, 4);
+        vault.grant("reader", a, None)?;
+        assert!(vault
+            .session("owner", "reader", &reader)?
+            .get(&id)
+            .is_none());
+        let _rotated = vault.connect("writer")?;
+        assert!(vault.session("owner", "writer", &writer).is_err());
+        Ok(())
+    }
+    #[test]
+    fn missing_or_corrupt_event_closes_vault() -> Result<()> {
+        for corrupt in [false, true] {
+            let f = file("journal")?;
+            let source = base(&f)?;
+            source.seal(&[])?;
+            let mut vault = Vault::provision(source, "owner")?;
+            vault.grant("app", Scope::Global, Some(true))?;
+            let tx = vault.base.db.begin_write()?;
+            if corrupt {
+                tx.open_table(LOG)?.insert(1, &[0u8; 64][..])?;
+            } else {
+                tx.open_table(LOG)?.remove(1)?;
+            }
+            tx.commit()?;
+            drop(vault);
+            assert!(Vault::open(base(&f)?, "owner").is_err());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "verified-search")]
+mod search;
+#[cfg(feature = "verified-search")]
+pub use search::Passage;

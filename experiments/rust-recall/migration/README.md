@@ -23,3 +23,30 @@ ported by copying rows.
 
 This is not a backup, a recovery utility or a live MCP store. No persistent
 target is produced. Do not switch a running deployment to this format.
+
+## Owner vault rehearsal
+
+The vault consumes a sealed transfer and binds an encrypted redb journal to
+its manifest. Only the trusted host may open the vault, grant access and issue
+a per-application capability. A session requires the owner, the registered
+application and the current capability. A grant names exactly one project or
+the global scope. Global access does not imply access to any project. There is
+no default grant. Session writes use revision checks and support archiving and
+restoration. The owner must use a separate random key per vault.
+
+The offline adapter compares visible identifiers with independent legacy
+queries, exercises revocation, then adds a synthetic note and memory in an
+isolated scope. It checks them after closing and reopening twice. The transfer
+itself remains immutable. No original row is edited.
+
+The optional verified-search feature applies the local verifier to a window
+of at most ten current, authorized candidates. Its test requires the same
+local model environment as the parent experiment. It does not retrieve the
+candidate window. The storage and search library can run without the legacy
+reader. Raw transfer handles and lookups must never be exposed to an agent.
+
+This experiment does not authenticate OS clients, persist keys or protect
+against rollback of a complete vault file. The shared filter recognizes
+credential patterns but does not load a user's credential fingerprints.
+A production host needs these controls, scoped conversation access, temporal
+edges, durable recovery and full tool compatibility before switching stores.
