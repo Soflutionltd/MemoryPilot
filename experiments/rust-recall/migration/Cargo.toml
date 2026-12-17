@@ -7,6 +7,11 @@ publish = false
 [workspace]
 
 [dependencies]
+dirs={version="=6.0.0",optional=true}
+yaml-rust2={version="=0.13.2",optional=true}
+toml={version="=1.2.3",optional=true}
+unicode-normalization={version="0.1.25",optional=true}
+rust-stemmers = { version = "=1.2.0", optional=true }
 rust-recall-lab = {path="..", optional=true}
 redb = { version = "=3.1.3", default-features = false }
 chacha20poly1305 = "=0.10.1"
@@ -22,7 +27,7 @@ sha2 = "=0.11.3"
 rusqlite = {version="=0.43.0",features=["bundled","backup","modern_sqlite"],optional=true}
 
 [features]
-verified-search = ["dep:rust-recall-lab"]
+verified-search = ["dep:yaml-rust2","dep:dirs","dep:toml","dep:rust-recall-lab","dep:unicode-normalization","dep:rust-stemmers"]
 legacy = ["dep:rusqlite"]
 
 [[bin]]

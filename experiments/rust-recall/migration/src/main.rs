@@ -413,6 +413,68 @@ fn verify_access(
         {
             return Err("Restored MCP protection mismatch".into());
         }
+        let mut guard = shared.lock().map_err(|_| "Vault lock")?;
+        guard.bind_v1(
+            memorypilot_transfer::vault::Scope::Global,
+            br#"{"memories":[{"content":"synthetic legacy import for rehearsal"}]}"#,
+        )?;
+        let mut invoke = |name: &str, args: Value| peer.call(&mut guard, None, name, &args);
+        let project = format!("rehearsal-{}", OsRng.next_u64());
+        invoke(
+            "register_project",
+            json!({"name":project,"path":format!("/{}",project)}),
+        )?;
+        let batch = invoke(
+            "add_memories",
+            json!({"memories":[{"content":"first rehearsal decision","project":project,"kind":"decision"},{"content":"second rehearsal record","project":project}]}),
+        )?;
+        if batch["results"].as_array().map(Vec::len) != Some(2) {
+            return Err("Restored batch mismatch".into());
+        }
+        invoke(
+            "remember_working",
+            json!({"project":project,"content":"temporary rehearsal note"}),
+        )?;
+        invoke("recall", json!({"project":project,"compact":true}))?;
+        let handoff = json!({"project":project,"task":"review","note":{"goal":"verify","next":"read"},"expected_revision":0});
+        invoke("task_handoff", handoff.clone())?;
+        if invoke("task_handoff", handoff).is_ok() {
+            return Err("Stale revision accepted".into());
+        }
+        let args = json!({"tool":"gemini","conversation_id":project,"project":project,"messages":[{"id":"one","role":"human","text":"remember this private decision forever"}]});
+        for count in [1, 0] {
+            if invoke("ingest_conversation", args.clone())?["new_messages"] != count {
+                return Err("Duplicate import".into());
+            }
+        }
+        if invoke(
+            "search_in_conversation",
+            json!({"conversation_id":format!("gemini:{project}"),"query":"decison"}),
+        )?["matches"][0]["role"]
+            != "user"
+        {
+            return Err("Restored conversation mismatch".into());
+        }
+        invoke("get_memory_health", json!({}))?;
+        invoke("compact_memories", json!({"preview":true}))?;
+        invoke("cleanup_expired", json!({}))?;
+        for count in [1, 0] {
+            if invoke("memory_admin", json!({"action":"migrate_v1"}))?["imported"] != count {
+                return Err("Legacy rehearsal failed".into());
+            }
+        }
+        let episodes = invoke("list_episodes", json!({}))?;
+        if let Some(first) = episodes["episodes"][0]["id"].as_str() {
+            let detail = invoke("get_episode", json!({"id":first}))?;
+            if detail["memories"].as_array().is_none_or(Vec::is_empty) {
+                return Err("Missing sources".into());
+            }
+        }
+        invoke(
+            "recall_episode",
+            json!({"query":"rehearsal","drill_down":true}),
+        )?;
+        invoke("pending_external", json!({}))?;
         replies[1]["result"]["tools"]
             .as_array()
             .ok_or("Missing MCP inventory")?
@@ -446,6 +508,10 @@ fn probe_search(
     let [content, question, _, _] = &cases[0];
     let mut session = vault.session("owner", "all-projects", full)?;
     let id = session.add(Scope::Project("rehearsal-evidence".into()), "fact", content)?;
+    let mut probes = vec![id.clone()];
+    for [body, _, _, _] in cases.iter().skip(1) {
+        probes.push(session.add(Scope::Project("rehearsal-evidence".into()), "fact", body)?);
+    }
     let mut times = Vec::new();
     for _ in 0..2 {
         let start = std::time::Instant::now();
@@ -455,7 +521,62 @@ fn probe_search(
             return Err("Probe evidence mismatch".into());
         }
     }
+    let after_write = std::time::Instant::now();
+    vault.connect("unrelated-connection")?;
+    let session = vault.session("owner", "all-projects", full)?;
+    if session.search(&mut cache, &engine, question, None, None, 5)?["passage"]["id"] != id {
+        return Err("Cache changed after unrelated write".into());
+    }
+    let unrelated_ms = after_write.elapsed().as_millis();
+    let mut latency = Vec::new();
+
+    let mut evidence = Vec::new();
+    let mut exact = Vec::new();
+    for (expected, [_, positive, negative, answer]) in probes.iter().zip(&cases) {
+        for q in [positive, negative] {
+            let start = std::time::Instant::now();
+            let response = session.search(&mut cache, &engine, q, None, None, 5)?;
+            latency.push(start.elapsed().as_millis());
+            if q == positive {
+                exact.push(
+                    response["passage"]["id"] == *expected
+                        && response["passage"]["text"].as_str().is_some_and(|text| {
+                            text.to_lowercase().contains(&answer.to_lowercase())
+                        }),
+                );
+            }
+            evidence.push(if response["confidence"]["abstain"] == true {
+                0
+            } else if response["passage"]["id"] == *expected {
+                1
+            } else {
+                -1
+            });
+        }
+    }
+    let preparation = latency.remove(0);
+    latency.sort_unstable();
     let count = session.list(false).filter(|m| m.reliable()).count();
+    let mut peer = memorypilot_transfer::vault::mcp::Peer::new(
+        "owner",
+        "benchmark-reader",
+        vault.connect("benchmark-reader")?,
+    );
+    if peer.call(vault, Some(&engine), "repair_index", &serde_json::json!({}))?["indexed"] != count
+    {
+        return Err("Rebuilt index mismatch".into());
+    }
+    for action in ["benchmark_recall", "benchmark_search"] {
+        let report = peer.call(
+            vault,
+            Some(&engine),
+            action,
+            &serde_json::json!({"scenario_limit":2}),
+        )?;
+        if report["scenario_count"] != 2 {
+            return Err("Incomplete native probes".into());
+        }
+    }
     let limited = vault.session("owner", "writer", writer)?;
     let reply = limited.search(&mut cache, &engine, question, None, None, 5)?;
     if reply["eligible"] != 1 || reply.to_string().contains(&id) {
@@ -463,6 +584,9 @@ fn probe_search(
     }
     let mut session = vault.session("owner", "all-projects", full)?;
     session.change(&id, 1, Change::Archive)?;
+    for extra in probes.iter().skip(1) {
+        session.change(extra, 1, Change::Archive)?;
+    }
     let hidden = session.search(
         &mut cache,
         &engine,
@@ -474,7 +598,9 @@ fn probe_search(
     if hidden["eligible"] != 0 {
         return Err("Archived result".into());
     }
-    Ok(serde_json::json!({"documents":count,"cold_warm_ms":times}))
+    Ok(
+        serde_json::json!({"documents":count,"unrelated_ms":unrelated_ms,"cold_warm_ms":times,"repeat_ms":preparation,"sorted_ms":latency,"evidence":evidence,"exact":exact}),
+    )
 }
 #[cfg(test)]
 mod tests {

@@ -264,3 +264,39 @@ mod tests {
 pub mod secrets {
     include!("../../../../crates/memorypilot-core/src/secrets/filter.rs");
 }
+
+pub mod corpus {
+    include!("../../../../crates/memorypilot-core/src/corpus.rs");
+}
+
+#[cfg(feature = "verified-search")]
+#[path = "../../../../crates/memorypilot-core/src/conversations/text.rs"]
+pub mod speech;
+#[cfg(feature = "verified-search")]
+#[path = "../../../../crates/memorypilot-core/src/stemming.rs"]
+pub mod stemming;
+
+#[cfg(feature = "verified-search")]
+#[path = "../../../../crates/memorypilot-core/src/facts.rs"]
+pub mod facts;
+#[cfg(feature = "verified-search")]
+#[path = "../../../../crates/memorypilot-core/src/verify.rs"]
+pub mod verify;
+
+#[cfg(feature = "verified-search")]
+pub use corpus as graph;
+#[cfg(feature = "verified-search")]
+#[path = "../../../../crates/memorypilot-core/src/chunker.rs"]
+pub mod chunker;
+
+#[cfg(feature = "verified-search")]
+pub mod embedding {
+    include!("../../../../crates/memorypilot-core/src/dot.rs");
+}
+
+#[cfg(feature = "verified-search")]
+#[path = "../../../../crates/memorypilot-core/src/gc.rs"]
+pub mod gc;
+#[cfg(feature = "verified-search")]
+#[path = "../../../../crates/memorypilot-core/src/text.rs"]
+pub mod text;

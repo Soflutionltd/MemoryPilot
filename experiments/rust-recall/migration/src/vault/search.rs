@@ -49,19 +49,78 @@ impl Session<'_> {
     }
 }
 
-/// Only a single authorization snapshot is retained. The encrypted journal
-/// head invalidates writes, while the ID check catches expirations.
+/// Cache exactly one authorized view. Every lookup validates all visible IDs
+/// and revisions so unrelated journal writes do not evict unchanged rankings.
 #[derive(Default)]
 pub struct SearchCache {
     active: Option<Snapshot>,
 }
 struct Snapshot {
-    head: [u8; 32],
+    instance: std::sync::Arc<()>,
     app: String,
     keys: Vec<(String, u64)>,
     index: rust_recall_lab::SearchIndex,
+    recent: std::collections::VecDeque<([u8; 32], rust_recall_lab::RankedEvidence)>,
 }
 impl Session<'_> {
+    fn rebuild(
+        &self,
+        cache: &mut SearchCache,
+        engine: &VerifiedEngine,
+        docs: &[&Memory],
+    ) -> Result<()> {
+        if docs.is_empty() {
+            cache.active = None;
+            return Ok(());
+        }
+        // Records are ordered by ID. Only reuse a missing vector when the
+        // live vault, peer, model and revision are all unchanged.
+        let previous = cache.active.take().filter(|s| {
+            std::sync::Arc::ptr_eq(&s.instance, &self.vault.instance)
+                && s.app == self.app
+                && s.index.built_by(engine)
+        });
+        let index = engine.index_quantized(docs.iter().map(|m| {
+            let vector = self
+                .vault
+                .state
+                .vectors
+                .get(&m.id)
+                .map(Vec::as_slice)
+                .or_else(|| {
+                    let s = previous.as_ref()?;
+                    let row = s.keys.binary_search_by(|(id, _)| id.cmp(&m.id)).ok()?;
+                    if s.keys[row].1 != m.revision {
+                        return None;
+                    }
+                    s.index.quantized_row(row)
+                });
+            (m.content.as_str(), vector)
+        }))?;
+        cache.active = Some(Snapshot {
+            instance: self.vault.instance.clone(),
+            app: self.app.clone(),
+            keys: docs.iter().map(|m| (m.id.clone(), m.revision)).collect(),
+            index,
+            recent: Default::default(),
+        });
+        Ok(())
+    }
+    pub(super) fn repair_index(
+        &self,
+        cache: &mut SearchCache,
+        engine: &VerifiedEngine,
+    ) -> Result<serde_json::Value> {
+        let docs = self
+            .list(false)
+            .filter(|m| m.reliable())
+            .collect::<Vec<_>>();
+        cache.active = None;
+        self.rebuild(cache, engine, &docs)?;
+        Ok(
+            serde_json::json!({"indexed":docs.len(),"projects":docs.iter().map(|m|&m.scope).collect::<BTreeSet<_>>().len()}),
+        )
+    }
     pub fn search(
         &self,
         cache: &mut SearchCache,
@@ -88,9 +147,9 @@ impl Session<'_> {
             cache.active = None;
             return Ok(body);
         }
-        let head = self.vault.head.1;
         if !cache.active.as_ref().is_some_and(|s| {
-            s.head == head
+            std::sync::Arc::ptr_eq(&s.instance, &self.vault.instance)
+                && s.index.built_by(engine)
                 && s.app == self.app
                 && s.keys.len() == docs.len()
                 && s.keys
@@ -98,22 +157,20 @@ impl Session<'_> {
                     .zip(&docs)
                     .all(|((id, r), m)| id == &m.id && *r == m.revision)
         }) {
-            cache.active = None;
-            let index = engine.index_quantized(docs.iter().map(|m| {
-                (
-                    m.content.as_str(),
-                    self.vault.state.vectors.get(&m.id).map(Vec::as_slice),
-                )
-            }))?;
-            cache.active = Some(Snapshot {
-                head,
-                app: self.app.clone(),
-                keys: docs.iter().map(|m| (m.id.clone(), m.revision)).collect(),
-                index,
-            });
+            self.rebuild(cache, engine, &docs)?;
         }
-        let snapshot = cache.active.as_ref().ok_or("Missing index")?;
-        let ranked = engine.search_index(&snapshot.index, query)?;
+        let snapshot = cache.active.as_mut().ok_or("Missing index")?;
+        let key: [u8; 32] = Sha256::digest(query.as_bytes()).into();
+        let ranked = if let Some((_, hit)) = snapshot.recent.iter().find(|(k, _)| *k == key) {
+            hit.clone()
+        } else {
+            let hit = engine.search_index(&snapshot.index, query)?;
+            if snapshot.recent.len() >= 16 {
+                snapshot.recent.pop_front();
+            }
+            snapshot.recent.push_back((key, hit.clone()));
+            hit
+        };
         for pos in ranked.positions.into_iter().take(limit) {
             let m = docs.get(pos).ok_or("Unknown rank")?;
             if self.get(&m.id).is_none() {
@@ -174,7 +231,30 @@ mod tests {
             .ok_or("Evidence missing")?;
         assert_eq!(hit.id, id);
         assert!(hit.text.contains(answer));
+        vault.connect("other")?;
+        let mut session = vault.session("owner", "agent", &key)?;
+        assert_eq!(
+            session.search(&mut cache, &engine, question, None, None, 5)?,
+            ranked
+        );
+        assert_eq!(
+            cache.active.as_ref().ok_or("Missing cache")?.recent.len(),
+            1
+        );
+        let another = session.add(scope.clone(), "fact", &cases[1][0])?;
+        let expanded = session.search(&mut cache, &engine, question, None, None, 5)?;
+        assert_eq!(expanded["eligible"], 2);
+        assert_eq!(expanded["passage"], ranked["passage"]);
+        session.change(&another, 1, Change::Archive)?;
+        assert_eq!(
+            session.search(&mut cache, &engine, question, None, None, 5)?,
+            ranked
+        );
+        assert_eq!(session.repair_index(&mut cache, &engine)?["indexed"], 1);
+        assert!(cache.active.as_ref().is_some_and(|s| s.recent.is_empty()));
         session.change(&id, 1, Change::Archive)?;
+        assert_eq!(session.repair_index(&mut cache, &engine)?["indexed"], 0);
+        assert!(cache.active.is_none());
         assert_eq!(
             session.search(&mut cache, &engine, question, None, None, 5)?["eligible"],
             0
@@ -186,7 +266,18 @@ mod tests {
         assert!(session
             .verify_window(&engine, question, &[(&id, 1)])?
             .is_none());
+        assert_eq!(
+            session.search(&mut cache, &engine, question, None, None, 5)?["passage"]["revision"],
+            3
+        );
         vault.grant("agent", scope, None)?;
+        assert_eq!(
+            vault
+                .session("owner", "agent", &key)?
+                .search(&mut cache, &engine, question, None, None, 5)?["eligible"],
+            0
+        );
+        assert!(cache.active.is_none());
         assert!(vault
             .session("owner", "agent", &key)?
             .verify_window(&engine, question, &[(&id, 3)])?

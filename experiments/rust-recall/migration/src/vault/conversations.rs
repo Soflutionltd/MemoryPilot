@@ -14,7 +14,17 @@ mod secrets {
 }
 include!("../../../../../src/briefing_thread.rs");
 
+#[derive(Serialize, Deserialize)]
+pub(super) struct Delta {
+    id: String,
+    scope: Scope,
+    title: String,
+    tool: String,
+    author: String,
+    entries: Vec<(u64, i64, String, String, String)>,
+}
 struct Message {
+    inline: Option<Box<str>>,
     block: u64,
     slot: usize,
     id: i64,
@@ -30,6 +40,9 @@ struct Conversation {
 #[derive(Default)]
 pub(super) struct Archive {
     threads: BTreeMap<String, Conversation>,
+    seen: BTreeMap<String, BTreeSet<u64>>,
+    highest: i64,
+    embedding: Option<usize>,
     body: usize,
 }
 #[derive(Serialize)]
@@ -46,6 +59,33 @@ fn optional(cell: &Cell) -> Result<&str> {
     }
 }
 impl Archive {
+    pub(super) fn add(&mut self, delta: &Delta) {
+        let thread = self
+            .threads
+            .entry(delta.id.clone())
+            .or_insert_with(|| Conversation {
+                scope: delta.scope.clone(),
+                title: delta.title.clone(),
+                tool: delta.tool.clone(),
+                messages: Vec::new(),
+            });
+        let seen = self.seen.entry(delta.id.clone()).or_default();
+        for (hash, id, role, at, body) in &delta.entries {
+            seen.insert(*hash);
+            self.highest = self.highest.max(*id);
+            thread.messages.push(Message {
+                inline: Some(body.as_str().into()),
+                block: 0,
+                slot: 0,
+                id: *id,
+                role: role.clone(),
+                at: at.clone(),
+            });
+        }
+        thread
+            .messages
+            .sort_by(|a, b| a.at.cmp(&b.at).then(a.id.cmp(&b.id)));
+    }
     fn load(base: &Transfer) -> Result<Self> {
         let mut archive = Self::default();
         let manifest = base.manifest()?;
@@ -72,6 +112,27 @@ impl Archive {
             }
             Ok(())
         })?;
+        if let Some(origins) = get("1.origins") {
+            let origin = column(origins, "id")?;
+            let seen = column(origins, "seen")?;
+            base.visit(origins, |row| {
+                let key = text(&row[origin])?;
+                if key.starts_with("gemini:") || key.starts_with("claude-ai:") {
+                    if let Cell::Blob(bytes) = &row[seen] {
+                        let (chunks, tail) = bytes.as_chunks::<8>();
+                        if !tail.is_empty() {
+                            return Err("Malformed origin".into());
+                        }
+                        archive.seen.insert(
+                            key.into(),
+                            chunks.iter().map(|b| u64::from_le_bytes(*b)).collect(),
+                        );
+                    }
+                }
+                Ok(())
+            })?;
+        }
+        archive.embedding = segments.fields.iter().position(|k| k == "embedding");
         archive.body = column(segments, "text")?;
         let thread = column(segments, "conversation_id")?;
         let id = column(segments, "id")?;
@@ -85,9 +146,11 @@ impl Archive {
             let Cell::Int(id) = row[id] else {
                 return Err("Invalid message ID".into());
             };
+            archive.highest = archive.highest.max(id);
             let role = text(&row[role])?;
             if role != "title" {
                 record.messages.push(Message {
+                    inline: None,
                     block,
                     slot,
                     id,
@@ -120,7 +183,10 @@ impl<'a> Block<'a> {
             rows: Vec::new(),
         }
     }
-    fn content(&mut self, m: &Message) -> Result<&str> {
+    fn content<'b>(&'b mut self, m: &'b Message) -> Result<&'b str> {
+        if let Some(content) = m.inline.as_deref() {
+            return Ok(content);
+        }
         if self.number != Some(m.block) {
             self.rows = self.base.read(m.block)?;
             self.number = Some(m.block);
@@ -139,7 +205,10 @@ impl Vault {
         if let Some(index) = cache.get() {
             return Ok(index);
         }
-        let index = Archive::load(&self.base)?;
+        let mut index = Archive::load(&self.base)?;
+        for delta in &self.state.imports {
+            index.add(delta);
+        }
         Ok(cache.get_or_init(|| index))
     }
     /// Owner-only API. Not registered as an agent tool.
@@ -192,6 +261,166 @@ impl Vault {
 }
 
 impl Session<'_> {
+    #[cfg(feature = "verified-search")]
+    pub(super) fn ingest(&mut self, args: &Value, scope: Scope) -> Result<Value> {
+        if !self.allowed(&scope, true) {
+            return Err("Unauthorized import".into());
+        }
+        let input = |key: &str| {
+            args[key]
+                .as_str()
+                .filter(|s| valid(s))
+                .ok_or("Missing source")
+        };
+        let tool = input("tool")?;
+        if !matches!(tool, "claude-ai" | "gemini") {
+            return Err("Unrecognized source".into());
+        }
+        let id = format!("{}:{}", tool, input("conversation_id")?);
+        let archive = self.vault.conversations()?;
+        if archive
+            .threads
+            .get(&id)
+            .is_some_and(|thread| thread.scope != scope || thread.tool != tool)
+        {
+            return Err("Conversation scope mismatch".into());
+        }
+        let raw = args["messages"].as_array().ok_or("Missing messages")?;
+        let mut batch = Delta {
+            id: id.clone(),
+            scope,
+            title: clean(args["title"].as_str().unwrap_or_default()),
+            tool: tool.into(),
+            author: self.app.clone(),
+            entries: Vec::new(),
+        };
+        let mut seen = BTreeSet::new();
+        let mut highest = archive.highest;
+        let date = |v: &Value| -> Result<Option<String>> {
+            if v.is_null() {
+                return Ok(None);
+            }
+            Ok(Some(
+                DateTime::parse_from_rfc3339(v.as_str().ok_or("Invalid timestamp")?)?
+                    .to_utc()
+                    .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            ))
+        };
+        let default = date(&args["date"])?.unwrap_or_else(now);
+        for row in raw {
+            let key = row["id"]
+                .as_str()
+                .filter(|s| valid(s))
+                .ok_or("Missing message id")?;
+            let role = match row["role"].as_str() {
+                Some("human" | "user") => "user",
+                Some("model" | "assistant") => "assistant",
+                _ => return Err("Invalid message role".into()),
+            };
+            let text = row["text"]
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .ok_or("Missing message body")?;
+            let at = date(&row["date"])?.unwrap_or_else(|| default.clone());
+            let hash = key.bytes().fold(0xcbf29ce484222325_u64, |h, b| {
+                (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+            });
+            if archive.seen.get(&id).is_some_and(|v| v.contains(&hash)) || !seen.insert(hash) {
+                continue;
+            }
+            highest = highest.checked_add(1).ok_or("Message id overflow")?;
+            batch
+                .entries
+                .push((hash, highest, role.into(), at, clean(text)));
+        }
+        let count = batch.entries.len();
+        if count > 0 {
+            self.vault.append(Event::Conversation(batch))?;
+        }
+        Ok(
+            json!({"conversation_id":id,"new_messages":count,"segments_written":count,"received":raw.len()}),
+        )
+    }
+
+    #[cfg(feature = "verified-search")]
+    pub(super) fn within(
+        &self,
+        id: &str,
+        query: &str,
+        limit: usize,
+        model: Option<&rust_recall_lab::VerifiedEngine>,
+    ) -> Result<Value> {
+        use crate::{speech, stemming};
+        if query.len() > 4096 || !(1..=50).contains(&limit) {
+            return Err("Invalid search window".into());
+        }
+        let archive = self.vault.conversations()?;
+        let thread = archive
+            .threads
+            .get(id)
+            .filter(|r| self.allowed(&r.scope, false))
+            .ok_or("Unavailable")?;
+        let terms = speech::query_terms(query);
+        let stems = speech::word_tokens(&stemming::stem_query(query));
+        let glued = speech::glued_pairs(&terms);
+        let mut block = Block::open(&self.vault.base, archive);
+        let mut matches = Vec::new();
+        let mut vector = None;
+        for m in &thread.messages {
+            let body = clean(block.content(m)?);
+            let tokens = speech::word_tokens(&body);
+            let mut score = 0.;
+            for term in &terms {
+                let edits = speech::allowed_edits(term);
+                if tokens.contains(term) {
+                    score += 1.;
+                } else if edits > 0
+                    && tokens
+                        .iter()
+                        .any(|t| speech::edit_distance_within(term, t, edits).is_some())
+                {
+                    score += 0.6;
+                }
+            }
+            if glued.iter().any(|term| tokens.contains(term)) {
+                score += 1.;
+            }
+            if stems
+                .iter()
+                .any(|s| s.len() >= 4 && tokens.iter().any(|t| t.starts_with(s)))
+            {
+                score += 0.35;
+            }
+            if body.to_lowercase().contains(&query.to_lowercase()) {
+                score += 2.;
+            }
+            if let (Some(model), Some(pos), None) = (model, archive.embedding, &m.inline) {
+                if let Some(Cell::Blob(bytes)) = block.rows.get(m.slot).and_then(|r| r.get(pos)) {
+                    if vector.is_none() {
+                        vector = Some(model.query_vector(query)?);
+                    }
+                    let sim = super::maintenance::cosine(
+                        vector.as_deref().ok_or("Missing query vector")?,
+                        bytes,
+                    )?;
+                    if sim >= 0.48 {
+                        score += sim;
+                    }
+                }
+            }
+            if score > 0. {
+                let snippet: String = body.chars().take(500).collect();
+                matches.push((
+                    score,
+                    json!({"message_id":m.id,"role":m.role,"at":m.at,"snippet":snippet}),
+                ));
+            }
+        }
+        matches.sort_by(|a, b| b.0.total_cmp(&a.0));
+        Ok(
+            json!({"conversation_id":id,"matches":matches.into_iter().take(limit).map(|p|p.1).collect::<Vec<_>>()}),
+        )
+    }
     pub fn conversation_ids(&self) -> Result<Vec<&str>> {
         Ok(self
             .vault

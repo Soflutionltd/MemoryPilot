@@ -1,12 +1,38 @@
 //! An owner-only launcher holds the key and authenticates the application.
 //! Never obtain identity, grants or vault handles from MCP request metadata.
 use super::*;
+#[cfg(feature = "verified-search")]
+mod activity;
+#[cfg(feature = "verified-search")]
+mod benchmark;
+#[cfg(feature = "verified-search")]
+mod context;
 mod conversations;
+mod records;
+#[cfg(feature = "verified-search")]
+mod repository;
+#[cfg(feature = "verified-search")]
+mod v1;
+#[cfg(feature = "verified-search")]
+mod working;
+use records::Details;
+fn now() -> String {
+    chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).to_rfc3339()
+}
+
 mod graph;
+#[cfg(feature = "verified-search")]
+mod maintenance;
 #[cfg(feature = "verified-search")]
 pub mod mcp;
 mod notes;
+#[cfg(feature = "verified-search")]
+mod skills;
+#[cfg(feature = "verified-search")]
+pub mod transcript;
 pub use conversations::Page;
+#[cfg(all(target_os = "macos", feature = "verified-search"))]
+pub mod personal;
 mod recovery;
 use redb::ReadableTable;
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,6 +98,35 @@ enum Event {
         exceptions: BTreeMap<Scope, bool>,
     },
     Facts(Vec<graph::Fact>),
+    Batch {
+        app: String,
+        items: Vec<(Memory, Details)>,
+    },
+    Project {
+        name: String,
+        path: String,
+        description: String,
+    },
+    Alias {
+        alias: String,
+        name: String,
+    },
+    Cards(Vec<(String, String)>),
+    Conversation(conversations::Delta),
+    TimedBatch {
+        app: String,
+        items: Vec<(Memory, Details)>,
+        deadlines: Vec<(String, std::time::SystemTime)>,
+    },
+    Expired {
+        app: String,
+        items: Vec<(Memory, Details)>,
+    },
+    Preference {
+        app: String,
+        key: String,
+        value: String,
+    },
 }
 #[derive(Serialize, Deserialize)]
 struct Entry {
@@ -80,6 +135,21 @@ struct Entry {
 }
 #[derive(Default)]
 struct State {
+    preferences: BTreeMap<String, BTreeMap<String, String>>,
+    #[cfg(feature = "verified-search")]
+    legacy: v1::Import,
+    #[cfg(feature = "verified-search")]
+    resources: repository::Resources,
+    cards: BTreeMap<String, String>,
+    changes: Vec<serde_json::Value>,
+    #[cfg(feature = "verified-search")]
+    episodes: context::Episodes,
+    details: BTreeMap<String, Details>,
+    projects: BTreeMap<String, (String, String)>,
+    aliases: BTreeMap<String, String>,
+    #[cfg(feature = "verified-search")]
+    working: working::Working,
+    imports: Vec<conversations::Delta>,
     conversations: std::sync::OnceLock<conversations::Archive>,
     notes: Vec<String>,
     owner: String,
@@ -97,6 +167,10 @@ struct State {
     edges: BTreeMap<String, BTreeSet<(String, i64, i64)>>,
 }
 pub struct Vault {
+    #[cfg(feature = "verified-search")]
+    owner_panel: Option<panel::OwnerPanel>,
+    #[cfg(feature = "verified-search")]
+    instance: std::sync::Arc<()>,
     base: Transfer,
     binding: [u8; 32],
     head: (u64, [u8; 32]),
@@ -151,6 +225,65 @@ fn context(binding: &[u8; 32], seq: u64) -> Vec<u8> {
 impl State {
     fn apply(&mut self, event: Event) {
         match event {
+            Event::Preference { app, key, value } => {
+                self.preferences.entry(app).or_default().insert(key, value);
+            }
+            Event::TimedBatch {
+                app,
+                items,
+                deadlines,
+            } => {
+                for (id, deadline) in deadlines {
+                    self.expiry.insert(id, deadline.into());
+                }
+                self.apply(Event::Batch { app, items });
+            }
+            Event::Expired { app, items } => {
+                for (m, _) in &items {
+                    self.expiry.remove(&m.id);
+                }
+                self.apply(Event::Batch { app, items });
+            }
+            Event::Conversation(delta) => {
+                if let Some(archive) = self.conversations.get_mut() {
+                    archive.add(&delta);
+                }
+                self.imports.push(delta);
+            }
+            Event::Cards(cards) => self.cards.extend(cards),
+            Event::Batch { app, items } => {
+                for (record, details) in items {
+                    let project = match &record.scope {
+                        Scope::Global => None,
+                        Scope::Project(s) => Some(s),
+                    };
+                    let action = if record.archived {
+                        "archived"
+                    } else if record.superseded {
+                        "superseded"
+                    } else if record.revision == 1 {
+                        "added"
+                    } else {
+                        "updated"
+                    };
+                    self.changes.push(serde_json::json!({"at":details.updated,"project":project,"source":app,"memory_id":record.id,"kind":record.kind,"action":action}));
+                    self.details.insert(record.id.clone(), details);
+                    self.apply(Event::Change {
+                        app: app.clone(),
+                        record,
+                    });
+                }
+            }
+            Event::Project {
+                name,
+                path,
+                description,
+            } => {
+                self.projects.insert(name, (path, description));
+            }
+            Event::Alias { alias, name } => {
+                self.aliases.insert(alias, name);
+            }
             Event::Facts(facts) => {
                 for fact in facts {
                     self.facts.insert(fact.id.clone(), fact);
@@ -322,6 +455,8 @@ impl State {
                     self.vectors.insert(id.clone(), bytes.clone());
                 }
             }
+            self.details
+                .insert(id.clone(), Details::from_row(relation, row, &meta)?);
             self.records.insert(
                 id.clone(),
                 vec![Memory {
@@ -345,6 +480,13 @@ impl Vault {
         let binding = Sha256::digest(bincode::serialize(&manifest)?).into();
         let mut state = State::default();
         for relation in &manifest {
+            state.load_project(&base, relation)?;
+            #[cfg(feature = "verified-search")]
+            state.activity(&base, relation)?;
+            #[cfg(feature = "verified-search")]
+            if relation.name == "0.episodes" {
+                state.episodes.read(&base, relation)?;
+            }
             if relation.name == "0.notebook_versions" {
                 state.load_notes(&base, relation)?;
             }
@@ -362,6 +504,10 @@ impl Vault {
         Ok(Self {
             base,
             binding,
+            #[cfg(feature = "verified-search")]
+            instance: std::sync::Arc::new(()),
+            #[cfg(feature = "verified-search")]
+            owner_panel: None,
             head: (0, [0; 32]),
             state,
         })
@@ -376,17 +522,17 @@ impl Vault {
         Ok(vault)
     }
     fn append(&mut self, event: Event) -> Result<()> {
+        self.append_many(vec![event])
+    }
+    // A logical change can span several encrypted rows. Publish one head
+    // and only update the live view once the entire transaction commits.
+    fn append_many(&mut self, events: Vec<Event>) -> Result<()> {
+        if events.is_empty() {
+            return Err("Empty transaction".into());
+        }
         let seq = self.head.0;
-        let entry = Entry {
-            previous: self.head.1,
-            event,
-        };
-        let raw = self.base.encrypt(&context(&self.binding, seq), &entry)?;
-        let next = (
-            seq.checked_add(1).ok_or("Full journal")?,
-            <[u8; 32]>::from(Sha256::digest(&raw)),
-        );
-        let head = self.base.encrypt(&context(&self.binding, HEAD), &next)?;
+        let mut next = self.head;
+        let mut committed = Vec::with_capacity(events.len());
         let tx = self.base.db.begin_write()?;
         {
             let mut table = tx.open_table(LOG)?;
@@ -402,14 +548,29 @@ impl Vault {
                     return Err("Stale journal".into());
                 }
             }
-            if table.insert(seq, raw.as_slice())?.is_some() {
-                return Err("Duplicate event".into());
+            for event in events {
+                let entry = Entry {
+                    previous: next.1,
+                    event,
+                };
+                let raw = self.base.encrypt(&context(&self.binding, next.0), &entry)?;
+                if table.insert(next.0, raw.as_slice())?.is_some() {
+                    return Err("Duplicate event".into());
+                }
+                next = (
+                    next.0.checked_add(1).ok_or("Full journal")?,
+                    Sha256::digest(&raw).into(),
+                );
+                committed.push(entry.event);
             }
+            let head = self.base.encrypt(&context(&self.binding, HEAD), &next)?;
             table.insert(HEAD, head.as_slice())?;
         }
         tx.commit()?;
         self.head = next;
-        self.state.apply(entry.event);
+        for event in committed {
+            self.state.apply(event);
+        }
         Ok(())
     }
     pub fn open(base: Transfer, owner: &str) -> Result<Self> {
@@ -639,9 +800,20 @@ impl Session<'_> {
         {
             return Err("Invalid or unauthorized change".into());
         }
-        self.vault.append(Event::Change {
+        let mut details = self
+            .vault
+            .state
+            .details
+            .get(&record.id)
+            .cloned()
+            .unwrap_or_else(|| Details {
+                source: self.app.clone(),
+                ..Details::default()
+            });
+        details.updated = now();
+        self.vault.append(Event::Batch {
             app: self.app.clone(),
-            record,
+            items: vec![(record, details)],
         })
     }
     pub fn add(&mut self, scope: Scope, kind: &str, content: &str) -> Result<String> {

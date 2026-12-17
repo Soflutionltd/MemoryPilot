@@ -1,4 +1,4 @@
-//! Short-lived, owner-only settings. Never expose this interface over MCP.
+//! Owner-only settings. An authenticated peer can only request a local URL.
 use super::*;
 use serde_json::{json, Value};
 use std::io::Read;
@@ -30,6 +30,7 @@ enum Command {
 impl Vault {
     pub(super) fn scopes(&self) -> Result<BTreeSet<Scope>> {
         let mut scopes = BTreeSet::from([Scope::Global]);
+        scopes.extend(self.state.projects.keys().cloned().map(Scope::Project));
         scopes.extend(
             self.state
                 .records
@@ -123,6 +124,88 @@ impl Vault {
     }
 }
 
+#[cfg(feature = "verified-search")]
+pub(super) struct OwnerPanel {
+    vault: std::sync::Weak<std::sync::Mutex<Vault>>,
+    approve: fn(bool) -> bool,
+    active: Option<(
+        String,
+        Instant,
+        std::thread::JoinHandle<std::io::Result<()>>,
+    )>,
+}
+#[cfg(feature = "verified-search")]
+impl OwnerPanel {
+    pub(super) fn open(&mut self) -> Result<String> {
+        if let Some((url, deadline, thread)) = &self.active {
+            if !thread.is_finished() {
+                if *deadline <= Instant::now() {
+                    return Err("Panel closing".into());
+                }
+                return Ok(url.clone());
+            }
+        }
+        if let Some((_, _, thread)) = self.active.take() {
+            thread.join().map_err(|_| "Panel stopped unexpectedly")??;
+        }
+        let panel = Panel::bind()?;
+        let url = panel.url();
+        let deadline = panel.deadline;
+        let weak = self.vault.clone();
+        let mut approve = self.approve;
+        let worker = std::thread::Builder::new()
+            .name("owner-settings".into())
+            .spawn(move || {
+                while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+                    if weak.strong_count() == 0 {
+                        break;
+                    }
+                    if let Some(req) = panel
+                        .server
+                        .recv_timeout(left.min(Duration::from_secs(1)))?
+                    {
+                        let Some(vault) = weak.upgrade() else {
+                            break;
+                        };
+                        if !vault
+                            .lock()
+                            .map_err(|_| std::io::Error::other("Panel lock"))?
+                            .owner_panel
+                            .as_ref()
+                            .is_some_and(|p| std::sync::Weak::ptr_eq(&p.vault, &weak))
+                        {
+                            break;
+                        }
+                        panel.respond(req, &vault, &mut approve)?;
+                    }
+                }
+                Ok(())
+            })?;
+        self.active = Some((url.clone(), deadline, worker));
+        Ok(url)
+    }
+}
+#[cfg(feature = "verified-search")]
+impl Panel {
+    /// Only the local host may install the system authorization callback.
+    pub fn attach(
+        vault: &std::sync::Arc<std::sync::Mutex<Vault>>,
+        approve: fn(bool) -> bool,
+    ) -> Result<()> {
+        let mut guard = vault
+            .lock()
+            .map_err(|_| std::io::Error::other("Panel lock"))?;
+        if guard.owner_panel.is_some() {
+            return Err("Panel already attached".into());
+        }
+        guard.owner_panel = Some(OwnerPanel {
+            vault: std::sync::Arc::downgrade(vault),
+            approve,
+            active: None,
+        });
+        Ok(())
+    }
+}
 pub struct Panel {
     server: Server,
     host: String,
@@ -153,17 +236,25 @@ impl Panel {
         mut approve: impl FnMut(bool) -> bool,
     ) -> Result<()> {
         while let Some(left) = self.deadline.checked_duration_since(Instant::now()) {
-            let Some(mut req) = self.server.recv_timeout(left)? else {
+            let Some(req) = self.server.recv_timeout(left)? else {
                 break;
             };
-            let (code, mime, body) = self.route(&mut req, vault, &mut approve);
-            let mut response = Response::from_string(body).with_status_code(code);
-            for (name,value) in [("Content-Type",mime),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("X-Frame-Options","DENY"),("Referrer-Policy","no-referrer"),("Permissions-Policy","camera=(), microphone=(), geolocation=()"),("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")]{
-                response.add_header(Header::from_bytes(name,value).map_err(|_|"Invalid header")?);
-            }
-            let _ = req.respond(response);
+            self.respond(req, vault, &mut approve)?;
         }
         Ok(())
+    }
+    fn respond(
+        &self,
+        mut req: Request,
+        vault: &std::sync::Mutex<Vault>,
+        approve: &mut impl FnMut(bool) -> bool,
+    ) -> std::io::Result<()> {
+        let (code, mime, body) = self.route(&mut req, vault, approve);
+        let mut response = Response::from_string(body).with_status_code(code);
+        for (name,value) in [("Content-Type",mime),("Cache-Control","no-store"),("X-Content-Type-Options","nosniff"),("X-Frame-Options","DENY"),("Referrer-Policy","no-referrer"),("Permissions-Policy","camera=(), microphone=(), geolocation=()"),("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")]{
+                response.add_header(Header::from_bytes(name,value).map_err(|_|std::io::Error::other("Invalid header"))?);
+            }
+        req.respond(response)
     }
     fn route(
         &self,
