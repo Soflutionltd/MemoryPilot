@@ -56,6 +56,10 @@ fn main() {
     db::require_explicit_maintenance();
     protocol::install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(target_os = "macos")]
+    if args.len() == 2 && args[1] == "--daily-recovery" {
+        std::process::exit(recovery::daily::run());
+    }
     if args.get(1).map(String::as_str) == Some("--codex-archives") {
         let apply = match &args[2..] {
             [] => false,

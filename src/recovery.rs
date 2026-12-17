@@ -1,4 +1,6 @@
 //! Offline recovery bundles. No MCP operation accepts key material or a file path.
+#[cfg(target_os = "macos")]
+pub mod daily;
 use chacha20poly1305::{
     aead::{AeadCore, AeadInPlace, OsRng},
     KeyInit, XChaCha20Poly1305, XNonce,
