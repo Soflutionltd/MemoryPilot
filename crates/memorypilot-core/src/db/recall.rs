@@ -517,7 +517,7 @@ impl Database {
         };
 
         // Task-specific results take precedence over generic critical notes.
-        let hint_results: Vec<SearchResult> = if let Some(h) = hints {
+        let mut hint_results: Vec<SearchResult> = if let Some(h) = hints {
             if !h.trim().is_empty() {
                 crate::reranking::with_forced_rerank(|| self.search(h, 10, proj_ref, None, None, None))
                     .unwrap_or_default()
@@ -530,6 +530,10 @@ impl Database {
         } else {
             vec![]
         };
+
+        if hint_results.len() > 1 {
+            self.favor_useful(proj_ref, &mut hint_results)?;
+        }
 
         // 2. Critical memories next, but keep them project-safe and hint-aware.
         let critical: Vec<Memory> = {

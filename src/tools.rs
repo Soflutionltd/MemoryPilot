@@ -442,7 +442,7 @@ fn bare_tool_definitions() -> Value {
                     "tags": { "type": ["array","null"], "items": { "type": "string" } },
                     "source": { "type": ["string","array","null"], "items": { "type": "string" }, "description": "Keep only the memories written by this agent or these agents (claude-code, cursor…), among the 100 best ranked. Each result names its author in `source`; `sources` is how the search found it." },
                     "answer": { "type": "boolean", "default": false, "description": "Run the extractive reader on the top-5 passages." },
-                    "utility": { "type": "boolean", "description": "Show project feedback scores without changing rank." },
+                    "utility": { "type": "boolean", "description": "Include feedback scores. Close project matches use feedback automatically." },
                     "compact": { "type": "boolean", "default": false, "description": "Wider, slower ranking with lean results. For cut:true use get_memory. Total/order queries can return 40% more than limit." }
                 },
                 "required": ["query"]
@@ -2083,6 +2083,10 @@ fn handle_search(db: &Database, args: &Value) -> Value {
                 results.retain(|r| sources.iter().any(|source| source.eq_ignore_ascii_case(&r.memory.source)));
                 results.truncate(wanted);
             }
+            let scores = match db.favor_useful(project, &mut results) {
+                Ok(scores) => scores,
+                Err(message) => return tool_error(&message),
+            };
             let listed: Vec<Value> = if compact {
                 compact_results(query, &results)
             } else {
@@ -2102,12 +2106,8 @@ fn handle_search(db: &Database, args: &Value) -> Value {
                 "confidence": confidence,
                 "results": listed
             });
-            if let Some(project) = project.filter(|_| utility) {
-                let ids = results.iter().map(|hit| hit.memory.id.as_str()).collect::<Vec<_>>();
-                match db.utility_scores(project, &ids) {
-                    Ok(scores) => output["utility"] = json!(scores),
-                    Err(message) => return tool_error(&message),
-                }
+            if utility {
+                output["utility"] = json!(scores);
             }
             if !sources.is_empty() {
                 // The confidence was judged on every author's memories.

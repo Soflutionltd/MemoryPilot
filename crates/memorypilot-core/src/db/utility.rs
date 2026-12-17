@@ -185,6 +185,64 @@ impl Database {
         Ok(json!({"id": id, "project": project, "reset": vote.is_none(), "score": score}))
     }
 
+    /// One stable, bounded pass. Ratings never rewrite relevance or allow
+    /// a sequence of near ties to promote a distant result.
+    pub fn favor_useful(
+        &self,
+        project: Option<&str>,
+        hits: &mut [super::SearchResult],
+    ) -> Result<HashMap<String, f64>, String> {
+        let Some(scope) = project.and_then(Self::canonical_project_name) else {
+            return Ok(HashMap::new());
+        };
+        let ids = hits
+            .iter()
+            .map(|hit| hit.memory.id.as_str())
+            .collect::<Vec<_>>();
+        let scores = self.utility_scores(&scope, &ids)?;
+        if scores.is_empty() {
+            return Ok(scores);
+        }
+        let eligible = |hit: &super::SearchResult| {
+            let memory = &hit.memory;
+            memory.project.as_deref() == Some(scope.as_str())
+                && !memory
+                    .tags
+                    .iter()
+                    .any(|tag| tag.eq_ignore_ascii_case("pinned"))
+                && matches!(
+                    memory.kind.as_str(),
+                    "fact" | "note" | "pattern" | "preference"
+                )
+                && !super::is_unverified(memory)
+                && memory
+                    .metadata
+                    .as_ref()
+                    .is_none_or(|meta| meta["status"].is_null() && meta["superseded_by"].is_null())
+                && hit.score.is_finite()
+                && hit.score > 0.0
+        };
+        let mut index = 1;
+        while index < hits.len() {
+            let left = &hits[index - 1];
+            let right = &hits[index];
+            let advantage = scores.get(&right.memory.id).copied().unwrap_or_default()
+                - scores.get(&left.memory.id).copied().unwrap_or_default();
+            if eligible(left)
+                && eligible(right)
+                && left.memory.importance == right.memory.importance
+                && advantage > 0.0
+                && right.score <= left.score
+                && left.score - right.score <= left.score * 0.05 * advantage.min(1.0)
+            {
+                hits.swap(index - 1, index);
+                index += 1;
+            }
+            index += 1;
+        }
+        Ok(scores)
+    }
+
     /// Sparse signed scores in [-1, 1]. A missing entry contributes zero.
     pub fn utility_scores(
         &self,
@@ -243,6 +301,42 @@ mod tests {
 
     fn vote(id: &str, useful: bool) -> Value {
         json!({"project": "Demo", "id": id, "useful": useful})
+    }
+
+    #[test]
+    fn explicit_feedback_breaks_local_ties_without_rewriting_facts() {
+        with_db(|db, _| {
+            let hit = |id: &str, score: f64| crate::db::SearchResult {
+                memory: db.get_memory(id).unwrap().unwrap(),
+                score,
+                sources: Vec::new(),
+            };
+            let original = vec![hit("alpha-id", 1.0), hit("beta-id", 0.995)];
+            let first = |scope: &str, mut list: Vec<crate::db::SearchResult>| {
+                db.favor_useful(Some(scope), &mut list).unwrap();
+                list[0].memory.id.clone()
+            };
+            assert_eq!(first("demo", original.clone()), "alpha-id");
+            db.rate_memory(&vote("beta-id", true)).unwrap();
+            let writes = db.conn.total_changes();
+            assert_eq!(first("Demo", original.clone()), "beta-id");
+            assert_eq!(first("other", original.clone()), "alpha-id");
+            for barrier in ["pinned", "decision", "gap", "scope", "importance"] {
+                let mut hits = original.clone();
+                match barrier {
+                    "pinned" => hits[0].memory.tags.push("pinned".into()),
+                    "decision" => hits[0].memory.kind = "decision".into(),
+                    "gap" => hits[1].score = 0.85,
+                    "scope" => hits[0].memory.project = None,
+                    _ => hits[0].memory.importance = 5,
+                }
+                assert_eq!(first("demo", hits), "alpha-id");
+            }
+            assert_eq!(writes, db.conn.total_changes());
+            db.rate_memory(&json!({"project":"demo","id":"beta-id","reset":true}))
+                .unwrap();
+            assert_eq!(first("demo", original), "alpha-id");
+        });
     }
 
     #[test]
