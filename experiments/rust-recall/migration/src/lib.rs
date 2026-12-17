@@ -1,0 +1,256 @@
+//! Authenticated, typed, SQLite-independent transfer store. A launcher owns
+//! the key. It is never stored alongside the archive.
+use chacha20poly1305::{
+    aead::{Aead, OsRng, Payload},
+    AeadCore, KeyInit, XChaCha20Poly1305, XNonce,
+};
+use redb::ReadableDatabase;
+use redb::{Database, ReadableTableMetadata, TableDefinition};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fs::File;
+use zeroize::Zeroizing;
+mod lookup;
+pub use lookup::Lookup;
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const BLOCKS: TableDefinition<u64, &[u8]> = TableDefinition::new("memorypilot-transfer-v1");
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+pub enum Cell {
+    Null,
+    Int(i64),
+    RealBits(u64),
+    Text(Vec<u8>),
+    Blob(Vec<u8>),
+}
+pub type Row = Vec<Cell>;
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+pub struct Relation {
+    pub name: String,
+    pub fields: Vec<String>,
+    pub first: u64,
+    pub chunks: u64,
+    pub rows: u64,
+    pub digest: [u8; 32],
+}
+pub struct Transfer {
+    db: Database,
+    key: XChaCha20Poly1305,
+}
+fn aad(id: u64) -> [u8; 16] {
+    let mut tag = *b"MPXFER01________";
+    tag[8..].copy_from_slice(&id.to_le_bytes());
+    tag
+}
+impl Transfer {
+    pub fn from_file(file: File, key: &[u8; 32]) -> Result<Self> {
+        let db = Database::builder()
+            .set_cache_size(8 * 1024 * 1024)
+            .create_file(file)?;
+        Ok(Self {
+            db,
+            key: XChaCha20Poly1305::new(key.into()),
+        })
+    }
+    fn put<T: Serialize + ?Sized>(&self, id: u64, value: &T) -> Result<()> {
+        let raw = Zeroizing::new(bincode::serialize(value)?);
+        let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+        let sealed = self
+            .key
+            .encrypt(
+                &nonce,
+                Payload {
+                    msg: &raw,
+                    aad: &aad(id),
+                },
+            )
+            .map_err(|_| "Encryption failed")?;
+        let tx = self.db.begin_write()?;
+        let payload = [nonce.as_slice(), sealed.as_slice()].concat();
+        if tx
+            .open_table(BLOCKS)?
+            .insert(id, payload.as_slice())?
+            .is_some()
+        {
+            return Err("Duplicate block".into());
+        }
+        tx.commit()?;
+        Ok(())
+    }
+    fn read<T: serde::de::DeserializeOwned>(&self, id: u64) -> Result<T> {
+        let tx = self.db.begin_read()?;
+        let table = tx.open_table(BLOCKS)?;
+        let value = table.get(id)?.ok_or("Missing block")?;
+        let bytes = value.value();
+        if bytes.len() < 40 {
+            return Err("Truncated block".into());
+        }
+        let raw = Zeroizing::new(
+            self.key
+                .decrypt(
+                    XNonce::from_slice(&bytes[..24]),
+                    Payload {
+                        msg: &bytes[24..],
+                        aad: &aad(id),
+                    },
+                )
+                .map_err(|_| "Invalid authentication tag")?,
+        );
+        Ok(bincode::deserialize(&raw)?)
+    }
+    pub fn append(
+        &self,
+        first: u64,
+        name: String,
+        fields: Vec<String>,
+        rows: impl Iterator<Item = Result<Row>>,
+    ) -> Result<Relation> {
+        if first == 0 || fields.is_empty() {
+            return Err("Invalid relation".into());
+        }
+        let mut batch = Vec::new();
+        let mut digest = Sha256::new();
+        let (mut size, mut count, mut chunks) = (0, 0, 0);
+        for row in rows {
+            let row = row?;
+            if row.len() != fields.len() {
+                return Err("Column count mismatch".into());
+            }
+            let raw = Zeroizing::new(bincode::serialize(&row)?);
+            digest.update(raw.as_slice());
+            count += 1;
+            size += raw.len();
+            batch.push(row);
+            if size >= 1024 * 1024 || batch.len() == 4096 {
+                self.put(first + chunks, &batch)?;
+                chunks += 1;
+                size = 0;
+                batch.clear();
+            }
+        }
+        if !batch.is_empty() {
+            self.put(first + chunks, &batch)?;
+            chunks += 1;
+        }
+        Ok(Relation {
+            name,
+            fields,
+            first,
+            chunks,
+            rows: count,
+            digest: digest.finalize().into(),
+        })
+    }
+    pub fn seal(&self, relations: &[Relation]) -> Result<()> {
+        self.put(0, relations)
+    }
+    pub fn manifest(&self) -> Result<Vec<Relation>> {
+        let entries: Vec<Relation> = self.read(0)?;
+        let mut first = 1;
+        let mut names = std::collections::BTreeSet::new();
+        for entry in &entries {
+            if !names.insert(&entry.name) || entry.first != first {
+                return Err("Ambiguous directory".into());
+            }
+            first = first
+                .checked_add(entry.chunks)
+                .ok_or("Directory overflow")?;
+        }
+        if self.db.begin_read()?.open_table(BLOCKS)?.len()? != first {
+            return Err("Invalid block count".into());
+        }
+        Ok(entries)
+    }
+    pub fn visit(&self, relation: &Relation, mut f: impl FnMut(&Row) -> Result<()>) -> Result<()> {
+        self.visit_at(relation, |_, _, row| f(row))
+    }
+    fn visit_at(
+        &self,
+        relation: &Relation,
+        mut f: impl FnMut(u64, usize, &Row) -> Result<()>,
+    ) -> Result<()> {
+        let mut digest = Sha256::new();
+        let mut rows = 0;
+        for offset in 0..relation.chunks {
+            let batch: Vec<Row> = self.read(relation.first + offset)?;
+            for (slot, row) in batch.into_iter().enumerate() {
+                if row.len() != relation.fields.len() {
+                    return Err("Malformed row".into());
+                }
+                let raw = Zeroizing::new(bincode::serialize(&row)?);
+                digest.update(raw.as_slice());
+                rows += 1;
+                f(relation.first + offset, slot, &row)?;
+            }
+        }
+        if rows != relation.rows || digest.finalize().as_slice() != relation.digest {
+            return Err("Row verification failed".into());
+        }
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn typed_roundtrip_rejects_wrong_keys_and_rewrites() {
+        let path = std::env::temp_dir().join(format!("mp-transfer-{}", std::process::id()));
+        let file = File::create_new(&path).unwrap();
+        let read = || {
+            std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap()
+        };
+        drop(file);
+        let store = Transfer::from_file(read(), &[2; 32]).unwrap();
+        let row = || {
+            vec![
+                Cell::Null,
+                Cell::Int(-1),
+                Cell::RealBits((-0.0f64).to_bits()),
+                Cell::Text("é".as_bytes().to_vec()),
+                Cell::Blob(vec![0, 255]),
+            ]
+        };
+        let entry = store
+            .append(
+                1,
+                "sample".into(),
+                (0..5).map(|i| i.to_string()).collect(),
+                std::iter::once(Ok(row())),
+            )
+            .unwrap();
+        store.seal(&[entry]).unwrap();
+        assert!(store.seal(&[]).is_err());
+        drop(store);
+        assert!(Transfer::from_file(read(), &[3; 32])
+            .unwrap()
+            .manifest()
+            .is_err());
+        let store = Transfer::from_file(read(), &[2; 32]).unwrap();
+        store
+            .visit(&store.manifest().unwrap()[0], |decoded| {
+                assert!(*decoded == row());
+                Ok(())
+            })
+            .unwrap();
+        let lookup = store.lookup("sample", "3").unwrap();
+        assert_eq!(
+            lookup
+                .visit_key("é".as_bytes(), |r| {
+                    assert!(*r == row());
+                    Ok(())
+                })
+                .unwrap(),
+            1
+        );
+        assert_eq!(lookup.visit_key(b"missing", |_| panic!()).unwrap(), 0);
+        assert!(store.lookup("sample", "0").is_err());
+        assert!(store.lookup("sample", "unknown").is_err());
+        drop(lookup);
+        drop(store);
+        std::fs::remove_file(path).unwrap();
+    }
+}
