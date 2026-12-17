@@ -450,7 +450,9 @@ fn bare_tool_definitions() -> Value {
         },        {
             "name": "get_memory",
             "description": "Retrieve a single memory by ID, or by the short id a compact recall shows on a cut line.",
-            "inputSchema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] }
+            "inputSchema": { "type": "object", "properties": { "id": { "type": "string" }, "history": {"type":"boolean","description":"Local revision previews. Use before to page or revision for one full version."},
+                    "before":{"type":"integer","minimum":1}, "revision":{"type":"integer","minimum":1},
+                    "limit":{"type":"integer","minimum":1,"maximum":10} }, "required": ["id"] }
         },
         {
             "name": "update_memory",
@@ -1334,6 +1336,7 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value, approve: Option<f
         "add_transcript" => handle_add_transcript(db, args),
         "ingest_session" => handle_ingest_session(db, args),
         "search_memory" => handle_search(db, args),
+        "get_memory" if args["history"] == true && approve.is_none() => tool_error("History requires a local connection."),
         "get_memory" => handle_get(db, args),
         "update_memory" => handle_update(db, args),
         "list_archived" => handle_list_archived(db, args),
@@ -2188,6 +2191,18 @@ fn handle_get(db: &Database, args: &Value) -> Value {
     };
     match db.get_memory_by_id_or_prefix(id) {
         Ok(Some(mem)) => {
+            if args["history"] == true {
+                for key in ["before", "revision", "limit"] {
+                    if args.get(key).is_some_and(|value| value.as_i64().is_none_or(|number| number <= 0)) {
+                        return tool_error("Expected a positive integer.");
+                    }
+                }
+                let limit = args["limit"].as_u64().unwrap_or(3).min(11) as usize;
+                return match db.revision_page(&mem.id, args["before"].as_i64(), limit, args["revision"].as_i64()) {
+                    Ok(page) => tool_result(&page.to_string()),
+                    Err(error) => tool_error(&error),
+                };
+            }
             let verification = db.verification(&mem, false);
             let mut output = json!(mem);
             if let Some(verification) = verification {

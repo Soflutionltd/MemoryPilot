@@ -718,3 +718,62 @@ fn the_journal_records_each_change_and_never_the_text_of_a_deleted_memory() {
     let (none, _) = db.changes_since(chrono::Utc::now() + chrono::Duration::seconds(5), None, &[], 100).expect("later");
     assert!(none.is_empty());
 }
+
+#[test]
+fn revision_history_is_paged_and_erased_only_on_permanent_delete() {
+    let workspace = Workspace::new("revision-ledger");
+    let db = workspace.open();
+    let id = add(&db, "We keep the initial export format for now.", "decision", "sample");
+    for number in 1..=9 {
+        let version = format!("The export format is now revision {number}.");
+        db.update_memory_full(
+            &id,
+            &super::MemoryEdit {
+                content: Some(&version),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    let page = db.revision_page(&id, None, 5, None).unwrap();
+    assert_eq!(page["history"].as_array().unwrap().len(), 5);
+    let next = db.revision_page(&id, page["next_before"].as_i64(), 5, None).unwrap();
+    assert_eq!(next["history"][4]["text"], "We keep the initial export format for now.");
+    let original = next["history"][4]["revision"].as_i64();
+    assert!(db.archive_and_delete(&id, "manual_delete", None).unwrap());
+    assert_eq!(
+        db.revision_page(&id, None, 1, original).unwrap()["history"],
+        serde_json::json!([])
+    );
+    db.restore_archived(&id).unwrap().unwrap();
+    assert_eq!(
+        db.revision_page(&id, None, 1, original).unwrap()["history"][0]["kind"],
+        "decision"
+    );
+    assert!(db.delete_memory(&id).unwrap());
+    let remaining: i64 = db
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM memory_revisions WHERE memory_id=?1",
+            [&id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining, 0);
+    db.conn
+        .execute(
+            "INSERT INTO memory_changes (at,action,memory_id) VALUES('2001-01-01T00:00:00.000Z','deleted','historic')",
+            [],
+        )
+        .unwrap();
+    let (_, total) = db.changes_since(chrono::DateTime::UNIX_EPOCH, None, &[], 50).unwrap();
+    assert!(total >= 12);
+    assert!(db
+        .conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM memory_changes WHERE memory_id='historic')",
+            [],
+            |row| row.get::<_, bool>(0)
+        )
+        .unwrap());
+}

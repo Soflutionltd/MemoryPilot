@@ -66,6 +66,7 @@ const MIGRATIONS: &[(i32, &str)] = &[
                      (SELECT replaced_by FROM memories_archive WHERE id = OLD.id));
          END;",
     ),
+    (4, include_str!("revisions.sql")),
 ];
 
 /// The schema version this binary writes.

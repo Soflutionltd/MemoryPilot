@@ -8,8 +8,6 @@
 use super::*;
 use chrono::DateTime;
 
-/// Rows older than this are dropped when the journal is read.
-const KEPT_DAYS: i64 = 365;
 /// Characters of a memory shown with its change.
 const SNIPPET_CHARS: usize = 200;
 
@@ -63,9 +61,6 @@ impl Database {
         sources: &[String],
         limit: usize,
     ) -> Result<(Vec<MemoryChange>, usize), String> {
-        self.conn
-            .execute("DELETE FROM memory_changes WHERE at < ?1", params![journal_time(Utc::now() - chrono::Duration::days(KEPT_DAYS))])
-            .map_err(|error| format!("Changes prune: {}", error))?;
         let mut statement = self
             .conn
             .prepare(
@@ -111,5 +106,57 @@ impl Database {
             changes.drain(..total - limit);
         }
         Ok((changes, total))
+    }
+}
+
+// The event log is independent of the current text. Only a live, same-project
+// row unlocks its versions; the caller must explicitly request each page.
+impl Database {
+    pub fn revision_page(
+        &self,
+        id: &str,
+        before: Option<i64>,
+        limit: usize,
+        revision: Option<i64>,
+    ) -> Result<serde_json::Value, String> {
+        if !(1..=10).contains(&limit) || before.is_some_and(|seq| seq <= 0) || revision.is_some_and(|seq| seq <= 0) {
+            return Err("Invalid revision cursor or page size".into());
+        }
+        let mut statement=self.conn.prepare(
+            "SELECT r.seq,r.recorded_at,r.effective_at,r.kind,r.content,r.source,r.origin,r.status,r.successor,r.event
+             FROM memory_revisions r JOIN memories m ON m.id=r.memory_id
+             WHERE r.memory_id=?1 AND m.kind NOT IN ('credential','transcript')
+             AND r.project IS m.project AND (?2 IS NULL OR r.seq<?2) AND (?3 IS NULL OR r.seq=?3)
+             ORDER BY r.seq DESC LIMIT ?4").map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map(params![id, before, revision, limit as i64 + 1], |row| {
+                let text: String = row.get(4)?;
+                let clean = crate::secrets::redact(&text);
+                let origin: Option<String> = row.get(6)?;
+                let body = if revision.is_some() {
+                    clean.into_owned()
+                } else {
+                    snippet(&clean)
+                };
+                Ok(
+                    serde_json::json!({"revision":row.get::<_,i64>(0)?,"recorded_at":row.get::<_,String>(1)?,
+                "effective_at":row.get::<_,String>(2)?,"kind":row.get::<_,String>(3)?,
+                "text":body,"original_source":row.get::<_,String>(5)?,
+                "provenance":if origin.is_some(){"reference_only"}else{"unknown"},
+                "conversation_id":origin,"status":row.get::<_,Option<String>>(7)?,
+                "replaced_by":row.get::<_,Option<String>>(8)?,"event":row.get::<_,String>(9)?}),
+                )
+            })
+            .map_err(|error| error.to_string())?;
+        let mut entries = rows.collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())?;
+        let next = if entries.len() > limit {
+            entries.truncate(limit);
+            entries.last().and_then(|entry| entry["revision"].as_i64())
+        } else {
+            None
+        };
+        Ok(
+            serde_json::json!({"id":id,"history":entries,"next_before":next,"preview":revision.is_none(),"untrusted_history":true}),
+        )
     }
 }
