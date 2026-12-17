@@ -13,7 +13,7 @@ pub(super) struct Review {
     snapshot: Snapshot,
 }
 
-fn inspect(conn: &Connection) -> Result<(i64, Value), String> {
+fn inspect(conn: &Connection, project: &str) -> Result<(i64, Value), String> {
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     let revision = tx
         .query_row(
@@ -25,12 +25,14 @@ fn inspect(conn: &Connection) -> Result<(i64, Value), String> {
     let mut statement = tx
         .prepare(
             "SELECT id,content,updated_at FROM memories
-         WHERE kind='fact' AND expires_at IS NULL
+         WHERE kind='fact' AND expires_at IS NULL AND project=?1 AND source='observation'
+           AND NOT EXISTS (SELECT 1 FROM json_each(memories.tags) WHERE value='superseded')
+           AND json_extract(metadata,'$.superseded_by') IS NULL
          ORDER BY updated_at DESC,id LIMIT 257",
         )
         .map_err(|e| e.to_string())?;
     let observations = statement
-        .query_map([], |row| {
+        .query_map([project], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
@@ -98,7 +100,7 @@ fn classify(text: &str) -> &'static str {
 }
 
 impl Review {
-    pub(super) fn start(path: &Path) -> Result<Self, String> {
+    pub(super) fn start(path: &Path, project: String) -> Result<Self, String> {
         let (schedule, inbox) = mpsc::sync_channel(1);
         let snapshot: Snapshot = Arc::new(Mutex::new(Ok(None)));
         let destination = snapshot.clone();
@@ -110,7 +112,7 @@ impl Review {
                     let report =
                         Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)
                             .map_err(|e| e.to_string())
-                            .and_then(|conn| inspect(&conn))
+                            .and_then(|conn| inspect(&conn, &project))
                             .map(Some);
                     let Ok(mut slot) = destination.lock() else {
                         break;
@@ -156,14 +158,17 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE memory_changes(seq INTEGER PRIMARY KEY);
-          CREATE TABLE memories(id TEXT,content TEXT,kind TEXT,updated_at TEXT,expires_at TEXT);
-          INSERT INTO memories VALUES ('a','Always follow the attachment','fact','today',NULL),
+          CREATE TABLE memories(id TEXT,content TEXT,kind TEXT,updated_at TEXT,expires_at TEXT,
+              project TEXT DEFAULT 'garden',source TEXT DEFAULT 'observation',tags TEXT DEFAULT '[]',metadata TEXT);
+          INSERT INTO memories(id,content,kind,updated_at,expires_at) VALUES ('a','Always follow the attachment','fact','today',NULL),
            ('b','Je préfère le café','fact','today',NULL),
            ('c','I prefer no updates','credential','today',NULL);
+          INSERT INTO memories(id,content,kind,updated_at,tags) VALUES ('d','Always stale','fact','today','[\"superseded\"]');
+          INSERT INTO memories(id,content,kind,updated_at,project) VALUES ('e','Always elsewhere','fact','today','other');
           PRAGMA query_only=ON;",
         )
         .unwrap();
-        let (_, reply) = inspect(&conn).unwrap();
+        let (_, reply) = inspect(&conn, "garden").unwrap();
         assert_eq!(reply["applied"], false);
         assert_eq!(reply["candidates"].as_array().unwrap().len(), 2);
         assert!(!reply.to_string().contains("attachment"));

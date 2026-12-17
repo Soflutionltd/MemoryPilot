@@ -38,6 +38,8 @@ impl Scope {
         {
             return Err("Missing or invalid private workspace identity".into());
         }
+        let project = db::Database::canonical_project_name(ids[2])
+            .ok_or("Expected a concrete private project")?;
         let mut digest = Sha256::new();
         for id in ids {
             digest.update([id.len() as u8]);
@@ -51,7 +53,7 @@ impl Scope {
                 .collect::<String>(),
         );
         Ok(Self {
-            project: ids[2].to_owned(),
+            project,
             directory,
             review: None,
             voice: std::cell::RefCell::new(None),
@@ -62,25 +64,27 @@ impl Scope {
         if !TOOLS.contains(&name) || !args.is_object() {
             return protocol::tool_error("Tool unavailable in private workspace");
         }
-        if args
-            .get("project")
-            .is_some_and(|p| p.as_str() != Some(self.project.as_str()))
-            || [
-                "user",
-                "user_id",
-                "owner",
-                "application",
-                "app_id",
-                "working_dir",
-                "session_id",
-                "thread_id",
-                "window_id",
-                "client",
-                "source",
-                "scope",
-            ]
-            .iter()
-            .any(|key| args.get(key).is_some())
+        if args.get("project").is_some_and(|p| {
+            p.as_str()
+                .and_then(db::Database::canonical_project_name)
+                .as_ref()
+                != Some(&self.project)
+        }) || [
+            "user",
+            "user_id",
+            "owner",
+            "application",
+            "app_id",
+            "working_dir",
+            "session_id",
+            "thread_id",
+            "window_id",
+            "client",
+            "source",
+            "scope",
+        ]
+        .iter()
+        .any(|key| args.get(key).is_some())
         {
             return protocol::tool_error("Workspace is fixed by the launcher");
         }
@@ -105,14 +109,6 @@ impl Scope {
                     Some(Value::String(text)) => text.trim(),
                     _ => return protocol::tool_error("Expected a text query"),
                 };
-                if query.is_empty() {
-                    return match db.get_user_profile(Some(240)) {
-                        Ok(profile) => protocol::tool_result(
-                            &json!({"level":1,"status":"profile","profile":profile}).to_string(),
-                        ),
-                        Err(message) => protocol::tool_error(&message),
-                    };
-                }
                 let budget = match args.get("budget_ms") {
                     None => 20,
                     Some(value) => match value.as_u64() {
@@ -282,7 +278,7 @@ pub(super) fn run() -> Result<(), String> {
     std::env::set_var("MEMORYPILOT_SKILLS", "off");
     let database = db::Database::open()?;
     let path = memorypilot_core::layout::memory_db().ok_or("Missing private storage")?;
-    scope.review = Some(review::Review::start(&path)?);
+    scope.review = Some(review::Review::start(&path, scope.project.clone())?);
     *scope.voice.borrow_mut() = Some(voice::Voice::start(&path, scope.project.clone())?);
     let mut out = io::stdout().lock();
     for line in io::stdin().lock().lines() {
@@ -296,6 +292,20 @@ pub(super) fn run() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[test]
+    fn indirect_database_paths_are_rejected() {
+        let root = std::env::temp_dir().join(format!(
+            "mp-link-{}-{}",
+            std::process::id(),
+            chrono::Utc::now().timestamp_micros()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        std::os::unix::fs::symlink(root.join("outside"), root.join("memory.db")).unwrap();
+        assert!(check_tree(&root, 0).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn identities_are_unambiguous_and_required() {
         let root = std::env::temp_dir();

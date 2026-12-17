@@ -3,7 +3,7 @@
 use super::*;
 
 impl Database {
-    pub(super) fn canonical_project_name(name: &str) -> Option<String> {
+    pub fn canonical_project_name(name: &str) -> Option<String> {
         let trimmed = name.trim();
         if trimmed.is_empty() {
             return None;
