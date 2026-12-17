@@ -49,15 +49,38 @@ fn decode(bytes: &[u8], size: usize, first: usize, out: &mut [f32]) {
 }
 fn project(weights: &mut &[u8], input: &Array2<f32>, rows: usize) -> Array2<f32> {
     let size = input.ncols() * rows;
-    let mut mat = Array2::zeros((rows, input.ncols()));
-    decode(
-        weights,
-        size,
-        0,
-        mat.as_slice_mut().expect("contiguous weights"),
-    );
-    *weights = &weights[size + 5 * (size / BLOCK)..];
-    input.dot(&mat.t())
+    use rayon::prelude::*;
+    let (packed, tail) = weights.split_at(size + 5 * (size / BLOCK));
+    *weights = tail;
+    // Partition output channels only. Every dot product keeps its original
+    // reduction order and the packed scales stay relative to the whole layer.
+    let mut output = Array2::zeros((rows, input.nrows()));
+    let stripe = 192;
+    output
+        .as_slice_mut()
+        .expect("contiguous output")
+        .par_chunks_mut(stripe * input.nrows())
+        .enumerate()
+        .for_each(|(i, chunk)| {
+            let width = chunk.len() / input.nrows();
+            let mut mat = Array2::zeros((width, input.ncols()));
+            decode(
+                packed,
+                size,
+                i * stripe * input.ncols(),
+                mat.as_slice_mut().expect("contiguous weights"),
+            );
+            let mut target = ndarray::ArrayViewMut2::from_shape((width, input.nrows()), chunk)
+                .expect("projection stripe");
+            ndarray::linalg::general_mat_mul(
+                1.,
+                input,
+                &mat.t(),
+                0.,
+                &mut target.view_mut().reversed_axes(),
+            );
+        });
+    output.reversed_axes().as_standard_layout().into_owned()
 }
 fn norm(input: &Array2<f32>, bytes: &[u8]) -> Array2<f32> {
     let mut result = input.clone();
@@ -230,6 +253,24 @@ pub fn check_header() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn striped_projection_matches_full_decode() {
+        for (columns, rows) in [(DIM, DIM), (4 * DIM, DIM), (DIM, DIM * 4)] {
+            let size = rows * columns;
+            let mut packed = (0..size + 5 * size / BLOCK)
+                .map(|i| (i % 251) as u8)
+                .collect::<Vec<_>>();
+            for chunk in packed[size..size + size / BLOCK * 4].chunks_mut(4) {
+                chunk.copy_from_slice(&0.01_f32.to_le_bytes());
+            }
+            let input = Array2::from_shape_fn((11, columns), |(i, j)| ((i + j) % 19) as f32 / 19.);
+            let mut mat = Array2::zeros((rows, columns));
+            decode(&packed, size, 0, mat.as_slice_mut().unwrap());
+            let mut bytes = packed.as_slice();
+            assert_eq!(project(&mut bytes, &input, rows), input.dot(&mat.t()));
+            assert!(bytes.is_empty());
+        }
+    }
     #[test]
     fn signed_blocks_and_offsets() {
         let mut bytes = vec![5; 64];

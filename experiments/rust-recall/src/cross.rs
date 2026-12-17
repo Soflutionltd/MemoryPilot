@@ -24,8 +24,33 @@ fn gelu(v: f32) -> f32 {
 fn projection(input: &Array2<f32>, weights: &mut &[f32], width: usize) -> Array2<f32> {
     let (mat, tail) = weights.split_at(input.ncols() * width);
     *weights = tail;
-    input
-        .dot(&ArrayView2::from_shape((input.ncols(), width), mat).expect("fixed projection layout"))
+    let weights =
+        ArrayView2::from_shape((input.ncols(), width), mat).expect("fixed projection layout");
+    if input.nrows() < 96 || width < 64 {
+        return input.dot(&weights);
+    }
+    // Distribute independent token rows without changing reduction order.
+    use rayon::prelude::*;
+    let mut out = Array2::zeros((input.nrows(), width));
+    let chunk = 64;
+    out.as_slice_mut()
+        .expect("contiguous projection")
+        .par_chunks_mut(chunk * width)
+        .enumerate()
+        .for_each(|(i, part)| {
+            let first = i * chunk;
+            let len = part.len() / width;
+            let mut dst =
+                ndarray::ArrayViewMut2::from_shape((len, width), part).expect("token rows");
+            ndarray::linalg::general_mat_mul(
+                1.,
+                &input.slice(s![first..first + len, ..]),
+                &weights,
+                0.,
+                &mut dst,
+            );
+        });
+    out
 }
 fn normalize(input: &Array2<f32>, weight: &[f32]) -> Array2<f32> {
     let mut normalized = input.clone();
@@ -208,6 +233,15 @@ pub fn adjustment(logit: f32, strong_lead: bool) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parallel_projection_preserves_every_row() {
+        let input = Array2::from_shape_fn((157, D), |(i, j)| ((i * 3 + j) % 17) as f32 / 17.);
+        let weights = Array2::from_shape_fn((D, 128), |(i, j)| ((i + j * 7) % 29) as f32 / 29.);
+        let expected = input.dot(&weights);
+        let mut packed = weights.as_slice().unwrap();
+        assert_eq!(projection(&input, &mut packed, 128), expected);
+        assert!(packed.is_empty());
+    }
     #[test]
     fn bounded_correction() {
         assert!(adjustment(8., true) - adjustment(-8., true) <= 0.02);

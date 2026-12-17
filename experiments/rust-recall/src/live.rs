@@ -1,20 +1,34 @@
 //! Run the verified e6c1eaa path over a single authorized snapshot.
-//! Only the model weights survive a call. No on-disk index or global ID map.
+//! Indexes belong to an authorized session, never to a global ID map.
 use super::*;
 
 pub struct SearchIndex {
     engine: Engine,
+    model: std::sync::Arc<()>,
 }
+impl SearchIndex {
+    pub fn built_by(&self, engine: &VerifiedEngine) -> bool {
+        std::sync::Arc::ptr_eq(&self.model, &engine.identity)
+    }
+    pub fn quantized_row(&self, index: usize) -> Option<&[u8]> {
+        match &self.engine.vectors {
+            Vectors::Neural(matrix) => matrix.resident_row(index),
+            _ => None,
+        }
+    }
+}
+#[derive(Clone)]
 pub struct RankedEvidence {
     pub positions: Vec<usize>,
     pub passage: Option<EvidenceHit>,
 }
 pub struct VerifiedEngine {
+    identity: std::sync::Arc<()>,
     encoder: neural::Model,
     ranker: cross::Cross,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct EvidenceHit {
     pub index: usize,
     pub start: usize,
@@ -24,11 +38,18 @@ pub struct EvidenceHit {
 impl VerifiedEngine {
     pub fn open(encoder: &Path, tokenizer: &Path, weights: &Path) -> Result<Self> {
         Ok(Self {
+            identity: std::sync::Arc::new(()),
             encoder: neural::Model::open(encoder)?,
             ranker: cross::Cross::open(tokenizer, weights)?,
         })
     }
 
+    pub fn query_vector(&self, query: &str) -> Result<Vec<u8>> {
+        if query.trim().is_empty() || query.len() > 4096 {
+            return Err("Invalid search text".into());
+        }
+        Ok(neural::quantize(&self.encoder.encode(&format!("Query: {query}"))?)?.to_vec())
+    }
     pub fn verify(
         &self,
         query: &str,
@@ -72,46 +93,83 @@ impl VerifiedEngine {
         &self,
         candidates: impl IntoIterator<Item = (&'a str, Option<Result<[u8; SIZE]>>)>,
     ) -> Result<SearchIndex> {
-        let candidates = candidates.into_iter();
-        let mut rows = Vec::with_capacity(candidates.size_hint().0);
-        let mut schema = Schema::builder();
-        let body = schema.add_text_field("body", TEXT);
-        let key = schema.add_u64_field("key", FAST);
-        let index = Index::create_in_ram(schema.build());
-        let mut writer = index.writer_with_num_threads(1, 16_000_000)?;
-        let db = Database::builder()
-            .set_cache_size(1024 * 1024)
-            .create_with_backend(redb::backends::InMemoryBackend::new())?;
-        let tx = db.begin_write()?;
-        {
-            let mut docs = tx.open_table(TEXTS)?;
-            for (position, (text, vector)) in candidates.enumerate() {
-                if text.trim().is_empty() || text.len() > 65536 {
-                    return Err("Unsupported verified document length".into());
-                }
-                let id = position as u64 + 1;
-                docs.insert(id, text)?;
-                writer.add_document(doc!(body=>text,key=>id))?;
-                rows.push(match vector {
-                    Some(values) => values?,
-                    None => neural::quantize(&self.encoder.encode(&format!("Document: {text}"))?)?,
-                });
+        let mut rows = Vec::new();
+        let mut bodies = Vec::new();
+        let mut missing = Vec::new();
+        for (text, vector) in candidates {
+            if text.trim().is_empty() || text.len() > 65536 {
+                return Err("Unsupported verified document length".into());
+            }
+            bodies.push(text);
+            if let Some(vector) = vector {
+                rows.push(vector?);
+            } else {
+                missing.push((rows.len(), text));
+                rows.push([0; SIZE]);
             }
         }
-        tx.commit()?;
-        writer.commit()?;
-        writer.wait_merging_threads()?;
-        let engine = Engine {
-            reader: index.reader()?,
-            parser: QueryParser::for_index(&index, vec![body]),
-            db,
-            vectors: Vectors::Neural(semantic::Matrix::resident(rows)),
-        };
-        Ok(SearchIndex { engine })
+        let workers = std::thread::available_parallelism()?.get().min(3);
+        std::thread::scope(|scope| -> Result<SearchIndex> {
+            let jobs = missing
+                .chunks(missing.len().div_ceil(workers).max(1))
+                .map(|chunk| {
+                    scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(|&(i, text)| {
+                                self.encoder
+                                    .encode(&format!("Document: {text}"))
+                                    .and_then(|v| neural::quantize(&v))
+                                    .map(|v| (i, v))
+                                    .map_err(|e| e.to_string())
+                            })
+                            .collect::<std::result::Result<Vec<_>, String>>()
+                    })
+                })
+                .collect::<Vec<_>>();
+            let mut schema = Schema::builder();
+            let body = schema.add_text_field("body", TEXT);
+            let key = schema.add_u64_field("key", FAST);
+            let index = Index::create_in_ram(schema.build());
+            let mut writer = index.writer_with_num_threads(1, 16_000_000)?;
+            let db = Database::builder()
+                .set_cache_size(1024 * 1024)
+                .create_with_backend(redb::backends::InMemoryBackend::new())?;
+            let tx = db.begin_write()?;
+            {
+                let mut docs = tx.open_table(TEXTS)?;
+                for (position, text) in bodies.into_iter().enumerate() {
+                    let id = position as u64 + 1;
+                    docs.insert(id, text)?;
+                    writer.add_document(doc!(body=>text,key=>id))?;
+                }
+            }
+            tx.commit()?;
+            writer.commit()?;
+            writer.wait_merging_threads()?;
+            for job in jobs {
+                for (i, v) in job.join().map_err(|_| "Document encoder stopped")?? {
+                    rows[i] = v;
+                }
+            }
+            let engine = Engine {
+                reader: index.reader()?,
+                parser: QueryParser::for_index(&index, vec![body]),
+                db,
+                vectors: Vectors::Neural(semantic::Matrix::resident(rows)),
+            };
+            Ok(SearchIndex {
+                engine,
+                model: self.identity.clone(),
+            })
+        })
     }
     pub fn search_index(&self, index: &SearchIndex, query: &str) -> Result<RankedEvidence> {
         if query.trim().is_empty() || query.len() > 4096 {
             return Err("Invalid search text".into());
+        }
+        if !index.built_by(self) {
+            return Err("Index belongs to another model instance".into());
         }
         let engine = &index.engine;
         let vector = neural::quantize(&self.encoder.encode(&format!("Query: {query}"))?)?;

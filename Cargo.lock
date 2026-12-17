@@ -2664,6 +2664,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "ndarray",
+ "rayon",
  "redb",
  "rustc-hash",
  "serde",

@@ -40,6 +40,9 @@ impl Matrix {
             count,
         })
     }
+    pub(super) fn resident_row(&self, index: usize) -> Option<&[u8]> {
+        self.resident.as_ref()?.get(index).map(|row| row.as_slice())
+    }
     pub fn resident(rows: Vec<[u8; SIZE]>) -> Self {
         Self {
             count: rows.len(),
