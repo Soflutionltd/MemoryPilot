@@ -16,6 +16,8 @@ pub(crate) fn local(text: &str) -> &str {
         "Read or publish a task handoff" => "Publier une passation de tâche",
         "Rate a memory's usefulness" => "Évaluer l’utilité d’un souvenir",
         "Clear session notes" => "Effacer les notes de session",
+        "Unlock Notes" => "Déverrouiller Notes",
+        "Update a note" => "Modifier une note",
         "Update a memory" => "Modifier un souvenir",
         "Permanently delete a credential" => "Supprimer définitivement un identifiant",
         "Archive one memory" => "Archiver un souvenir",

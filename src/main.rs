@@ -7,6 +7,7 @@ mod approval;
 mod caller;
 mod correction;
 mod panel;
+mod notes;
 mod conversations_cli;
 mod hooks;
 #[cfg(feature = "http")]

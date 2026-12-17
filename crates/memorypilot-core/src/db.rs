@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use uuid::Uuid;
 
+#[path = "db/notebook.rs"]
+mod notebook;
 #[path = "db/benchmark.rs"]
 mod benchmark;
 #[path = "db/benchmark_fr.rs"]

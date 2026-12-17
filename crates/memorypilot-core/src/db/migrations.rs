@@ -67,6 +67,9 @@ const MIGRATIONS: &[(i32, &str)] = &[
          END;",
     ),
     (4, include_str!("revisions.sql")),
+    (5, "CREATE TABLE notebook_versions (
+        seq INTEGER PRIMARY KEY, id TEXT NOT NULL, revision INTEGER NOT NULL,
+        document TEXT NOT NULL CHECK(json_valid(document)), UNIQUE(id,revision));"),
 ];
 
 /// The schema version this binary writes.
