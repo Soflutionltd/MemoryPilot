@@ -137,3 +137,13 @@ impl Session<'_> {
         Ok(json!({"count":items.len(),"items":items}))
     }
 }
+impl Working {
+    pub(super) fn relocate(&mut self, old: &Scope, new: &Scope, name: &str) {
+        for item in &mut self.0 {
+            if &item.scope == old {
+                item.scope.clone_from(new);
+                item.body["project"] = json!(name);
+            }
+        }
+    }
+}

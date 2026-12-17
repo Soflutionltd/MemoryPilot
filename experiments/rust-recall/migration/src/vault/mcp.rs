@@ -35,6 +35,27 @@ const CORE_TOOLS: &[&str] = &[
 ];
 
 const TOOLS: &[(&str, &str, &[&str], &[&str])] = &[
+    ("toggle_auto_lint","Enable or disable the bound project diagnostic watcher.",&["enabled"],&[]),
+    ("change_protection","Change one locally approved rule. Permanent deletion stays blocked.",&["rule"],&["mode","enabled"]),
+    ("reveal_secret","Resolve a credential through LocalVault. Use the returned field request directly in LocalVault.",&["id","reason"],&[]),
+    (
+        "rebuild_episodes",
+        "Refresh hourly, daily and long-term episodes in writable projects.",
+        &[],
+        &["project"],
+    ),
+    (
+        "rename_project",
+        "Rename a project while retaining history and its old alias.",
+        &["old_name", "new_name"],
+        &["new_path", "dry_run"],
+    ),
+    (
+        "merge_projects",
+        "Combine projects with compatible access. Reject task collisions.",
+        &["source", "target"],
+        &["dry_run"],
+    ),
     (
         "set_config",
         "Set compact_default, tools_profile or episode_absolute_floor for this application.",
@@ -563,8 +584,8 @@ fn field_schema(key: &str) -> Value {
         "agents" | "tags" => json!({"type":"array","items":{"type":"string"}}),
         "memories" => json!({"type":"array","items":{"type":"object"},"maxItems":500,"minItems":1}),
         "importance" => json!({"type":"integer","minimum":1,"maximum":5}),
-        "drill_down" | "episodes_only" | "compact" | "explain" | "shared" | "all" | "reset"
-        | "success" | "useful" | "history" | "archive" => {
+        "enabled" | "drill_down" | "episodes_only" | "compact" | "explain" | "shared" | "all"
+        | "reset" | "success" | "useful" | "history" | "archive" => {
             json!({"type":"boolean"})
         }
         "expected_revision" | "offset" => json!({"type":"integer","minimum":0}),
@@ -653,8 +674,8 @@ pub(super) fn validate(name: &str, args: &Value) -> Result<()> {
                         .all(|item| validate("add_memory", item).is_ok())
             }),
             "importance" => value.as_u64().is_some_and(|v| (1..=5).contains(&v)),
-            "drill_down" | "episodes_only" | "compact" | "explain" | "shared" | "all" | "reset"
-            | "success" | "useful" | "history" | "archive" => value.is_boolean(),
+            "enabled" | "drill_down" | "episodes_only" | "compact" | "explain" | "shared"
+            | "all" | "reset" | "success" | "useful" | "history" | "archive" => value.is_boolean(),
             "confidence" => value.as_f64().is_some_and(|v| (0.0..=1.0).contains(&v)),
             "depth" => value.as_u64().is_some_and(|v| (1..=5).contains(&v)),
             "scenario_limit" => value.as_u64().is_some_and(|v| (1..=30).contains(&v)),
@@ -764,11 +785,23 @@ impl Peer {
         let offset = args["offset"].as_u64().unwrap_or(0) as usize;
         let string = |key: &str| args[key].as_str().unwrap_or_default();
         let project = session.selected(args)?;
+        session.check_rule(name, args)?;
         let id = string("id");
         let revision = args["revision"].as_u64();
         match name {
             "dedupe_report" | "find_conflicts" | "consolidate_memories" | "supersede_outdated" => {
                 session.compare(name, args, project.as_ref())
+            }
+            "toggle_auto_lint" => {
+                session.toggle_lint(args["enabled"].as_bool().ok_or("Missing enabled")?)
+            }
+            "change_protection" => session.protect(args),
+            "reveal_secret" => session.credential(id, string("reason")),
+            "rebuild_episodes" => {
+                session.rollup(model.ok_or("Local models unavailable")?, project.as_ref())
+            }
+            "merge_projects" | "rename_project" => {
+                session.move_project(name == "merge_projects", args)
             }
             "set_config" => session.configure(string("key"), string("value")),
             "migrate_v1" => session.migrate_v1(),
@@ -890,7 +923,7 @@ impl Peer {
                     && !item.1.tags.contains("pinned")
                     && !item.1.tags.contains("critical");
                 let id = item.0.id.clone();
-                let mut reply = session.batch(vec![item])?["results"][0].clone();
+                let mut reply = session.indexed_batch(vec![item], model)?["results"][0].clone();
                 self.receipts
                     .retain(|_, (_, time)| time.elapsed().as_secs() < 900);
                 if eligible && self.receipts.len() < 4096 {
@@ -916,7 +949,7 @@ impl Peer {
                     .iter()
                     .map(|a| session.addition(a))
                     .collect::<Result<Vec<_>>>()?;
-                session.batch(items)
+                session.indexed_batch(items, model)
             }
             "update_memory" | "delete_memory" | "restore_memory" => {
                 let current = session.get(id).ok_or("Unavailable")?;
@@ -929,7 +962,25 @@ impl Peer {
                     }
                     _ => Change::Archive,
                 };
-                session.change(id, expected, action)?;
+                if let (Some(engine), Change::Replace(content)) = (model, &action) {
+                    if current.archived || current.revision != expected {
+                        return Err("Stale revision".into());
+                    }
+                    let mut record = current.clone();
+                    record.revision = expected.checked_add(1).ok_or("Revision overflow")?;
+                    record.content = (*content).to_owned();
+                    let mut details = session
+                        .vault
+                        .state
+                        .details
+                        .get(id)
+                        .cloned()
+                        .ok_or("Missing details")?;
+                    details.updated = now();
+                    session.indexed_batch(vec![(record, details)], Some(engine))?;
+                } else {
+                    session.change(id, expected, action)?;
+                }
                 Ok(json!({"id":id,"revision":expected+1,"archived":name=="delete_memory"}))
             }
             "get_stats" => Ok(
@@ -976,6 +1027,15 @@ impl Peer {
             "find_related" => Ok(
                 json!({"results":session.traverse(id,args["depth"].as_u64().unwrap_or(1) as usize,args["as_of"].as_str())?.into_iter().take(limit).map(document).collect::<Vec<_>>()}),
             ),
+            "notes"
+                if args["project"].is_string() && matches!(project, Some(Scope::Project(_))) =>
+            {
+                let mut normalized = args.clone();
+                if let Some(Scope::Project(p)) = project {
+                    normalized["project"] = json!(p);
+                }
+                session.notes(&normalized)
+            }
             "notes" => session.notes(args),
             "find_conversation" => Ok(
                 json!({"results":session.find_conversations(string("query"),project.as_ref(),limit)?}),
@@ -1089,6 +1149,211 @@ mod tests {
         let mut vault = Vault::provision(base, "owner")?;
         vault.set_full_default(true)?;
         Ok(vault)
+    }
+    #[test]
+    fn policy_watcher_and_login_are_bound_to_the_host() -> Result<()> {
+        let mut vault = empty("policy")?;
+        let mut peer = Peer::new("owner", "agent", vault.connect("agent")?);
+        peer.call(
+            &mut vault,
+            None,
+            "register_project",
+            &json!({"name":"A","path":"/repo/a"}),
+        )?;
+        let entry = peer.call(
+            &mut vault,
+            None,
+            "add_memory",
+            &json!({"project":"A","content":"first"}),
+        )?;
+        let update = json!({"id":entry["id"],"content":"second"});
+        peer.call(&mut vault, None, "update_memory", &update)?;
+        let policy = json!({"rule":"replace","mode":"deny"});
+        assert!(peer
+            .call(&mut vault, None, "change_protection", &policy)
+            .is_err());
+        vault.bind_approval(|_, _, _| true);
+        peer.call(&mut vault, None, "change_protection", &policy)?;
+        assert!(peer
+            .call(&mut vault, None, "update_memory", &update)
+            .is_err());
+        assert!(peer
+            .call(
+                &mut vault,
+                None,
+                "change_protection",
+                &json!({"rule":"purge","mode":"allow"})
+            )
+            .is_err());
+        vault.bind_linter("agent", "A")?;
+        peer.call(
+            &mut vault,
+            None,
+            "toggle_auto_lint",
+            &json!({"enabled":true}),
+        )?;
+        let mut session = vault.session("owner", "agent", &peer.capability)?;
+        assert!(session.lint_observation("A", Some("diagnostic"))?);
+        assert!(!session.lint_observation("A", Some("diagnostic"))?);
+        assert!(session.lint_observation("B", Some("diagnostic")).is_err());
+        peer.call(
+            &mut vault,
+            None,
+            "toggle_auto_lint",
+            &json!({"enabled":false}),
+        )?;
+        assert!(!vault
+            .session("owner", "agent", &peer.capability)?
+            .lint_observation("A", Some("next"))?);
+        let reference =
+            json!({"item_id":"reference","title":"Sample","account_id":"a","vault_id":"b"});
+        vault.bind_credential("agent",Scope::Project("A".into()),"login",&reference,|title|Ok(json!({"items":[{"title":title,"account_id":"a","vault_id":"b","archived":false,"deleted":false,"has_password":true,"id":"reference","extra":"never copied"}]})))?;
+        let lookup = json!({"id":"login","reason":"test"});
+        let mut mismatch = reference.clone();
+        mismatch["item_id"] = json!("another");
+        vault.bind_credential("agent",Scope::Project("A".into()),"other",&mismatch,|title|Ok(json!({"items":[{"title":title,"account_id":"a","vault_id":"b","archived":false,"deleted":false,"has_password":true,"id":"reference"}]})))?;
+        assert!(peer
+            .call(
+                &mut vault,
+                None,
+                "reveal_secret",
+                &json!({"id":"other","reason":"test"})
+            )
+            .is_err());
+        peer.call(
+            &mut vault,
+            None,
+            "change_protection",
+            &json!({"rule":"organize","mode":"deny"}),
+        )?;
+        assert!(vault
+            .session("owner", "agent", &peer.capability)?
+            .check_rule("unsupersede", &json!({"id":entry["id"]}))
+            .is_err());
+        let field = peer.call(&mut vault, None, "reveal_secret", &lookup)?;
+        assert_eq!(field["arguments"]["item_id"], "reference");
+        assert!(!field.to_string().contains("never copied"));
+        vault.limit("agent", Scope::Project("A".into()), Some(false))?;
+        assert!(peer
+            .call(&mut vault, None, "reveal_secret", &lookup)
+            .is_err());
+        Ok(())
+    }
+    #[test]
+    fn rebuild_is_scoped_idempotent_and_rejects_stale_summaries() -> Result<()> {
+        use std::path::Path;
+        let engine = VerifiedEngine::open(
+            Path::new(&std::env::var("RECALL_JINA_DIR")?),
+            Path::new(&std::env::var("RECALL_RANK_TOKENIZER")?),
+            Path::new(&std::env::var("RECALL_RANK_WEIGHTS")?),
+        )?;
+        let mut vault = empty("episodes")?;
+        let mut peer = Peer::new("owner", "agent", vault.connect("agent")?);
+        for day in [1, 2] {
+            for hour in [10, 11] {
+                for item in [1, 2] {
+                    let saved=peer.call(&mut vault,None,"add_memory",&json!({"project":"Test","content":format!("observation {day} {hour} {item}")}))?;
+                    vault
+                        .state
+                        .details
+                        .get_mut(saved["id"].as_str().ok_or("ID")?)
+                        .ok_or("No details")?
+                        .created = format!("2026-03-{day:02}T{hour}:00:00Z");
+                }
+            }
+        }
+        let args = json!({"project":"Test"});
+        let report = peer.call(&mut vault, Some(&engine), "rebuild_episodes", &args)?;
+        assert_eq!(report["total"], 7);
+        let head = vault.head;
+        peer.call(&mut vault, Some(&engine), "rebuild_episodes", &args)?;
+        assert_eq!(head, vault.head);
+        let root = peer.call(
+            &mut vault,
+            None,
+            "list_episodes",
+            &json!({"level":"longterm"}),
+        )?["episodes"][0]["id"]
+            .clone();
+        let request = json!({"id":root});
+        let detail = peer.call(&mut vault, None, "get_episode", &request)?;
+        assert_eq!(detail["memories"].as_array().map(Vec::len), Some(8));
+        peer.call(
+            &mut vault,
+            None,
+            "update_memory",
+            &json!({"id":detail["memories"][0]["id"],"content":"new observation"}),
+        )?;
+        assert!(peer
+            .call(&mut vault, None, "get_episode", &request)
+            .is_err());
+        Ok(())
+    }
+    #[test]
+    fn moves_are_replayable_and_cannot_widen_permissions() -> Result<()> {
+        let mut vault = empty("moves")?;
+        let mut peer = Peer::new("owner", "agent", vault.connect("agent")?);
+        for name in ["Alpha", "Beta"] {
+            peer.call(
+                &mut vault,
+                None,
+                "register_project",
+                &json!({"name":name,"path":format!("/repo/{name}")}),
+            )?;
+        }
+        let m = peer.call(
+            &mut vault,
+            None,
+            "add_memory",
+            &json!({"project":"Alpha","content":"original"}),
+        )?;
+        let note = peer.call(
+            &mut vault,
+            None,
+            "notes",
+            &json!({"project":"Alpha","action":"create","title":"one","body":"test"}),
+        )?;
+        let head = vault.head;
+        peer.call(
+            &mut vault,
+            None,
+            "rename_project",
+            &json!({"old_name":"Alpha","new_name":"Gamma","dry_run":true}),
+        )?;
+        assert_eq!(vault.head, head);
+        peer.call(
+            &mut vault,
+            None,
+            "rename_project",
+            &json!({"old_name":"Alpha","new_name":"Gamma"}),
+        )?;
+        assert_eq!(vault.rights("agent", &Scope::Project("Alpha".into())), None);
+        let merge = json!({"source":"Gamma","target":"Beta"});
+        vault.limit("restricted", Scope::Project("Gamma".into()), Some(false))?;
+        assert!(peer
+            .call(&mut vault, None, "merge_projects", &merge)
+            .is_err());
+        vault.limit("restricted", Scope::Project("Beta".into()), Some(false))?;
+        peer.call(&mut vault, None, "merge_projects", &merge)?;
+        assert_eq!(vault.state.aliases["Alpha"], "Beta");
+        assert_eq!(
+            peer.call(&mut vault, None, "get_memory", &json!({"id":m["id"]}))?["project"],
+            "Beta"
+        );
+        assert_eq!(
+            peer.call(
+                &mut vault,
+                None,
+                "notes",
+                &json!({"id":note["id"],"action":"read"})
+            )?["project"],
+            "Beta"
+        );
+        let path = std::env::temp_dir().join(format!("mp-move-{}", std::process::id()));
+        let copy = File::create_new(&path)?;
+        std::fs::remove_file(path)?;
+        assert_eq!(vault.backup(&copy)?, vault.head.1);
+        Ok(())
     }
     #[test]
     fn panel_is_local_and_reuses_one_server_without_authorizing_the_agent() -> Result<()> {

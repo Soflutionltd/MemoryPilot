@@ -7,10 +7,14 @@ mod activity;
 mod benchmark;
 #[cfg(feature = "verified-search")]
 mod context;
+#[cfg(feature = "verified-search")]
+pub mod controls;
 mod conversations;
+mod projects;
 mod records;
 #[cfg(feature = "verified-search")]
 mod repository;
+mod rollup;
 #[cfg(feature = "verified-search")]
 mod v1;
 #[cfg(feature = "verified-search")]
@@ -127,6 +131,12 @@ enum Event {
         key: String,
         value: String,
     },
+    Move(projects::Move),
+    Rollup {
+        scopes: BTreeSet<Scope>,
+        summaries: Vec<rollup::Summary>,
+    },
+    Embeddings(Vec<(String, u64, Vec<u8>)>),
 }
 #[derive(Serialize, Deserialize)]
 struct Entry {
@@ -135,6 +145,9 @@ struct Entry {
 }
 #[derive(Default)]
 struct State {
+    #[cfg(feature = "verified-search")]
+    controls: controls::Controls,
+    moves: Vec<(Scope, Scope)>,
     preferences: BTreeMap<String, BTreeMap<String, String>>,
     #[cfg(feature = "verified-search")]
     legacy: v1::Import,
@@ -225,6 +238,28 @@ fn context(binding: &[u8; 32], seq: u64) -> Vec<u8> {
 impl State {
     fn apply(&mut self, event: Event) {
         match event {
+            Event::Embeddings(rows) => {
+                #[cfg(feature = "verified-search")]
+                for (id, revision, vector) in rows {
+                    if self
+                        .records
+                        .get(&id)
+                        .and_then(|v| v.last())
+                        .is_some_and(|m| m.revision == revision)
+                    {
+                        self.vectors.insert(id, vector);
+                    }
+                }
+                #[cfg(not(feature = "verified-search"))]
+                drop(rows);
+            }
+            Event::Rollup { scopes, summaries } => {
+                #[cfg(feature = "verified-search")]
+                self.episodes.replace(scopes, summaries);
+                #[cfg(not(feature = "verified-search"))]
+                drop((scopes, summaries));
+            }
+            Event::Move(change) => self.relocate(change),
             Event::Preference { app, key, value } => {
                 self.preferences.entry(app).or_default().insert(key, value);
             }
@@ -501,6 +536,8 @@ impl Vault {
         if let Some(history) = manifest.iter().find(|r| r.name == "0.memory_revisions") {
             state.history(&base, history)?
         }
+        #[cfg(feature = "verified-search")]
+        state.episodes.freeze(&state.records);
         Ok(Self {
             base,
             binding,
@@ -676,7 +713,10 @@ impl Vault {
     }
     /// Owner view. None means denied, Some(false) read-only, Some(true) read/write.
     pub fn rights(&self, app: &str, scope: &Scope) -> Option<bool> {
-        if !permitted(scope) || !self.state.credentials.contains_key(app) {
+        if self.state.moves.iter().any(|(old, _)| old == scope)
+            || !permitted(scope)
+            || !self.state.credentials.contains_key(app)
+        {
             return None;
         }
         match self.mode(app) {

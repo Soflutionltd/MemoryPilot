@@ -82,3 +82,8 @@ impl Session<'_> {
         Ok(json!({"imported":imported,"skipped":skipped,"status":"unverified"}))
     }
 }
+impl Import {
+    pub(super) fn bound(&self, s: &Scope) -> bool {
+        self.0.contains_key(s)
+    }
+}

@@ -475,6 +475,63 @@ fn verify_access(
             json!({"query":"rehearsal","drill_down":true}),
         )?;
         invoke("pending_external", json!({}))?;
+        let renamed = format!("{project}-renamed");
+        let dest = format!("{project}-merged");
+        invoke(
+            "rename_project",
+            json!({"old_name":project,"new_name":renamed}),
+        )?;
+        invoke(
+            "register_project",
+            json!({"name":dest,"path":format!("/{dest}")}),
+        )?;
+        if invoke("merge_projects", json!({"source":renamed,"target":dest}))?["memories"] != 2 {
+            return Err("Restored merge mismatch".into());
+        }
+        if invoke(
+            "search_in_conversation",
+            json!({"conversation_id":format!("gemini:{project}"),"query":"decision"}),
+        )?["matches"][0]["role"]
+            != "user"
+        {
+            return Err("Lost conversation".into());
+        }
+        guard.bind_linter("all-projects", &dest)?;
+        peer.call(
+            &mut guard,
+            None,
+            "toggle_auto_lint",
+            &json!({"enabled":true}),
+        )?;
+        guard.bind_approval(|_, _, _| true);
+        peer.call(
+            &mut guard,
+            None,
+            "change_protection",
+            &json!({"rule":"replace","mode":"allow"}),
+        )?;
+        if peer
+            .call(
+                &mut guard,
+                None,
+                "change_protection",
+                &json!({"rule":"purge","mode":"allow"}),
+            )
+            .is_ok()
+        {
+            return Err("Unsafe policy".into());
+        }
+        guard.bind_credential("all-projects",memorypilot_transfer::vault::Scope::Project(dest),"fixture",&json!({"item_id":"fixture","account_id":"acct","vault_id":"test","title":"Example"}),|title|Ok(json!({"items":[{"id":"fixture","title":title,"account_id":"acct","vault_id":"test","archived":false,"deleted":false,"has_password":true}]})))?;
+        if peer.call(
+            &mut guard,
+            None,
+            "reveal_secret",
+            &json!({"id":"fixture","reason":"verify binding"}),
+        )?["arguments"]["item_id"]
+            != "fixture"
+        {
+            return Err("Credential binding mismatch".into());
+        }
         replies[1]["result"]["tools"]
             .as_array()
             .ok_or("Missing MCP inventory")?
@@ -505,13 +562,40 @@ fn probe_search(
     let mut cache = SearchCache::default();
     let cases: Vec<[String; 4]> =
         serde_json::from_str(include_str!("../../fixtures/contrast.json"))?;
-    let [content, question, _, _] = &cases[0];
-    let mut session = vault.session("owner", "all-projects", full)?;
-    let id = session.add(Scope::Project("rehearsal-evidence".into()), "fact", content)?;
-    let mut probes = vec![id.clone()];
-    for [body, _, _, _] in cases.iter().skip(1) {
-        probes.push(session.add(Scope::Project("rehearsal-evidence".into()), "fact", body)?);
-    }
+    let question = &cases[0][1];
+    let mut inserter = memorypilot_transfer::vault::mcp::Peer::new(
+        "owner",
+        "probe-ingest",
+        vault.connect("probe-ingest")?,
+    );
+    let insert = |vault: &mut memorypilot_transfer::vault::Vault,
+                  peer: &mut memorypilot_transfer::vault::mcp::Peer,
+                  cases: &[[String; 4]]|
+     -> Result<Vec<String>> {
+        let items=cases.iter().map(|c|serde_json::json!({"project":"rehearsal-evidence","content":c[0],"kind":"fact"})).collect::<Vec<_>>();
+        let added = peer.call(
+            vault,
+            Some(&engine),
+            "add_memories",
+            &serde_json::json!({"memories":items}),
+        )?;
+        added["results"]
+            .as_array()
+            .ok_or("Missing results")?
+            .iter()
+            .map(|r| {
+                r["id"]
+                    .as_str()
+                    .map(String::from)
+                    .ok_or_else(|| "Missing ID".into())
+            })
+            .collect()
+    };
+    let writing = std::time::Instant::now();
+    let probes = insert(vault, &mut inserter, &cases)?;
+    let write_ms = writing.elapsed().as_millis();
+    let id = probes[0].clone();
+    let session = vault.session("owner", "all-projects", full)?;
     let mut times = Vec::new();
     for _ in 0..2 {
         let start = std::time::Instant::now();
@@ -582,6 +666,16 @@ fn probe_search(
     if reply["eligible"] != 1 || reply.to_string().contains(&id) {
         return Err("Cross-scope search leakage".into());
     }
+
+    let summary = inserter.call(
+        vault,
+        Some(&engine),
+        "rebuild_episodes",
+        &serde_json::json!({"project":"rehearsal-evidence"}),
+    )?;
+    if summary["total"].as_u64().unwrap_or_default() == 0 {
+        return Err("No episodes generated".into());
+    }
     let mut session = vault.session("owner", "all-projects", full)?;
     session.change(&id, 1, Change::Archive)?;
     for extra in probes.iter().skip(1) {
@@ -598,8 +692,45 @@ fn probe_search(
     if hidden["eligible"] != 0 {
         return Err("Archived result".into());
     }
+    let extra: Vec<[String; 4]> = serde_json::from_str(include_str!("../../fixtures/reader.json"))?;
+    let ids = insert(vault, &mut inserter, &extra)?;
+    let mut session = vault.session("owner", "all-projects", full)?;
+    let mut reader_times = Vec::new();
+    let (mut correct, mut unsupported, mut responses) = (0, 0, 0);
+    for (expected, [_, positive, negative, answer]) in ids.iter().zip(&extra) {
+        for q in [positive, negative] {
+            let start = std::time::Instant::now();
+            let hit = session.search(&mut cache, &engine, q, None, None, 5)?;
+            reader_times.push(start.elapsed().as_millis());
+            if hit["confidence"]["abstain"] != true {
+                responses += 1;
+                if q == negative {
+                    unsupported += 1;
+                } else if hit["passage"]["id"] == *expected
+                    && hit["passage"]["text"]
+                        .as_str()
+                        .is_some_and(|t| t.to_lowercase().contains(&answer.to_lowercase()))
+                {
+                    correct += 1;
+                }
+            }
+        }
+    }
+    for key in ids {
+        session.change(&key, 1, Change::Archive)?;
+    }
+    reader_times.sort_unstable();
+    let refreshed = inserter.call(
+        vault,
+        Some(&engine),
+        "rebuild_episodes",
+        &serde_json::json!({"project":"rehearsal-evidence"}),
+    )?;
+    if refreshed["total"] != 0 {
+        return Err("Archived source entered episodes".into());
+    }
     Ok(
-        serde_json::json!({"documents":count,"unrelated_ms":unrelated_ms,"cold_warm_ms":times,"repeat_ms":preparation,"sorted_ms":latency,"evidence":evidence,"exact":exact}),
+        serde_json::json!({"documents":count,"write_ms":write_ms,"reader":{"exact":correct,"responses":responses,"unsupported":unsupported,"ms":reader_times},"unrelated_ms":unrelated_ms,"cold_warm_ms":times,"repeat_ms":preparation,"sorted_ms":latency,"evidence":evidence,"exact":exact}),
     )
 }
 #[cfg(test)]

@@ -196,6 +196,13 @@ mod actions {
             Ok(json!({"project":name,"ok":true}))
         }
         pub(in crate::vault) fn batch(&mut self, items: Vec<(Memory, Details)>) -> Result<Value> {
+            self.indexed_batch(items, None)
+        }
+        pub(in crate::vault) fn indexed_batch(
+            &mut self,
+            items: Vec<(Memory, Details)>,
+            model: Option<&rust_recall_lab::VerifiedEngine>,
+        ) -> Result<Value> {
             let mut ids = BTreeSet::new();
             let mut deadlines = Vec::new();
             if items.is_empty() {
@@ -247,6 +254,18 @@ mod actions {
                     .iter()
                     .filter_map(|(m, _)| deadlines.remove_entry(&m.id))
                     .collect::<Vec<_>>();
+                let mut vectors = Vec::new();
+                if let Some(engine) = model {
+                    for (m, _) in &items {
+                        if m.reliable() {
+                            vectors.push((
+                                m.id.clone(),
+                                m.revision,
+                                engine.document_vector(&m.content)?,
+                            ));
+                        }
+                    }
+                }
                 events.push(if times.is_empty() {
                     Event::Batch {
                         app: app.clone(),
@@ -259,6 +278,9 @@ mod actions {
                         deadlines: times,
                     }
                 });
+                if !vectors.is_empty() {
+                    events.push(Event::Embeddings(vectors));
+                }
             }
             self.vault.append_many(events)?;
             Ok(json!({"count":entries.len(),"results":entries}))

@@ -200,7 +200,7 @@ impl<'a> Block<'a> {
     }
 }
 impl Vault {
-    fn conversations(&self) -> Result<&Archive> {
+    pub(super) fn conversations(&self) -> Result<&Archive> {
         let cache = &self.state.conversations;
         if let Some(index) = cache.get() {
             return Ok(index);
@@ -208,6 +208,9 @@ impl Vault {
         let mut index = Archive::load(&self.base)?;
         for delta in &self.state.imports {
             index.add(delta);
+        }
+        for (old, new) in &self.state.moves {
+            index.relocate(old, new);
         }
         Ok(cache.get_or_init(|| index))
     }
@@ -510,6 +513,19 @@ impl Session<'_> {
     }
 }
 
+impl Archive {
+    pub(super) fn relocate(&mut self, old: &Scope, new: &Scope) {
+        for thread in self.threads.values_mut() {
+            if &thread.scope == old {
+                thread.scope.clone_from(new);
+            }
+        }
+    }
+    #[cfg(feature = "verified-search")]
+    pub(super) fn scopes(&self) -> impl Iterator<Item = Scope> + '_ {
+        self.threads.values().map(|t| t.scope.clone())
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -6,6 +6,12 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 include!("../../../../../src/recovery/localvault.rs");
 
+/// Scoped metadata only. The authorized caller requests the field from LocalVault.
+pub fn lookup_login(title: &str) -> Fallible<Value> {
+    let home = dirs::home_dir().ok_or("No home directory")?;
+    let mut hub = Hub::connect(&home, "MemoryPilot login lookup")?;
+    hub.vault("search_items", json!({"query":title}), 2)
+}
 const ACTIVE_TITLE: &str = "MemoryPilot native vault";
 fn verify_personal(listing: &Value, reference: &Value) -> Fallible<()> {
     let matches = listing["vaults"]

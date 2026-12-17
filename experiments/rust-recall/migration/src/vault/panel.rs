@@ -62,6 +62,9 @@ impl Vault {
                 Ok(())
             })?;
         }
+        for (old, _) in &self.state.moves {
+            scopes.remove(old);
+        }
         Ok(scopes)
     }
     fn settings(&self) -> Result<Value> {

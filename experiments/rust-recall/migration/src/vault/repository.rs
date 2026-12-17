@@ -166,3 +166,10 @@ fn redact(value: &mut Value) {
         _ => {}
     }
 }
+impl Resources {
+    pub(super) fn detach(&mut self, s: &Scope) {
+        self.roots.remove(s);
+        self.prompts.remove(s);
+        self.files.remove(s);
+    }
+}

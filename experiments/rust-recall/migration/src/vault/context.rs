@@ -9,6 +9,51 @@ struct Episode {
     children: Vec<String>,
     body: Value,
     vector: Option<Vec<u8>>,
+    revisions: BTreeMap<String, u64>,
+}
+impl Episodes {
+    pub(super) fn freeze(&mut self, records: &BTreeMap<String, Vec<Memory>>) {
+        for episode in self.0.values_mut() {
+            for id in &episode.sources {
+                if let Some(record) = records.get(id).and_then(|versions| versions.last()) {
+                    episode.revisions.insert(id.clone(), record.revision);
+                }
+            }
+        }
+    }
+    pub(super) fn vector(&self, id: &str) -> Option<Vec<u8>> {
+        self.0.get(id)?.vector.clone()
+    }
+    pub(super) fn same(&self, scopes: &BTreeSet<Scope>, summaries: &[rollup::Summary]) -> bool {
+        self.0
+            .values()
+            .filter(|e| scopes.contains(&e.scope))
+            .count()
+            == summaries.len()
+            && summaries.iter().all(|s| self.0.contains_key(&s.id))
+    }
+    pub(super) fn replace(&mut self, scopes: BTreeSet<Scope>, summaries: Vec<rollup::Summary>) {
+        self.0.retain(|_, e| !scopes.contains(&e.scope));
+        for row in summaries {
+            let sources = row
+                .sources
+                .iter()
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>();
+            let body = json!({"id":row.id,"project":project_name(&row.scope),"title":row.title,"summary":row.summary,"level":row.level,"start_at":row.start,"end_at":row.end,"created_at":row.created,"updated_at":row.created,"memory_count":row.count,"salience":row.salience,"source_ids":sources,"child_ids":row.children,"entities":row.entities});
+            self.0.insert(
+                row.id,
+                Episode {
+                    scope: row.scope,
+                    sources,
+                    children: row.children,
+                    body,
+                    vector: Some(row.vector),
+                    revisions: row.sources.into_iter().collect(),
+                },
+            );
+        }
+    }
 }
 impl Episodes {
     pub(super) fn read(&mut self, base: &Transfer, table: &Relation) -> Result<()> {
@@ -25,7 +70,7 @@ impl Episodes {
         let vector=match get("embedding")? {
             Cell::Blob(bytes)=>Some(bytes.clone()),Cell::Null=>None,_=>return Err("Invalid episode vector".into())
         };
-        if self.0.insert(id.into(),Episode{scope,sources,children,body,vector}).is_some(){return Err("Duplicate episode".into());}
+        if self.0.insert(id.into(),Episode{scope,sources,children,body,vector,revisions:BTreeMap::new()}).is_some(){return Err("Duplicate episode".into());}
         Ok(())
     })
     }
@@ -45,8 +90,11 @@ impl Session<'_> {
             return false;
         }
         e.sources.iter().all(|id| {
-            self.get(id)
-                .is_some_and(|m| m.reliable() && m.scope == e.scope)
+            self.get(id).is_some_and(|m| {
+                m.reliable()
+                    && m.scope == e.scope
+                    && e.revisions.get(id).is_none_or(|r| *r == m.revision)
+            })
         }) && e.children.iter().all(|id| {
             self.vault
                 .state
@@ -352,6 +400,16 @@ impl Session<'_> {
                 Ok(Value::String(md))
             }
             _ => Err("Invalid format".into()),
+        }
+    }
+}
+impl Episodes {
+    pub(super) fn relocate(&mut self, old: &Scope, new: &Scope, name: &str) {
+        for item in self.0.values_mut() {
+            if &item.scope == old {
+                item.scope.clone_from(new);
+                item.body["project"] = json!(name);
+            }
         }
     }
 }
