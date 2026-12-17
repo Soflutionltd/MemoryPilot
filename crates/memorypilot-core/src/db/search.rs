@@ -240,6 +240,37 @@ fn candidate_pool(limit: usize, wide: bool) -> usize {
 }
 
 
+fn ranking_margin(results: &[SearchResult], literal: bool) -> f64 {
+    // A literal override is not a calibrated score win. In particular,
+    // a one-item response cannot imply there was no competing candidate.
+    if literal {
+        return 0.0;
+    }
+    match (results.first(), results.get(1)) {
+        (Some(first), Some(second)) if first.score > 0.0 => {
+            ((first.score - second.score) / first.score).clamp(0.0, 1.0)
+        }
+        (Some(_), None) => 1.0,
+        _ => 0.0,
+    }
+}
+
+fn retain_passage(results: &mut Vec<SearchResult>, passage: SearchResult, limit: usize) {
+    results.retain(|hit| hit.memory.id != passage.memory.id);
+    results.insert(0, passage);
+    results.truncate(limit);
+}
+
+fn full_passage(query: &str) -> Option<String> {
+    let text = query.trim();
+    if !(48..=1024).contains(&text.len()) || text.contains(['?', '\0'])
+        || text.split_whitespace().filter(|word| word.chars().any(char::is_alphanumeric)).take(7).count() < 7
+    {
+        return None;
+    }
+    Some(format!("\"{}\"", text.replace('"', "\"\"")))
+}
+
 // Only the first 100 ranks enter fusion. Preserve scan order for ties
 // and the original stable comparator for malformed legacy NaN scores.
 fn best_vectors(scores: &mut Vec<(String, f32, usize)>) {
@@ -399,6 +430,34 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
             &mut all_memories,
             &mut candidate_sources,
         )?;
+    }
+
+    // The short phrase lane only uses six terms. A pasted passage may
+    // share that prefix with thousands of unrelated rows. Give a literal
+    // match its own lexical rank, but keep normal fusion and confidence.
+    let mut literal = None;
+    if let Some(phrase) = full_passage(query).filter(|_| {
+        boundary.is_none() && tags.is_none() && watcher_keywords.is_none()
+    }) {
+        match store.full_text_candidates(&phrase, canonical_project.as_deref(), kind, 2) {
+            Ok(mut matches) if matches.len() == 1 => {
+                let mem = matches.remove(0);
+                if mem.content.contains(query.trim())
+                    && mem.metadata.as_ref().and_then(|meta| meta.get("superseded_by")).is_none()
+                    && mem.kind != "credential"
+                    && !unverified::is_unverified(&mem)
+                    && !supersede::is_superseded(&mem.tags)
+                    && !memories::is_expired(&mem, now)
+                {
+                    literal = Some(mem.id.clone());
+                    bm25_results.insert(mem.id.clone(), 1);
+                    candidate_sources.entry(mem.id.clone()).or_default().insert("fts_passage".into());
+                    all_memories.entry(mem.id.clone()).or_insert(mem);
+                }
+            }
+            Ok(_) => {}
+            Err(_) => eprintln!("[MemoryPilot] extra passage lookup unavailable"),
+        }
     }
 
     // NOTE: lexical synonym expansion (`fts5_synonym_variants`) is
@@ -730,6 +789,16 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
             .then_with(|| a.0.cmp(&b.0))
     });
 
+    // A long literal passage can lose to a common prefix plus a vector
+    // match before the reranker sees it. Keep it in the pool unless its
+    // graph evidence is stale or negative. Date boundaries take priority.
+    let literal = literal.filter(|id| {
+        link_boosts.get(id).is_none_or(|boost| *boost >= 0.0)
+            && triple_counts.get(id).is_none_or(|(_, expired)| *expired == 0)
+    });
+    if let Some(anchor) = &literal {
+        rrf_scores.sort_by_key(|(id, _)| id != anchor);
+    }
     if !dated.is_empty() {
         rrf_scores.sort_by_key(|(id, _)| !dated.contains(id));
     }
@@ -938,6 +1007,12 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     // Retain ambiguous passages as context. Never transfer the cross-encoder
     // confidence of a displaced hit to the dated source.
     let mut cross_score = cross_score;
+    let passage = literal.as_ref().and_then(|anchor| {
+        results.iter().find(|hit| {
+            &hit.memory.id == anchor && hit.memory.content.contains(query.trim())
+                && !unverified::is_unverified(&hit.memory)
+        }).cloned()
+    });
     if !dated.is_empty() {
         if results.first().is_some_and(|hit| !dated.contains(&hit.memory.id)) {
             cross_score = None;
@@ -949,6 +1024,14 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     // MMR redundancy term and the confidence cosine.
     let finalist_ids: Vec<&String> = results.iter().map(|r| &r.memory.id).collect();
     let finalist_vectors = store.batch_memory_vectors(&finalist_ids);
+    // Session fusion can discard a singleton. Restore the exact passage
+    // before assessing the actual head, never using another hit's logit.
+    let ordered = passage.is_some();
+    if let Some(passage) = passage {
+        results = final_order(query, results, &finalist_vectors, limit, wide);
+        retain_passage(&mut results, passage, limit);
+        cross_score = None;
+    }
     let cosine_to_query = |vector: &Vec<f32>| query_emb.as_deref().map(|query_emb| crate::embedding::cosine_similarity(query_emb, vector));
     let finalist_cosines: Vec<f32> = results
         .iter()
@@ -966,15 +1049,11 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     } else {
         0.0
     };
-    let margin = match (results.first(), results.get(1)) {
-        (Some(first), Some(second)) if first.score > 0.0 => {
-            ((first.score - second.score) / first.score).clamp(0.0, 1.0)
-        }
-        (Some(_), None) => 1.0,
-        _ => 0.0,
-    };
+    let margin = ranking_margin(&results, ordered);
 
-    results = final_order(query, results, &finalist_vectors, limit, wide);
+    if !ordered {
+        results = final_order(query, results, &finalist_vectors, limit, wide);
+    }
 
     let mut confidence = if query_emb.is_none() {
         SearchConfidence::words_only(cross_score, margin)
@@ -1036,6 +1115,30 @@ mod pool_tests {
         let tags = vec!["tag".to_string()];
         assert!(super::unranked_ceiling(true, Some(&tags), None) > boosted);
         assert!(super::unranked_ceiling(false, None, Some(&tags)).is_infinite());
+    }
+
+    #[test]
+    fn long_passages_preserve_the_tail_and_escape_query_syntax() {
+        let passage = "A sufficiently long exact passage with the final \"detail\"";
+        assert_eq!(super::full_passage(passage).unwrap(), format!("\"{}\"", passage.replace('"', "\"\"")));
+        assert!(super::full_passage("ordinary short lookup").is_none());
+        assert!(super::full_passage(&format!("{passage}?")).is_none());
+    }
+
+    #[test]
+    fn exact_passage_survives_session_fusion_without_duplicate_or_score_transfer() {
+        let mut results = vec![turn("session__t5", 0.9), turn("session__t4", 0.8)];
+        for _ in 0..2 {
+            super::retain_passage(&mut results, turn("literal", 0.3), 2);
+            assert_eq!(results.len(), 2);
+            assert_eq!(results[0].memory.id, "literal");
+            assert_eq!(results[0].score, 0.3);
+            assert_eq!(results[1].memory.id, "session__t5");
+        }
+        super::retain_passage(&mut results, turn("literal", 0.3), 1);
+        assert_eq!(results.len(), 1);
+        assert_eq!(super::ranking_margin(&results, true), 0.0);
+        assert_eq!(super::ranking_margin(&results, false), 1.0);
     }
 
     fn turn(id: &str, score: f64) -> SearchResult {
