@@ -68,6 +68,9 @@ fn same_unit(a: &str, b: &str) -> bool {
     .any(|group| group.contains(&a) && group.contains(&b))
 }
 pub fn supported(query: &str, q: &[String], body: &str, words: &[String]) -> bool {
+    if !crate::attributes::supported(q, body, words) {
+        return false;
+    }
     let asks = |values: &[&str]| has(q, values);
     let mentions = |values: &[&str]| has(words, values);
     let number = words.iter().any(|w| {
@@ -247,31 +250,6 @@ pub fn supported(query: &str, q: &[String], body: &str, words: &[String]) -> boo
         if asks(units) && !asks(&["old", "years", "ans"]) && !(number && mentions(units)) {
             return false;
         }
-    }
-    if asks(&["delay", "délai", "durée", "duration", "latency", "latence"])
-        && !mentions(&[
-            "seconds",
-            "secondes",
-            "ms",
-            "minutes",
-            "hours",
-            "heures",
-            "days",
-            "jours",
-            "instant",
-            "immediate",
-            "immédiat",
-            "overnight",
-        ])
-        && !words.iter().any(|w| {
-            w.starts_with(|c: char| c.is_ascii_digit())
-                && ["ms", "s", "min", "h"].iter().any(|unit| {
-                    w.strip_suffix(unit)
-                        .is_some_and(|n| n.parse::<u32>().is_ok())
-                })
-        })
-    {
-        return false;
     }
     if asks(&["transporteur", "carrier", "courier"])
         && !mentions(&[

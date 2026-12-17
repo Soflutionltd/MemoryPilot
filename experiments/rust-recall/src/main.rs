@@ -1,9 +1,12 @@
 //! Isolated retrieval experiment. No MemoryPilot, SQLite, ONNX Runtime or network dependency.
 mod answer;
+mod attributes;
 mod bpe;
 mod calendar;
 mod cross;
+mod diversity;
 mod encoder;
+mod entities;
 mod evidence;
 #[path = "../fixture.rs"]
 mod fixture;
@@ -167,21 +170,24 @@ fn scan(vectors: &[u8], query: &[u8]) -> Vec<(f32, u64)> {
     }))
 }
 fn best_scores(scores: impl Iterator<Item = f32>) -> Vec<(f32, u64)> {
-    let mut best = Vec::with_capacity(128);
+    best_window(scores, 64)
+}
+fn best_window(scores: impl Iterator<Item = f32>, limit: usize) -> Vec<(f32, u64)> {
+    let mut best = Vec::with_capacity(2 * limit);
     let mut floor = f32::NEG_INFINITY;
     for (index, similarity) in scores.enumerate() {
         if similarity <= floor {
             continue;
         }
         best.push((similarity, index as u64 + 1));
-        if best.len() == 128 {
-            best.select_nth_unstable_by(63, order);
-            best.truncate(64);
-            floor = best[63].0;
+        if best.len() == 2 * limit {
+            best.select_nth_unstable_by(limit - 1, order);
+            best.truncate(limit);
+            floor = best[limit - 1].0;
         }
     }
     best.sort_unstable_by(order);
-    best.truncate(64);
+    best.truncate(limit);
     best
 }
 fn order(left: &(f32, u64), right: &(f32, u64)) -> std::cmp::Ordering {
@@ -308,6 +314,11 @@ impl Engine {
             return Ok((Vec::new(), true));
         }
         let searcher = self.reader.searcher();
+        let anchors = if reranker.is_some() && timeline::dated(&tokens) {
+            entities::anchors(query, &searcher)?
+        } else {
+            Vec::new()
+        };
         let input = self.parser.parse_query(&tokens.join(" "))?;
         let lexical = searcher.search(&input, &TopDocs::with_limit(64).order_by_score())?;
         let mut fusion = BTreeMap::<u64, f32>::new();
@@ -371,7 +382,10 @@ impl Engine {
             Vectors::Dense(bytes) => neighbors(bytes, vector),
             Vectors::Neural(matrix) => {
                 let scores = matrix.scores(vector)?;
-                let mut best = best_scores(scores.iter().copied());
+                let mut best = best_window(
+                    scores.iter().copied(),
+                    if reranker.is_some() { 512 } else { 64 },
+                );
                 if reranker.is_some() {
                     // A repeated vector can otherwise occupy the entire shortlist.
                     let mut bins = vec![None; 20001];
@@ -408,17 +422,7 @@ impl Engine {
             .collect();
         let normalized = query.to_lowercase();
 
-        let mut frequency = rustc_hash::FxHashMap::default();
-        if let (Some(_), Some(scores)) = (reranker, neural_scores.as_ref()) {
-            for id in fusion.keys() {
-                frequency.insert(scores[*id as usize - 1].to_bits(), 0u32);
-            }
-            for score in scores {
-                if let Some(count) = frequency.get_mut(&score.to_bits()) {
-                    *count += 1;
-                }
-            }
-        }
+        let mut overlap = diversity::Overlap::default();
         let mut ranked = Vec::new();
         for (id, score) in fusion {
             let row = docs.get(id)?.ok_or("missing document")?;
@@ -434,6 +438,7 @@ impl Engine {
                 if !timeline::compatible(&tokens, &words) {
                     continue;
                 }
+                overlap.add(id, &words);
                 1.0
             } else {
                 period(&tokens, &words)
@@ -465,45 +470,51 @@ impl Engine {
             };
             ranked.push((priority, id, confident));
         }
-        ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-        if let (Some(model), Some(scores)) = (reranker, neural_scores.as_ref()) {
-            let mut candidates = Vec::new();
-            // Keep the strongest lead and reserve slots for less redundant evidence.
-            // Equal dot products only approximate duplicates. Never deduplicate by score.
-            let mut varied = ranked.clone();
-            let diversity = |row: &(f32, u64, bool)| {
-                let key = scores[row.1 as usize - 1].to_bits();
-                row.0 - 0.045 * (frequency[&key] as f32).ln().min(7.)
-            };
-            varied.sort_by(|a, b| diversity(b).total_cmp(&diversity(a)));
-            let mut seen = HashSet::new();
-            for &(prior, id, trusted) in ranked.iter().take(1).chain(&varied) {
-                if !seen.insert(id) {
-                    continue;
+        if reranker.is_some() {
+            for row in &mut ranked {
+                // Specific literal and date evidence takes precedence.
+                if day.is_none() && row.0 < 1.0 {
+                    row.0 -= overlap.penalty(row.1);
                 }
+            }
+        }
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        if let Some(model) = reranker {
+            let mut candidates = Vec::new();
+            for (prior, id, trusted) in overlap.shortlist(&ranked) {
                 let document = docs.get(id)?.ok_or("missing document")?.value().to_owned();
                 candidates.push((prior, id, trusted, document));
-                if candidates.len() == 4 {
-                    break;
-                }
             }
             let logits = model.batch(query, &candidates)?;
             let reliable_prior = |id: u64, trusted: bool, logit: f32| {
-                let repeated = frequency[&scores[id as usize - 1].to_bits()] > 1;
+                let repeated = overlap.crowd(id) > 4;
                 trusted && (!repeated || day.is_some()) && logit >= -6.
             };
             let strong_lead = candidates
                 .first()
                 .zip(logits.first())
                 .is_some_and(|(row, score)| reliable_prior(row.1, row.2, *score));
+            let leader = ranked.first().map(|r| r.0);
             let scored: HashSet<_> = candidates.iter().map(|r| r.1).collect();
             for ((prior, id, trusted, document), logit) in candidates.into_iter().zip(logits) {
                 let words = terms(&document);
-                let admissible = evidence::semantic_guard(&constraints, &words)
+                let admissible = entities::matches(&anchors, &words)
+                    && evidence::semantic_guard(&constraints, &words)
                     && required.permits(&words)
                     && answer::supported(query, &tokens, &document, &words);
                 let confidence = admissible && (logit >= 1.0 || reliable_prior(id, trusted, logit));
+                // Only promote a supported alternative over a close leader when
+                // the pair model also provides strong independent evidence.
+                let supported_bonus = if confidence
+                    && logit >= 3.0
+                    && leader.is_some_and(|best| best - prior <= 0.05)
+                {
+                    0.055
+                } else {
+                    0.
+                };
                 let value = prior
+                    + supported_bonus
                     + cross::adjustment(logit, strong_lead)
                     + timeline::revision_adjustment(&tokens, &words);
                 if let Some(row) = ranked.iter_mut().find(|r| r.1 == id) {

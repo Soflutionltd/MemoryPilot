@@ -71,6 +71,9 @@ fn parse_checked(words: &[String]) -> Result<Option<Span>, ()> {
     }
     Ok(found)
 }
+pub fn exact(words: &[String]) -> bool {
+    parse(words).is_some_and(|span| span.0 == span.1)
+}
 pub fn dated(query: &[String]) -> bool {
     parse(query).is_some()
 }
@@ -119,6 +122,81 @@ pub fn revision_adjustment(query: &[String], words: &[String]) -> f32 {
                 | "original"
         )
     });
+    // A decision about a past proposal is a later event, not the proposal itself.
+    if historical
+        && query.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "decision" | "décision" | "outcome" | "verdict" | "sort"
+            )
+        })
+    {
+        let decided = words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "approved"
+                    | "rejected"
+                    | "accepted"
+                    | "declined"
+                    | "refused"
+                    | "validé"
+                    | "refusé"
+                    | "rejeté"
+                    | "accepté"
+                    | "retenu"
+            )
+        });
+        return if decided {
+            0.15
+        } else {
+            -crate::evidence::tentative_penalty(query, words)
+        };
+    }
+    let prior_to_change = query
+        .iter()
+        .position(|w| matches!(w.as_str(), "before" | "avant"))
+        .is_some_and(|start| {
+            query[start + 1..].iter().take(4).any(|w| {
+                matches!(
+                    w.as_str(),
+                    "change"
+                        | "changed"
+                        | "switched"
+                        | "switch"
+                        | "transition"
+                        | "replaced"
+                        | "replacement"
+                        | "correction"
+                        | "passage"
+                        | "remplacer"
+                        | "remplacement"
+                        | "changement"
+                )
+            })
+        });
+    if prior_to_change {
+        if words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "originally"
+                    | "initially"
+                    | "initialement"
+                    | "autrefois"
+                    | "previously"
+                    | "auparavant"
+            )
+        }) {
+            return 0.18;
+        }
+        if words.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "now" | "replacing" | "replaced" | "désormais" | "dorénavant"
+            )
+        }) {
+            return -0.18;
+        }
+    }
     let tentative = crate::evidence::tentative_penalty(query, words);
     if historical {
         2. * tentative
@@ -131,6 +209,16 @@ mod tests {
     #[test]
     fn revision_direction() {
         let proposal = crate::terms("Draft proposal");
+        let verdict = crate::terms("Outcome of the original request");
+        assert!(
+            super::revision_adjustment(&verdict, &crate::terms("Request rejected"))
+                > super::revision_adjustment(&verdict, &proposal)
+        );
+        let question = crate::terms("Which room before the change?");
+        assert!(
+            super::revision_adjustment(&question, &crate::terms("Originally in room two"))
+                > super::revision_adjustment(&question, &crate::terms("Now in room three"))
+        );
         assert!(super::revision_adjustment(&crate::terms("initial offer"), &proposal) > 0.);
         assert!(super::revision_adjustment(&crate::terms("current offer"), &proposal) < 0.);
     }
