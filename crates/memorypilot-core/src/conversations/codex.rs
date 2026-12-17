@@ -11,6 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod archives;
+
 pub fn enabled() -> bool {
     crate::layout::beside_db_or(crate::layout::Area::State)
         .map(|p| p.join("codex-index.enabled"))
@@ -114,7 +116,7 @@ fn index(
         .map_err(|e| e.to_string())?;
     let header: Value = serde_json::from_str(&first).map_err(|_| "Invalid Codex session header")?;
     let meta = &header["payload"];
-    if header["type"] != "session_meta" || !meta["source"]["subagent"].is_null() {
+    if header["type"] != "session_meta" || !meta["source"]["subagent"].is_null() || meta["ephemeral"] == true || meta["private"] == true {
         return Ok(());
     }
     let id = meta["id"].as_str().ok_or("Missing Codex session id")?;
@@ -124,6 +126,9 @@ fn index(
             .is_some_and(|name| name.to_string_lossy().ends_with(id))
     {
         return Err("Codex session identity mismatch".into());
+    }
+    if let Some(expected)=version.strip_prefix("codex-archive-v1:") {
+        if expected != id || store.origin_version(id)?.is_some() {return Err("Archive identity changed or was already imported".into());}
     }
     report.origins_checked += 1;
     if store.origin_version(id)?.as_deref() == Some(version) {

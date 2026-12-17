@@ -24,9 +24,6 @@ const EMBED_ASSISTANT_CHARS: usize = 280;
 const MIN_STEP_CHARS: usize = 200;
 /// Only a long intermediate text is worth a vector.
 const EMBED_STEP_CHARS: usize = 600;
-/// A long text is stored whole, in parts of `text::MAX_*_CHARS`, up to
-/// this many: past it, it is a pasted file rather than something said.
-const MAX_PARTS: usize = 6;
 pub fn default_path() -> Result<PathBuf, String> {
     let path = crate::layout::conversations_db().ok_or("Cannot find home directory")?;
     if let Some(dir) = path.parent() {
@@ -216,6 +213,11 @@ impl ConversationStore {
         };
         let source = &redacted;
         let tx = self.conn.transaction().map_err(|error| format!("Sync transaction: {}", error))?;
+        if source.version.starts_with("codex-archive-v1:") &&
+            tx.query_row("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1 UNION ALL SELECT 1 FROM origins WHERE id=?1)",
+                [&source.root_id], |row|row.get::<_,bool>(0)).map_err(|error| error.to_string())? {
+            return Err("Archived conversation already exists".into());
+        }
         if is_main {
             tx.execute(
                 "INSERT INTO conversations (id, tool, title, workspace, created_at, source_path)
@@ -291,7 +293,12 @@ impl ConversationStore {
                 .map_err(|error| format!("Steps so far: {}", error))?
                 .collect::<Result<_, _>>()
                 .map_err(|error| format!("Steps so far: {}", error))?;
-            // `key`, `key#p2`, `key#p3`… sort together and in order.
+            // Sort numeric suffixes so part 10 follows part 9, even after a restart.
+            let mut rows = rows;
+            rows.sort_by_cached_key(|(key,_)| match key.rsplit_once("#p") {
+                Some((base,n)) if n.parse::<usize>().is_ok() => (base.to_owned(), n.parse::<usize>().unwrap_or(1)),
+                _ => (key.clone(),1),
+            });
             let mut whole: std::collections::BTreeMap<&str, Vec<&str>> = std::collections::BTreeMap::new();
             for (key, hash) in &rows {
                 let step = key.split_once("#step").map(|(step, _)| step).unwrap_or(key);
@@ -307,9 +314,8 @@ impl ConversationStore {
                 // "Done." ends the turn: what stood as its answer was just
                 // kept as a step, and must not stay as the answer too.
                 if !body.is_empty() && previous_kept {
-                    for part in 0..MAX_PARTS {
-                        delete_segment(tx, &if part == 0 { key.clone() } else { format!("{}#p{}", key, part + 1) })?;
-                    }
+                    delete_segment(tx, &key)?;
+                    clear_tail(tx, &key, 1)?;
                 }
                 return Ok(0);
             }
@@ -749,7 +755,7 @@ fn embed_state(role: &str, body: &str) -> i64 {
 fn parts(body: &str, max: usize) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut rest = body.trim();
-    while !rest.is_empty() && parts.len() < MAX_PARTS {
+    while !rest.is_empty() {
         let Some((limit, _)) = rest.char_indices().nth(max) else {
             parts.push(rest);
             break;
@@ -784,10 +790,17 @@ fn upsert_parts(
         let part_key = if index == 0 { key.to_string() } else { format!("{}#p{}", key, index + 1) };
         written += upsert_segment(tx, source, role, &part_key, at, part)?;
     }
-    for index in parts.len().max(1)..MAX_PARTS {
-        delete_segment(tx, &format!("{}#p{}", key, index + 1))?;
-    }
+    clear_tail(tx, key, parts.len().max(1))?;
     Ok(written)
+}
+
+fn clear_tail(tx: &rusqlite::Transaction, key: &str, kept: usize) -> Result<(), String> {
+    for number in kept+1.. {
+        let part = format!("{key}#p{number}");
+        if !segment_exists(tx, &part)? { break; }
+        delete_segment(tx, &part)?;
+    }
+    Ok(())
 }
 
 /// The hashes `upsert_parts` stores for the parts of `body`, joined: two
@@ -836,7 +849,7 @@ fn upsert_actions(
     let mut lines: Vec<String> = Vec::new();
     if !replace {
         let mut stored = String::new();
-        for index in 0..MAX_PARTS {
+        for index in 0usize.. {
             let part_key = if index == 0 { key.clone() } else { format!("{}#p{}", key, index + 1) };
             let part: Option<String> = tx
                 .query_row("SELECT text FROM segments WHERE source_key = ?1", [&part_key], |row| row.get(0))

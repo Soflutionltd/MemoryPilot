@@ -56,6 +56,21 @@ fn main() {
     db::require_explicit_maintenance();
     protocol::install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--codex-archives") {
+        let apply = match &args[2..] {
+            [] => false,
+            [flag] if flag == "--apply" => true,
+            _ => { eprintln!("Expected --codex-archives [--apply]"); std::process::exit(2); }
+        };
+        match memorypilot_core::conversations::codex::archives::catch_up(apply) {
+            Ok(report) => {
+                println!("{}", json!(report));
+                if report.invalid > 0 || report.failed > 0 { std::process::exit(1); }
+            }
+            Err(error) => { eprintln!("Archive inventory: {error}"); std::process::exit(1); }
+        }
+        return;
+    }
     if args.get(1).map(String::as_str) == Some("--recovery") {
         std::process::exit(recovery::run(&args[2..]));
     }
@@ -1402,6 +1417,7 @@ fn percentiles(values: &mut [f64]) -> Percentiles {
 }
 
 fn print_help() {
+    println!("  MemoryPilot --codex-archives [--apply]   Inventory missing main sessions. Only --apply indexes them.");
     println!("  MemoryPilot --recovery save DIR | verify DIR | restore DIR NEW_DIRECTORY   Encrypted database pair. Requires a 32-byte vault pipe on stdin.");
     println!(
         "MemoryPilot v{} — MCP memory server with SQLite FTS5",
