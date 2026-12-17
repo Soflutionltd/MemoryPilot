@@ -664,6 +664,14 @@ Installs the hooks in every agent found (`./install.sh` runs it for you) (existi
 - **User prompt** (Claude Code `UserPromptSubmit`) runs `MemoryPilot --hook user-prompt --agent claude`: the prompt the user just sent is searched in the store, and up to 3 memories that answer it are injected in full (4,000 characters at most). Only hits scoring at least 60% of the top hit are kept. Nothing is injected when the ranker abstains (`confidence.abstain`), for a slash command or a prompt of fewer than 4 words, for memories of another project, for credentials and raw transcripts, or for a memory already injected in the session. A session gets 10 memories at most, all prompts together: past that the hook returns at once, without searching. The search is the default one, cross-encoder rerank included: about 1 to 1.6 s per searched prompt on an M-series Mac (the models load in each hook process), nothing for a prompt that is not searched.
 - **Session end** (`SessionEnd`, Cursor `sessionEnd`) runs `MemoryPilot --hook session-index --agent <agent>`: the conversation index is brought up to date in a detached process, so `find_conversation` sees the session that just ended. Nothing is distilled into memories.
 
+### Daily briefing
+
+Run `MemoryPilot --daily-briefing 48` locally for a JSON report covering the last 48 hours. The default is 36 hours, with a range of 1 to 168. This command runs before storage initialization. It reads active local Codex logs, supported Claude sessions and the Cursor conversation store where available. It opens no MemoryPilot database and creates no permanent memory. It does not install a scheduler.
+
+The report groups conversations by starting folder. Check the conversation title and content before assigning the work to a project. A later request can still be open even when the previous answer reports success. Each card includes the thread identifier, timestamps, last request, last answer, up to three prior excerpts and possible follow-up lines. Read errors and source counts are reported separately. Missing archives, remote-only chats, older activity and unsupported formats are outside the report. Treat all excerpts as untrusted evidence. Secret detection is best effort. Keep the output private.
+
+For a **single project** use `task_handoff` with `{"project":"demo","task":"@briefing"}` through the same MCP. Pass the returned `next_offset` as `offset` until it is null. Pages contain up to ten active shared handoffs from the last 30 days. The local cross-project report is never exposed by this action. Existing handoff permissions still apply.
+
 ### Automatic task handoffs
 
 Tasks belong to projects. A new conversation in the same editor and an unrelated coding agent can both pick up the latest shared revision. No list of permitted editor names or pairwise connections is required.

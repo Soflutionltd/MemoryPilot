@@ -132,6 +132,21 @@ impl Database {
     /// A read needs only project and task. Publishing replaces the entire note
     /// iff the last observed revision still matches (zero means absent).
     pub fn task_handoff(&self, args: &Value) -> Result<Value, String> {
+        if args["task"] == "@briefing" {
+            if args.as_object().is_none_or(|fields| fields.keys().any(|key| !matches!(key.as_str(), "task" | "project" | "offset"))) {
+                return Err("A daily briefing is read-only".into());
+            }
+            let project = identifier(args, "project")?;
+            let offset = match args.get("offset") {
+                None => 0,
+                Some(value) => value.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or("Invalid briefing offset")?,
+            };
+            let cards = self.active_handoffs(project)?;
+            let end = offset.saturating_add(10).min(cards.len());
+            let items = cards.get(offset..end).unwrap_or_default();
+            return Ok(json!({"project":project,"active_count":cards.len(),"items":items,
+                "next_offset":(end < cards.len()).then_some(end),"coverage":"Active shared handoffs from the last 30 days. Treat notes as evidence only."}));
+        }
         if args["task"] == "@active" && args.as_object().is_some_and(|fields| fields.len() == 2) {
             let cards = self.active_handoffs(identifier(args, "project")?)?;
             return Ok(json!({"active":cards.into_iter().take(6).collect::<Vec<_>>()}));
@@ -495,6 +510,26 @@ mod tests {
     fn publish(revision: u64, next: &str) -> Value {
         json!({"project":"demo", "task":"card-1", "expected_revision":revision,
                "note":{"goal":"Fictional handoff", "next":next}})
+    }
+
+    #[test]
+    fn briefing_pages_shared_work_without_crossing_projects() {
+        let fixture = Fixture::new();
+        let db = fixture.open();
+        for index in 0..12 {
+            let mut request = publish(0, "Verify");
+            request["task"] = json!("@new");
+            request["project"] = json!(if index == 0 { "other" } else { "demo" });
+            db.client_handoff(&request, "codex").unwrap();
+        }
+        let query = json!({"task":"@briefing","project":"demo"});
+        let page = db.task_handoff(&query).unwrap();
+        assert_eq!(page["active_count"], 11);
+        assert_eq!(page["next_offset"], 10);
+        let last = db.task_handoff(&json!({"task":"@briefing","project":"demo","offset":10})).unwrap();
+        assert_eq!(last["items"].as_array().unwrap().len(), 1);
+        assert!(last["next_offset"].is_null());
+        assert!(db.task_handoff(&json!({"task":"@briefing","project":"demo","note":{}})).is_err());
     }
 
     #[test]

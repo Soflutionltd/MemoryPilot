@@ -3,6 +3,7 @@
 /// Hybrid search (BM25 + fastembed RRF), Temporal Knowledge Graph, GC, Project Brain, File Watcher, HTTP server.
 /// (c) SOFLUTION LTD — Apache 2.0 License
 mod active_session;
+mod briefing;
 mod approval;
 mod caller;
 mod correction;
@@ -58,6 +59,18 @@ fn main() {
     db::require_explicit_maintenance();
     protocol::install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--daily-briefing") {
+        let hours = match &args[2..] {
+            [] => 36,
+            [value] => value.parse().unwrap_or(0),
+            _ => 0,
+        };
+        match briefing::run(hours) {
+            Ok(report) => println!("{report}"),
+            Err(error) => { eprintln!("Daily briefing: {error}"); std::process::exit(2); }
+        }
+        return;
+    }
     if args.iter().any(|arg| arg == "--isolated-stdio" || arg == "--isolated-review") {
         if args.len() != 2 {
             eprintln!("Private stdio cannot be combined with other options");
@@ -1457,6 +1470,7 @@ fn print_help() {
     println!("  MemoryPilot --add-known-secret  Read one secret value on stdin, keep only its SHA-256 print so it is masked everywhere");
     println!("  MemoryPilot --http [PORT]    Start HTTP server (default: 7437, requires --features http)");
     println!("  MemoryPilot --install-hooks  Cursor + Claude Code + Codex: session-start recall, per-prompt recall (Claude Code), conversation index at session end");
+    println!("  MemoryPilot --daily-briefing [hours]  Read local activity across projects (1 to 168 hours, default 36)");
     println!("  MemoryPilot --install-hooks --with-handoff  Enable cross-client task handoffs and local Codex indexing (--without-handoff to disable)");
     println!("  MemoryPilot --install-hooks --with-ingest  Also distill each turn into memories (stop/session-end auto-ingest)");
     println!("  MemoryPilot --hook session-start|stop|session-end  (called by the agents, JSON on stdin)");
