@@ -10,6 +10,8 @@
 use super::Memory;
 use std::collections::{HashMap, HashSet};
 
+pub type VectorRows = Vec<(Memory, Option<f32>)>;
+
 pub trait MemoryStore {
     /// Stores a new memory and its full-text entry. `content_hash` is the
     /// hash of `memory.content`; the embedding is computed later.
@@ -104,6 +106,19 @@ pub trait RecallStore {
         kind: Option<&str>,
         only_ids: Option<&[String]>,
     ) -> Result<Vec<(Memory, Option<f32>)>, String>;
+
+    /// Optional exact top 100 in scan order plus all lexical candidates,
+    /// exceptional importance (>5), and potential historical evidence.
+    /// The caller retries exhaustively unless it proves the tail cannot win.
+    fn vector_shortlist(
+        &self,
+        _query: &[f32],
+        _project: &str,
+        _lexical: &HashMap<String, usize>,
+        _historical: bool,
+    ) -> Result<Option<VectorRows>, String> {
+        Ok(None)
+    }
 
     /// Nearest memory ids from an approximate index, best first. Empty when
     /// the store has none.

@@ -564,6 +564,73 @@ impl RecallStore for Database {
         Ok(candidates)
     }
 
+    fn vector_shortlist(
+        &self,
+        query: &[f32],
+        project: &str,
+        lexical: &HashMap<String, usize>,
+        historical: bool,
+    ) -> Result<Option<store::VectorRows>, String> {
+        // Keep the full scan's projection, plan and tie order. Only decode
+        // text, metadata and tags for rows that can still enter fusion.
+        let connection = self.read_conn();
+        let tx = connection.unchecked_transaction().map_err(|e| e.to_string())?;
+        // Small projects cost less to decode directly. Probe the covering project index.
+        let large: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM memories WHERE project=?1 LIMIT 1 OFFSET 255)",
+            [project],
+            |row| row.get(0),
+        ).map_err(|e| e.to_string())?;
+        if !large {
+            return Ok(None);
+        }
+        let sql = format!("SELECT {MEMORY_COLUMNS},embedding,rowid FROM memories WHERE project = ?1");
+        let mut scan = tx.prepare(&sql).map_err(|e| e.to_string())?;
+        let mut rows = scan.query([project]).map_err(|e| e.to_string())?;
+        let mut ranked = Vec::new();
+        let mut mandatory = Vec::new();
+        while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+            let Ok(value) = row.get_ref(13) else { return Ok(None) };
+            let Ok(blob) = value.as_blob_or_null() else { return Ok(None) };
+            let score = blob.map(|bytes| crate::embedding::similarity_with_blob(query, bytes));
+            if score.is_some_and(|s| !s.is_finite()) {
+                return Ok(None);
+            }
+            let ordinal = ranked.len();
+            let entry = (ordinal, row.get::<_, i64>(14).map_err(|e| e.to_string())?, score);
+            let Some(id) = row.get_ref(0).ok().and_then(|value| value.as_str().ok()) else {
+                return Ok(None);
+            };
+            if lexical.contains_key(id) || row.get::<_, i32>(6).unwrap_or(3) > 5
+                || historical && (row.get_ref(2).ok().and_then(|v| v.as_str().ok()) == Some("credential")
+                    || row.get_ref(1).ok().and_then(|v| v.as_str().ok())
+                        .is_none_or(crate::temporal::boundary::may_have_year))
+            {
+                mandatory.push(entry);
+            }
+            ranked.push(entry);
+        }
+        if ranked.len() > 100 {
+            ranked.select_nth_unstable_by(100, |a, b| {
+                b.2.unwrap_or(0.0).partial_cmp(&a.2.unwrap_or(0.0))
+                    .unwrap_or(std::cmp::Ordering::Equal).then(a.0.cmp(&b.0))
+            });
+            ranked.truncate(100);
+            ranked.extend(mandatory);
+            ranked.sort_unstable_by_key(|row| row.0);
+            ranked.dedup_by_key(|row| row.0);
+        }
+        let mut fetch = tx.prepare(&format!("SELECT {MEMORY_COLUMNS} FROM memories WHERE rowid=?1 AND project=?2"))
+            .map_err(|e| e.to_string())?;
+        let mut candidates = Vec::with_capacity(ranked.len());
+        for (_, rowid, score) in ranked {
+            let memory = fetch.query_row(rusqlite::params![rowid, project], |row| Ok(row_to_memory(row)))
+                .map_err(|e| e.to_string())?;
+            candidates.push((memory, score));
+        }
+        Ok(Some(candidates))
+    }
+
     fn approximate_neighbours(&self, query_embedding: &[f32], limit: usize) -> Vec<(String, f32)> {
         self.ann
             .as_ref()

@@ -326,6 +326,27 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     tags: Option<&[String]>,
     watcher_keywords: Option<&[String]>,
 ) -> Result<(Vec<SearchResult>, SearchConfidence), String> {
+    let scope = SearchScope { project, kind, tags, watcher_keywords };
+    search_scoped(store, now, query, limit, scope, true)
+}
+
+#[derive(Clone, Copy)]
+struct SearchScope<'a> {
+    project: Option<&'a str>,
+    kind: Option<&'a str>,
+    tags: Option<&'a [String]>,
+    watcher_keywords: Option<&'a [String]>,
+}
+
+fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
+    store: &S,
+    now: chrono::DateTime<Utc>,
+    query: &str,
+    limit: usize,
+    scope: SearchScope<'_>,
+    allow_shortlist: bool,
+) -> Result<(Vec<SearchResult>, SearchConfidence), String> {
+    let SearchScope { project, kind, tags, watcher_keywords } = scope;
     if limit == 0 {
         return Ok((Vec::new(), SearchConfidence::none()));
     }
@@ -528,10 +549,23 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
 
     let vector_start = std::time::Instant::now();
     let mut pending_vectors = std::collections::HashSet::new();
+    let mut shortlisted = false;
     let vector_results = {
-        let rows = match query_emb.as_deref() {
-            Some(query_emb) => store.vector_candidates(query_emb, canonical_project.as_deref(), kind, restricted_ids.as_deref())?,
-            None => Vec::new(),
+        let shortlist = match (query_emb.as_deref(), canonical_project.as_deref()) {
+            (Some(vector), Some(project)) if allow_shortlist && kind.is_none() && tags.is_none()
+                && watcher_keywords.is_none() && limit <= 20 && !crate::reranking::wide_scope() => {
+                store.vector_shortlist(vector, project, &bm25_results, boundary.is_some())?
+            }
+            _ => None,
+        };
+        let rows = if let Some(rows) = shortlist {
+            shortlisted = true;
+            rows
+        } else {
+            match query_emb.as_deref() {
+                Some(query_emb) => store.vector_candidates(query_emb, canonical_project.as_deref(), kind, restricted_ids.as_deref())?,
+                None => Vec::new(),
+            }
         };
         let mut vector_scores = Vec::with_capacity(rows.len());
         all_memories.reserve(rows.len());
@@ -773,6 +807,11 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
         }
     }
     if clear_winners < needed {
+        // Full fallback before scoring the tail: no reranking, access
+        // logging or result publication has occurred on the tentative pass.
+        if shortlisted {
+            return search_scoped(store, now, query, limit, scope, false);
+        }
         rrf_scores.extend(remaining.into_iter().map(|(id, mem)| (id.clone(), score_candidate(id, mem))));
     }
 

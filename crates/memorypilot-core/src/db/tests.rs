@@ -936,3 +936,41 @@ fn legacy_nonbinary_embeddings_do_not_block_other_candidates() {
     }
     cleanup_db_files(&path);
 }
+
+#[test]
+fn exact_shortlist_keeps_ties_exceptions_and_live_project_scope() {
+    use super::RecallStore;
+    let path = temp_db_path("exact-shortlist");
+    {
+        let db = Database::open_at(&path).unwrap();
+        db.conn.execute_batch(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<600)
+             INSERT INTO memories(id,content,project,importance,created_at,updated_at)
+             SELECT printf('row%04d',i),CASE WHEN i=502 THEN 'May 2024' ELSE 'note' END,
+             CASE WHEN i=504 THEN 'outside' ELSE 'garden' END,
+             CASE WHEN i=503 THEN 7 ELSE 3 END,'2025-01-01','2025-01-01' FROM n;"
+        ).unwrap();
+        let lexical = [("row0501".to_string(), 1), ("row0504".to_string(), 2)].into();
+        let scan = |historical| db.vector_shortlist(&[1.0], "garden", &lexical, historical).unwrap();
+        let full = db.vector_candidates(&[1.0], Some("garden"), None, None).unwrap();
+        let kept = scan(true).unwrap();
+        assert_eq!(kept.len(), 103);
+        for (expected, actual) in full.iter().take(100).zip(&kept) {
+            assert_eq!(expected.0.id, actual.0.id);
+            assert_eq!(expected.1, actual.1);
+        }
+        assert_eq!(kept[100].0.id, "row0501");
+        assert_eq!(kept[101].0.id, "row0502");
+        assert_eq!(kept[102].0.id, "row0503");
+        assert_eq!(scan(false).unwrap().len(), 102);
+        assert!(db.vector_shortlist(&[1.0], "outside", &lexical, true).unwrap().is_none());
+        db.conn.execute("UPDATE memories SET content='changed' WHERE id='row0502'", []).unwrap();
+        assert_eq!(scan(true).unwrap().len(), 102);
+        db.conn.execute("UPDATE memories SET id=NULL WHERE id='row0599'", []).unwrap();
+        assert!(scan(false).is_none());
+        db.conn.execute("UPDATE memories SET id='row0599' WHERE id IS NULL", []).unwrap();
+        db.conn.execute("UPDATE memories SET embedding='invalid' WHERE id='row0600'", []).unwrap();
+        assert!(scan(false).is_none());
+    }
+    cleanup_db_files(&path);
+}
