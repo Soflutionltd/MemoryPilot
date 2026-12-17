@@ -197,7 +197,7 @@ fn run() -> Result<()> {
     )?;
     println!(
         "{}",
-        serde_json::json!({"access":access,"lookups":lookups,"verified":counts,"encrypted_bytes":bytes})
+        serde_json::json!({"personal_check":cfg!(all(feature="verified-search",target_os="macos")) && std::env::var_os("MP_REHEARSE_PERSONAL").is_some(),"access":access,"lookups":lookups,"verified":counts,"encrypted_bytes":bytes})
     );
     Ok(())
 }
@@ -346,6 +346,58 @@ fn verify_access(
     }
     if !writer.conversation_ids()?.is_empty() {
         return Err("Conversation scope mismatch".into());
+    }
+    #[cfg(all(feature = "verified-search", target_os = "macos"))]
+    if std::env::var_os("MP_REHEARSE_PERSONAL").is_some() {
+        use memorypilot_transfer::vault::personal;
+        use std::os::unix::fs::OpenOptionsExt;
+        let anonymous = |tag: &str| -> Result<std::fs::File> {
+            let path = std::env::temp_dir().join(format!("mp-check-{}-{tag}", OsRng.next_u64()));
+            let file = OpenOptions::new()
+                .create_new(true)
+                .read(true)
+                .write(true)
+                .mode(0o600)
+                .open(&path)?;
+            std::fs::remove_file(path)?;
+            Ok(file)
+        };
+        let target = anonymous("daily")?;
+        let rotated = personal::save_version(&vault, &target)?;
+        let copy = personal::recover_version(target, "owner", rotated)?;
+        let live = anonymous("active")?;
+        let active = personal::provision_copy(live.try_clone()?, "owner")?;
+        let active_head = copy.rekey_into(active, &live)?;
+        drop(copy);
+        let mut reopened = personal::reopen(live, "owner", active_head)?;
+        let identity = reopened.session("owner", "all-projects", &full_key)?;
+        if identity.get(&id).is_none_or(|m| m.content != "confirmed")
+            || identity.conversation_ids()?.len() != thread_count
+        {
+            return Err("Personal recovery mismatch".into());
+        }
+        let host = std::sync::Arc::new(std::sync::Mutex::new(reopened));
+        personal::attach(&host)?;
+        let mut live_peer =
+            memorypilot_transfer::vault::mcp::Peer::new("owner", "writer", writer_key);
+        let mut guard = host.lock().map_err(|_| "Host lock")?;
+        live_peer.call(
+            &mut guard,
+            None,
+            "update_memory",
+            &serde_json::json!({"id":id,"content":"isolated edit"}),
+        )?;
+        if live_peer
+            .call(
+                &mut guard,
+                None,
+                "delete_memory",
+                &serde_json::json!({"id":id,"archive":false}),
+            )
+            .is_ok()
+        {
+            return Err("Purge was permitted".into());
+        }
     }
     let checkpoint = vault.backup(&backup)?;
     drop(vault);
@@ -554,11 +606,13 @@ fn probe_search(
 ) -> Result<serde_json::Value> {
     use memorypilot_transfer::vault::{Change, Scope, SearchCache};
     use rust_recall_lab::VerifiedEngine;
+    let initializing = std::time::Instant::now();
     let engine = VerifiedEngine::open(
         Path::new(&std::env::var("RECALL_JINA_DIR")?),
         Path::new(&std::env::var("RECALL_RANK_TOKENIZER")?),
         Path::new(&std::env::var("RECALL_RANK_WEIGHTS")?),
     )?;
+    let load_ms = initializing.elapsed().as_millis();
     let mut cache = SearchCache::default();
     let cases: Vec<[String; 4]> =
         serde_json::from_str(include_str!("../../fixtures/contrast.json"))?;
@@ -692,34 +746,86 @@ fn probe_search(
     if hidden["eligible"] != 0 {
         return Err("Archived result".into());
     }
-    let extra: Vec<[String; 4]> = serde_json::from_str(include_str!("../../fixtures/reader.json"))?;
-    let ids = insert(vault, &mut inserter, &extra)?;
-    let mut session = vault.session("owner", "all-projects", full)?;
-    let mut reader_times = Vec::new();
-    let (mut correct, mut unsupported, mut responses) = (0, 0, 0);
-    for (expected, [_, positive, negative, answer]) in ids.iter().zip(&extra) {
-        for q in [positive, negative] {
-            let start = std::time::Instant::now();
-            let hit = session.search(&mut cache, &engine, q, None, None, 5)?;
-            reader_times.push(start.elapsed().as_millis());
-            if hit["confidence"]["abstain"] != true {
-                responses += 1;
-                if q == negative {
-                    unsupported += 1;
-                } else if hit["passage"]["id"] == *expected
-                    && hit["passage"]["text"]
-                        .as_str()
-                        .is_some_and(|t| t.to_lowercase().contains(&answer.to_lowercase()))
-                {
-                    correct += 1;
+    let mut suites = Vec::new();
+    let mut held_out = Vec::new();
+    for fixture in [
+        include_str!("../../fixtures/reader.json"),
+        include_str!("../../fixtures/fresh.json"),
+        include_str!("../../fixtures/relations.json"),
+    ] {
+        let extra: Vec<[String; 4]> = serde_json::from_str(fixture)?;
+        let ids = insert(vault, &mut inserter, &extra)?;
+        let mut session = vault.session("owner", "all-projects", full)?;
+        let mut reader_times = Vec::new();
+        let mut matched = Vec::new();
+        let (mut correct, mut unsupported, mut responses) = (0, 0, 0);
+        for (matched_index, (expected, [_, positive, negative, answer])) in
+            ids.iter().zip(&extra).enumerate()
+        {
+            for q in [positive, negative] {
+                let start = std::time::Instant::now();
+                let hit = session.search(&mut cache, &engine, q, None, None, 5)?;
+                reader_times.push(start.elapsed().as_millis());
+                if hit["confidence"]["abstain"] != true {
+                    responses += 1;
+                    if q == negative {
+                        unsupported += 1;
+                    } else if hit["passage"]["id"] == *expected
+                        && hit["passage"]["text"]
+                            .as_str()
+                            .is_some_and(|t| t.to_lowercase().contains(&answer.to_lowercase()))
+                    {
+                        matched.push(matched_index);
+                        correct += 1;
+                    }
                 }
             }
         }
+        let unseen: &[&str] = match suites.len() {
+            1 => &[
+                include_str!("../../fixtures/followup.json"),
+                include_str!("../../fixtures/reserved.json"),
+            ],
+            2 => &[
+                include_str!("../../fixtures/relations-blind.json"),
+                include_str!("../../fixtures/relations-extra.json"),
+            ],
+            _ => &[],
+        };
+        for source in unseen {
+            let queries: Vec<(String, Option<String>)> = serde_json::from_str(source)?;
+            if ids.len() != queries.len() {
+                return Err("Misaligned evaluation".into());
+            }
+            let mut timings = Vec::new();
+            let (mut answered, mut positives, mut verified) = (0, 0, 0);
+            for (id, (query, key)) in ids.iter().zip(queries) {
+                let start = std::time::Instant::now();
+                let hit = session.search(&mut cache, &engine, &query, None, None, 5)?;
+                timings.push(start.elapsed().as_millis());
+                positives += usize::from(key.is_some());
+                if hit["confidence"]["abstain"] != true {
+                    answered += 1;
+                    if hit["passage"]["id"] == *id
+                        && key.is_some_and(|k| {
+                            hit["passage"]["text"]
+                                .as_str()
+                                .is_some_and(|s| s.to_lowercase().contains(&k.to_lowercase()))
+                        })
+                    {
+                        verified += 1
+                    }
+                }
+            }
+            timings.sort_unstable();
+            held_out.push(serde_json::json!({"ms":timings,"answers":answered,"expected":positives,"correct":verified}));
+        }
+        for key in ids {
+            session.change(&key, 1, Change::Archive)?;
+        }
+        reader_times.sort_unstable();
+        suites.push(serde_json::json!({"matched":matched,"exact":correct,"responses":responses,"unsupported":unsupported,"ms":reader_times}));
     }
-    for key in ids {
-        session.change(&key, 1, Change::Archive)?;
-    }
-    reader_times.sort_unstable();
     let refreshed = inserter.call(
         vault,
         Some(&engine),
@@ -730,7 +836,7 @@ fn probe_search(
         return Err("Archived source entered episodes".into());
     }
     Ok(
-        serde_json::json!({"documents":count,"write_ms":write_ms,"reader":{"exact":correct,"responses":responses,"unsupported":unsupported,"ms":reader_times},"unrelated_ms":unrelated_ms,"cold_warm_ms":times,"repeat_ms":preparation,"sorted_ms":latency,"evidence":evidence,"exact":exact}),
+        serde_json::json!({"load_ms":load_ms,"documents":count,"write_ms":write_ms,"held_out":held_out,"reader":suites[0],"fresh":suites[1],"relations":suites[2],"unrelated_ms":unrelated_ms,"cold_warm_ms":times,"repeat_ms":preparation,"sorted_ms":latency,"evidence":evidence,"exact":exact}),
     )
 }
 #[cfg(test)]
