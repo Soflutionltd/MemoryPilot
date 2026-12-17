@@ -624,12 +624,7 @@ pub fn embed_batch(texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
 
 // ─── Shared Utilities ──────────────────────────────
 
-pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
-    if a.len() != b.len() || a.is_empty() {
-        return 0.0;
-    }
-    a.iter().zip(b.iter()).map(|(x, y)| x * y).sum()
-}
+include!("dot.rs");
 
 pub fn rrf_score(bm25_rank: usize, vector_rank: usize) -> f64 {
     let k = 40.0;
