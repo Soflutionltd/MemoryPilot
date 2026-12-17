@@ -220,7 +220,7 @@ impl Scope {
                                 "add_memory" => key == "content",
                                 "recall" => matches!(key.as_str(), "hints" | "compact"),
                                 "search_memory" => {
-                                    matches!(key.as_str(), "query" | "limit" | "compact" | "kind")
+                                    matches!(key.as_str(), "query" | "limit" | "compact" | "kind" | "engine")
                                 }
                                 _ => true,
                             });

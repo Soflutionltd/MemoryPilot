@@ -12,7 +12,7 @@ tantivy = { version = "=0.26.2", default-features = false, features = ["mmap", "
 serde_json = "1"
 ndarray = "=0.17.2"
 libm = "=0.2.16"
-unicode-normalization = "=0.1.25"
+unicode-normalization = "0.1.25"
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 sha2 = "=0.11.3"

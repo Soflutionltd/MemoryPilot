@@ -76,15 +76,21 @@ fn heads(mut qkv: Array2<f32>, local: bool, angles: &[[(f32, f32); 32]]) -> Arra
 }
 impl Cross {
     pub fn local() -> Result<Self> {
-        let tokens = verified(
+        Self::open(
             Path::new(&std::env::var("RECALL_RANK_TOKENIZER")?),
+            Path::new(&std::env::var("RECALL_RANK_WEIGHTS")?),
+        )
+    }
+    pub fn open(tokenizer_path: &Path, weights_path: &Path) -> Result<Self> {
+        let tokens = verified(
+            tokenizer_path,
             34363439,
             "7925f638b5444897efe3b4608eed56c1652f0ed39c2662c8302de1bc264c6088",
         )?;
         let tokenizer = SentencePieceBpe::from_bytes(&tokens)?;
         drop(tokens);
         let bytes = verified(
-            Path::new(&std::env::var("RECALL_RANK_WEIGHTS")?),
+            weights_path,
             267655680,
             "85fdf5d27d1ef0cbb2e3766f1c63a809fa7915283238bc40f89dde9a86d6466e",
         )?;

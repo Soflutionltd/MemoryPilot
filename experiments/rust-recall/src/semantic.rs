@@ -9,7 +9,16 @@ use std::{
 };
 pub struct Matrix {
     parts: Mutex<Vec<File>>,
+    resident: Option<Vec<[u8; SIZE]>>,
     count: usize,
+}
+fn similarity(row: &[u8], query: &[u8], qscale: f32) -> f32 {
+    let dot: i32 = row[4..]
+        .iter()
+        .zip(&query[4..])
+        .map(|(&a, &b)| a as i8 as i32 * b as i8 as i32)
+        .sum();
+    dot as f32 * scale(row) * qscale
 }
 impl Matrix {
     pub fn open(path: &Path, count: usize) -> Result<Self> {
@@ -23,10 +32,32 @@ impl Matrix {
         }
         Ok(Self {
             parts: Mutex::new(parts),
+            resident: None,
             count,
         })
     }
+    pub fn resident(rows: Vec<[u8; SIZE]>) -> Self {
+        Self {
+            count: rows.len(),
+            parts: Mutex::new(Vec::new()),
+            resident: Some(rows),
+        }
+    }
     pub fn scores(&self, query: &[u8]) -> Result<Vec<f32>> {
+        if let Some(rows) = &self.resident {
+            let qscale = scale(query);
+            return rows
+                .iter()
+                .map(|row| {
+                    let score = similarity(row, query, qscale);
+                    if score.is_finite() {
+                        Ok(score)
+                    } else {
+                        Err("Invalid neural scores".into())
+                    }
+                })
+                .collect();
+        }
         let mut scores = vec![0.0; self.count];
         let files = self.parts.lock().map_err(|_| "Neural index unavailable")?;
         let stride = self.count.div_ceil(files.len());
@@ -44,12 +75,7 @@ impl Matrix {
                             let input = &mut buf[..block.len() * SIZE];
                             file.read_exact(input)?;
                             for (out, row) in block.iter_mut().zip(input.as_chunks::<SIZE>().0) {
-                                let dot: i32 = row[4..]
-                                    .iter()
-                                    .zip(&query[4..])
-                                    .map(|(&a, &b)| a as i8 as i32 * b as i8 as i32)
-                                    .sum();
-                                *out = dot as f32 * scale(row) * qscale;
+                                *out = similarity(row, query, qscale);
                             }
                         }
                         Ok(())
@@ -87,6 +113,12 @@ mod tests {
         let index = Matrix::open(&path, 8211).unwrap();
         let scores = index.scores(&row).unwrap();
         assert_eq!(scores, index.scores(&row).unwrap());
+        assert_eq!(
+            scores,
+            Matrix::resident(bytes.as_chunks::<SIZE>().0.to_vec())
+                .scores(&row)
+                .unwrap()
+        );
         assert_eq!(scores.iter().filter(|v| **v == -1.).count(), 4);
         assert_eq!(scores[8210], -1.);
         assert_eq!(scores[4105], 1.);

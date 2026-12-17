@@ -4,6 +4,7 @@ use crate::protocol::{tool_error, tool_result};
 use serde_json::{json, Value};
 
 mod context;
+mod verified;
 
 const VALID_KINDS: &[&str] = crate::db::MEMORY_KINDS;
 
@@ -438,6 +439,7 @@ fn bare_tool_definitions() -> Value {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string" },
+                    "engine": { "type":"string", "enum":["standard","rust_verified"], "description":"For deep questions, rust_verified adds local passage verification to up to ten eligible results without downloading weights. Also runs by default with answer:true on supported queries. Use standard to opt out. Respect confidence.abstain." },
                     "limit": { "type": "integer", "default": 10, "minimum": 1, "maximum": 100, "description": "Results to return (1-100; larger values are capped)" },
                     "project": { "type": ["string","null"] },
                     "kind": { "type": ["string","null"] },
@@ -2076,6 +2078,13 @@ fn handle_search(db: &Database, args: &Value) -> Value {
         Some(q) if !q.trim().is_empty() => q,
         _ => return tool_error("query is required"),
     };
+    let verify = match args.get("engine") {
+        None => args["answer"] == true && query.len() <= 4096,
+        Some(Value::String(mode)) if mode == "standard" => false,
+        Some(Value::String(mode)) if mode == "rust_verified" && query.len() <= 4096 => true,
+        Some(Value::String(mode)) if mode == "rust_verified" => return tool_error("Verified queries are limited to 4096 bytes"),
+        _ => return tool_error("Expected standard or rust_verified"),
+    };
     let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(10) as usize;
     let project = args.get("project").and_then(|v| v.as_str());
     let kind = args.get("kind").and_then(|v| v.as_str());
@@ -2154,6 +2163,17 @@ fn handle_search(db: &Database, args: &Value) -> Value {
                 "confidence": confidence,
                 "results": listed
             });
+            if verify {
+                output["rust_verified"] = match verified::check(db, query, &results) {
+                    Ok(mut evidence) => {
+                        if confidence.abstain && evidence["status"] == "evidence" {
+                            evidence = json!({"status":"unconfirmed","checked":evidence["checked"]});
+                        }
+                        evidence
+                    },
+                    Err(message) => json!({"status":"unavailable","reason":message}),
+                };
+            }
             if utility {
                 output["utility"] = json!(scores);
             }
@@ -3603,6 +3623,31 @@ mod tests {
         for wrong in ["", "soon", "0h", "-3d", "5y", "h"] {
             assert!(at(wrong).is_err(), "{:?}", wrong);
         }
+    }
+
+    #[test]
+    fn verified_search_rejects_bad_options_and_respects_empty_filters() {
+        let dir = std::env::temp_dir().join(format!("mp-verified-filter-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let db = Database::open_at(&dir.join("memory.db")).unwrap();
+        for engine in [json!("unknown"), json!(null), json!(false)] {
+            let invalid = handle_tool_call(&db,"search_memory",&json!({"query":"ferry","engine":engine}));
+            assert_eq!(invalid["isError"],true);
+        }
+        let add = handle_tool_call(&db,"add_memory",&json!({"content":"The ferry leaves the jetty at noon.", "kind":"fact","source":"cursor","project":"pier"}));
+        assert_ne!(add["isError"],true);
+        for engine in ["standard","rust_verified"] {
+            let call=handle_tool_call(&db,"search_memory",&json!({"query":"ferry jetty","source":"desktop","engine":engine}));
+            let response:Value=serde_json::from_str(call["content"][0]["text"].as_str().unwrap()).unwrap();
+            assert_eq!(response["count"],0);
+            if engine=="standard" {
+                assert!(response.get("rust_verified").is_none());
+            } else {
+                assert_eq!(response["rust_verified"],json!({"status":"abstain","checked":0}));
+            }
+        }
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

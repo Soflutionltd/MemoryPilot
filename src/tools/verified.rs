@@ -1,0 +1,81 @@
+//! Additional evidence only. The caller has already enforced all search filters.
+use crate::db::{Database, RecallStore, SearchResult};
+use memorypilot_core::{embedding, pool::IdlePool};
+use rust_recall_lab::VerifiedEngine;
+use serde_json::{json, Value};
+use std::sync::{Once, OnceLock};
+
+const PROFILE: &str = "jina-embeddings-v5-text-nano-retrieval int8, 768-dim";
+
+fn load() -> Result<VerifiedEngine, String> {
+    let cache = embedding::fastembed_cache_dir();
+    VerifiedEngine::open(
+        &cache.join("models--jinaai--jina-embeddings-v5-text-nano-retrieval/snapshots/ac5d898c8d382b17167c33e5c8af644a3519b47d"),
+        &cache.join("memorypilot-mirror/model-horizon-small-v1/tokenizer.json"),
+        &cache.join("memorypilot-external/model-horizon-small-v1/model_quantized.onnx_data"),
+    ).map_err(|error|format!("Verified local models unavailable: {error}"))
+}
+
+fn pool() -> &'static IdlePool<Option<VerifiedEngine>> {
+    static POOL: OnceLock<IdlePool<Option<VerifiedEngine>>> = OnceLock::new();
+    static START: Once = Once::new();
+    let pool = POOL.get_or_init(|| IdlePool::new("rust-verified", 1, || None));
+    START.call_once(|| pool.spawn_evictor());
+    pool
+}
+
+fn eligible(results: &[SearchResult]) -> Vec<&SearchResult> {
+    results
+        .iter()
+        .filter(|hit| {
+            let memory = &hit.memory;
+            memory.kind != "credential"
+                && !crate::db::is_unverified(memory)
+                && !memory.content.trim().is_empty()
+                && memory.content.len() <= 65536
+        })
+        .take(10)
+        .collect()
+}
+
+pub(super) fn check(db: &Database, query: &str, results: &[SearchResult]) -> Result<Value, String> {
+    let selected = eligible(results);
+    if selected.is_empty() {
+        return Ok(json!({"status":"abstain","checked":0}));
+    }
+    if embedding::model_label() != PROFILE {
+        return Err("Verified retrieval requires the existing Jina int8 profile".into());
+    }
+    let ids: Vec<_> = selected.iter().map(|hit| &hit.memory.id).collect();
+    let vectors = if db.get_config("embedding_model").as_deref() == Some(PROFILE) {
+        db.memory_vectors(&ids)
+    } else {
+        Default::default()
+    };
+    let candidates: Vec<_> = selected
+        .iter()
+        .map(|hit| {
+            (
+                hit.memory.content.as_str(),
+                vectors.get(&hit.memory.id).map(Vec::as_slice),
+            )
+        })
+        .collect();
+    let mut slot = pool().acquire();
+    let engine = match slot.get() {
+        Some(engine) => engine,
+        empty => empty.insert(load()?),
+    };
+    let checked = candidates.len();
+    let Some(hit) = engine
+        .verify(query, &candidates)
+        .map_err(|err| err.to_string())?
+    else {
+        return Ok(json!({"status":"abstain","checked":checked}));
+    };
+    let memory = &selected[hit.index].memory;
+    Ok(
+        json!({"status":"evidence","checked":checked,"memory_id":memory.id,
+        "start_byte":hit.start,"end_byte":hit.end,"passage":&memory.content[hit.start..hit.end]}),
+    )
+}

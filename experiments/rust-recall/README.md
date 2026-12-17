@@ -1,6 +1,6 @@
 # Isolated retrieval lab
 
-This independent Cargo workspace does not link to MemoryPilot, SQLite, ONNX Runtime or USearch. The Rust executable uses redb for documents, Tantivy for BM25 and signed 8-bit vectors. It combines lexical and vector ranks, rescores token coverage, checks for literal passages and handles explicit French and English month boundaries. It does not implement a production vault, access control, graph, retention policies, background consolidation or the full production pipeline.
+The standalone CLI remains independent of MemoryPilot, SQLite, ONNX Runtime and USearch. MemoryPilot also links the verified search implementation as a library for request-scoped evidence checks. The host supplies filtered documents and compatible vectors. The library uses an in-memory index and never opens the host database. The Rust executable uses redb for documents, Tantivy for BM25 and signed 8-bit vectors. It combines lexical and vector ranks, rescores token coverage, checks for literal passages and handles explicit French and English month boundaries. It does not implement a production vault, access control, graph, retention policies, background consolidation or the full production pipeline.
 
 ## Reproduce a local trial
 
