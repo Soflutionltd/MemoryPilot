@@ -12,6 +12,7 @@ mod conversations_cli;
 mod hooks;
 #[cfg(feature = "http")]
 mod http;
+mod isolated;
 mod migrate_layout;
 mod protection;
 mod protocol;
@@ -57,6 +58,17 @@ fn main() {
     db::require_explicit_maintenance();
     protocol::install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|arg| arg == "--isolated-stdio") {
+        if args.len() != 2 {
+            eprintln!("Private stdio cannot be combined with other options");
+            std::process::exit(2);
+        }
+        if let Err(message) = isolated::run() {
+            eprintln!("Private stdio: {message}");
+            std::process::exit(1);
+        }
+        return;
+    }
     #[cfg(target_os = "macos")]
     if args.len() == 2 && args[1] == "--daily-recovery" {
         std::process::exit(recovery::daily::run());
