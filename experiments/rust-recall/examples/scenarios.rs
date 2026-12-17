@@ -90,12 +90,16 @@ fn main() -> std::io::Result<()> {
                 | "relations-distinct"
                 | "relations-blind"
                 | "relations-extra"
+                | "reader"
+                | "reader-distinct"
                 | "contrast"
                 | "contrast-distinct"
         )
     ) {
         let pairs: Vec<(String, String, String, String)> = serde_json::from_str(
-            if matches!(mode.as_deref(), Some("contrast" | "contrast-distinct")) {
+            if matches!(mode.as_deref(), Some("reader" | "reader-distinct")) {
+                include_str!("../fixtures/reader.json")
+            } else if matches!(mode.as_deref(), Some("contrast" | "contrast-distinct")) {
                 include_str!("../fixtures/contrast.json")
             } else {
                 include_str!("../fixtures/relations.json")
@@ -107,7 +111,7 @@ fn main() -> std::io::Result<()> {
                 notes.push('\n');
             }
             notes.push_str(&text);
-            if matches!(mode.as_deref(), Some("relations" | "contrast")) {
+            if matches!(mode.as_deref(), Some("relations" | "contrast" | "reader")) {
                 tasks.extend([(positive, (base + index + 1) as u64), (negative, 0)]);
             }
         }
@@ -167,11 +171,17 @@ fn main() -> std::io::Result<()> {
     }
     let distinct = matches!(
         mode.as_deref(),
-        Some("distinct" | "fresh-distinct" | "relations-distinct" | "contrast-distinct")
+        Some(
+            "distinct"
+                | "fresh-distinct"
+                | "relations-distinct"
+                | "contrast-distinct"
+                | "reader-distinct"
+        )
     );
     if !distinct && mode.as_deref() != Some("generate") {
         return Err(std::io::Error::other(
-            "expected prepare, challenge, revisions, unseen, transfer, suite, holdout, sealed, combined, independent, all, fresh, followup, reserved, fresh-distinct, known, relations, relations-distinct, relations-blind, relations-extra, contrast, contrast-distinct, parts, distinct or generate",
+            "expected prepare, challenge, revisions, unseen, transfer, suite, holdout, sealed, combined, independent, all, fresh, followup, reserved, fresh-distinct, known, relations, relations-distinct, relations-blind, relations-extra, contrast, contrast-distinct, reader, reader-distinct, parts, distinct or generate",
         ));
     }
     let themes: Vec<_> = themes.lines().collect();
@@ -426,7 +436,10 @@ fn evaluation_questions_are_disjoint_and_labels_are_in_range() {
     let contrast: Vec<(String, String, String, String)> =
         serde_json::from_str(include_str!("../fixtures/contrast.json")).unwrap();
     assert_eq!(contrast.len(), 20);
-    for (text, yes, no, excerpt) in cases.into_iter().chain(contrast) {
+    let reader: Vec<(String, String, String, String)> =
+        serde_json::from_str(include_str!("../fixtures/reader.json")).unwrap();
+    assert_eq!(reader.len(), 16);
+    for (text, yes, no, excerpt) in cases.into_iter().chain(contrast).chain(reader) {
         assert!(!excerpt.trim().is_empty() && text.contains(&excerpt));
         assert_eq!(text.lines().count(), 1);
         assert!(notes.insert(text));

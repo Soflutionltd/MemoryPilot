@@ -17,6 +17,7 @@ fn ranked_requires_explicit_weights() {
 #[test]
 fn verified_requires_explicit_weights() {
     check_missing_weights("verified");
+    check_missing_weights("qa");
 }
 
 fn check_missing_weights(mode: &str) {
@@ -26,6 +27,7 @@ fn check_missing_weights(mode: &str) {
     std::fs::write(&workload, "[]").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_rust-recall-lab"))
         .current_dir(&dir)
+        .env_remove("RECALL_QA_DIR")
         .env_remove("RECALL_RANK_TOKENIZER")
         .env_remove("RECALL_RANK_WEIGHTS")
         .args([mode, "100000"])

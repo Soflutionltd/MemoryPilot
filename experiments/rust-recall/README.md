@@ -223,3 +223,37 @@ then run `scenarios contrast-distinct` and `neural-build 1000000`. Run
 `ranked 1000000` and `verified 1000000` separately. Feed each output to
 `score` and `passages contrast`. Report precision, coverage and refusals
 together. These fixtures become regression cases once examined.
+
+### Optional extractive reader experiment
+
+The lab-only `qa` mode uses the same candidate list as `verified`. It
+replaces the final decision with span selection over the first three
+documents. Each original rank in `qa_candidates` is zero-based, before
+promotion. The contrast diagnostics refer to the prior ranking. The
+reader compares start/end logits against the CLS null score, accepts a
+positive margin with a lead above 0.5 over any runner-up, and promotes
+the winning document. These fixed cutoffs are experimental. A winning
+span can be factually wrong even in the right document.
+
+The Rust CPU implementation uses unmodified weights and vocabulary by
+[deepset, MiniLM uncased SQuAD2](https://huggingface.co/deepset/minilm-uncased-squad2/tree/934656cdda79824eabf503ed56e15c01ddbdbe3f)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+No model files are included or fetched. Point `RECALL_QA_DIR` at the
+directory containing that revision's model.safetensors and vocab.txt.
+Both files must match the pinned digests. The reader targets English.
+French is exploratory. The basic WordPiece implementation handles the
+fixture vocabulary and preserves UTF-8 byte offsets. It has no general
+tokenizer parity guarantee. Inputs over 512 tokens fail explicitly.
+Answers are limited to 30 tokens. This license only covers the reader.
+The [Jina retrieval model](https://huggingface.co/jinaai/jina-embeddings-v5-text-nano-retrieval)
+retains its separate noncommercial terms.
+
+In a clean directory, use `scenarios reader`, the six segment inputs
+described above, `documents`, `scenarios reader-distinct` and
+`neural-build 1000000`. Run `verified 1000000` and `qa 1000000`
+separately on that index with the same encoder and reranker. For each
+JSONL log run both `score` (correct document) and `passages reader`
+(literal reference included in the returned evidence). Each language
+has eight positive and eight unanswerable questions. Repeated passes
+measure timing and stability only. Treat this set as regression data
+after the first evaluation.

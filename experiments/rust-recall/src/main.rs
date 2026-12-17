@@ -14,6 +14,7 @@ mod fixture;
 mod neural;
 mod pair;
 mod proof;
+mod reader;
 mod relations;
 mod semantic;
 mod sparse;
@@ -611,7 +612,8 @@ fn run() -> Result<()> {
     if mode == "build" {
         return build(dir, count);
     }
-    let verify = mode == "verified";
+    let qa = mode == "qa";
+    let verify = mode == "verified" || qa;
     let mode = if verify { String::from("ranked") } else { mode };
     if !matches!(
         mode.as_str(),
@@ -640,6 +642,7 @@ fn run() -> Result<()> {
         return Err("invalid query vectors".into());
     }
     let start = Instant::now();
+    let reader = qa.then(reader::Reader::local).transpose()?;
     let reranker = if mode == "ranked" {
         Some(cross::Cross::local()?)
     } else {
@@ -673,7 +676,38 @@ fn run() -> Result<()> {
                 support,
                 contrast,
             } = engine.search(query, &vector, reranker.as_ref(), verify)?;
+            let mut top = top;
+            let mut abstain = abstain;
+            let mut support = serde_json::to_value(support)?;
+            let mut probes = Vec::new();
+            if let Some(reader) = &reader {
+                let read = engine.db.begin_read()?;
+                let docs = read.open_table(TEXTS)?;
+                for (rank, &id) in top.iter().take(3).enumerate() {
+                    let doc = docs.get(id)?.ok_or("missing QA candidate")?;
+                    if let Some(span) = reader.read(query, doc.value())? {
+                        probes.push((rank, span));
+                    }
+                }
+                probes.sort_by(|a, b| b.1.margin.total_cmp(&a.1.margin));
+                abstain = true;
+                support = serde_json::Value::Null;
+                if let Some((rank, span)) = probes.first() {
+                    if span.margin > 0.
+                        && probes
+                            .get(1)
+                            .is_none_or(|next| span.margin - next.1.margin > 0.5)
+                    {
+                        top[..=*rank].rotate_right(1);
+                        abstain = false;
+                        support = serde_json::to_value(span)?;
+                    }
+                }
+            }
             let mut record = json!({"pass":pass,"index":index,"ms":start.elapsed().as_secs_f64()*1000.,"top":top,"abstain":abstain,"support":support});
+            if qa {
+                record["qa_candidates"] = serde_json::to_value(probes)?;
+            }
             if verify {
                 record["contrast"] = serde_json::to_value(contrast)?;
             }
