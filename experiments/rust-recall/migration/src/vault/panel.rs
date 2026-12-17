@@ -28,7 +28,7 @@ enum Command {
     },
 }
 impl Vault {
-    fn scopes(&self) -> Result<BTreeSet<Scope>> {
+    pub(super) fn scopes(&self) -> Result<BTreeSet<Scope>> {
         let mut scopes = BTreeSet::from([Scope::Global]);
         scopes.extend(
             self.state

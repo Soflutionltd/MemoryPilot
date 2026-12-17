@@ -168,7 +168,33 @@ fn run() -> Result<()> {
         lookups[format!("{name}.{field}")] =
             serde_json::json!({"keys":index.keys().count(),"checked_rows":checked});
     }
-    let access = verify_access(store, file, &key, &snapshots[0])?;
+    let [memories, conversations] = snapshots;
+    let thread_count =
+        conversations.query_row("SELECT COUNT(*) FROM conversations", [], |row| {
+            row.get::<_, i64>(0)
+        })?;
+    let mut sample = Vec::new();
+    {
+        let mut statement=conversations.prepare("SELECT conversation_id,id FROM segments WHERE role!='title' ORDER BY conversation_id,coalesce(at,''),id LIMIT 20")?;
+        for entry in statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })? {
+            sample.push(entry?)
+        }
+    }
+    drop(conversations);
+    let backup_path = Path::new(&args[1]).join(format!("backup-{}.redb", std::process::id()));
+    let backup = options.open(&backup_path)?;
+    std::fs::remove_file(backup_path)?;
+    let access = verify_access(
+        store,
+        file,
+        &key,
+        &memories,
+        backup,
+        thread_count.try_into()?,
+        &sample,
+    )?;
     println!(
         "{}",
         serde_json::json!({"access":access,"lookups":lookups,"verified":counts,"encrypted_bytes":bytes})
@@ -191,6 +217,9 @@ fn verify_access(
     file: std::fs::File,
     key: &[u8; 32],
     db: &Connection,
+    backup: std::fs::File,
+    thread_count: usize,
+    sample: &[(String, i64)],
 ) -> Result<serde_json::Value> {
     use memorypilot_transfer::vault::{Change, Scope, Vault};
     use std::collections::{BTreeMap, BTreeSet};
@@ -301,21 +330,152 @@ fn verify_access(
         return Err("Full access failed after reopening".into());
     }
     full.change(&id, 4, Change::Replace("confirmed"))?;
+    #[cfg(feature = "verified-search")]
+    let searches = probe_search(&mut vault, &full_key, &writer_key)?;
+    #[cfg(not(feature = "verified-search"))]
+    let searches = serde_json::Value::Null;
     let mut writer = vault.session("owner", "writer", &writer_key)?;
     if writer.notes(&request)?["body"] != "local only"
         || writer.list(false).count() != 1
         || writer
             .get(&id)
             .is_none_or(|m| m.archived || m.content != "confirmed")
-        || writer.revisions(&id).map(<[_]>::len) != Some(5)
+        || writer.revisions(&id).map(|visible| visible.len()) != Some(5)
     {
         return Err("Recovery mismatch".into());
     }
+    if !writer.conversation_ids()?.is_empty() {
+        return Err("Conversation scope mismatch".into());
+    }
+    let checkpoint = vault.backup(&backup)?;
+    drop(vault);
+    let mut recovered = Vault::restore(Transfer::from_file(backup, key)?, "owner", checkpoint)?;
+    let full = recovered.session("owner", "all-projects", &full_key)?;
+    if full.get(&id).is_none_or(|m| m.content != "confirmed")
+        || full.conversation_ids()?.len() != thread_count
+    {
+        return Err("Recovery mismatch".into());
+    }
+    let mut pages = std::collections::BTreeMap::new();
+    for (thread, message) in sample {
+        let offset = pages.entry(thread).or_insert(0);
+        let page = full.read_conversation(thread, None, None, *offset, 1)?;
+        if page
+            .messages
+            .first()
+            .is_none_or(|row| row["message_id"] != *message)
+        {
+            return Err("Conversation order mismatch".into());
+        }
+        *offset += 1;
+    }
+    let report = recovered.daily_briefing(24)?;
+    let groups = report["projects"]
+        .as_object()
+        .ok_or("Briefing missing")?
+        .len();
+    #[cfg(feature = "verified-search")]
+    let native_tools = {
+        use memorypilot_transfer::vault::mcp::Peer;
+        use serde_json::{json, Value};
+        let mut peer = Peer::new("owner", "all-projects", full_key);
+        let shared = std::sync::Mutex::new(recovered);
+        let request = |seq: usize, name: &str, args: Value| json!({"jsonrpc":"2.0","id":seq,"method":"tools/call","params":{"name":name,"arguments":args}});
+        let calls = [
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize"}),
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+            request(3, "delete_memory", json!({"id":id,"archive":false})),
+            request(4, "protection_status", json!({})),
+            request(5, "get_memory", json!({"id":id})),
+        ];
+        let input = calls
+            .iter()
+            .map(Value::to_string)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut output = Vec::new();
+        peer.serve(&shared, None, input.as_bytes(), &mut output)?;
+        let replies = std::str::from_utf8(&output)?
+            .lines()
+            .map(serde_json::from_str::<Value>)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let read = |index: usize| -> Result<Value> {
+            Ok(serde_json::from_str(
+                replies[index]["result"]["content"][0]["text"]
+                    .as_str()
+                    .ok_or("Missing MCP response")?,
+            )?)
+        };
+        if replies.len() != calls.len()
+            || replies[2]["result"]["isError"] != true
+            || read(3)? != json!({"reversible":true,"permanent_deletion":false})
+            || read(4)?["content"] != "confirmed"
+        {
+            return Err("Restored MCP protection mismatch".into());
+        }
+        replies[1]["result"]["tools"]
+            .as_array()
+            .ok_or("Missing MCP inventory")?
+            .iter()
+            .map(|tool| tool["name"].clone())
+            .collect::<Vec<_>>()
+    };
+    #[cfg(not(feature = "verified-search"))]
+    let native_tools = Vec::<String>::new();
     Ok(
-        serde_json::json!({"scopes":expected.len(),"records":checked,"reopens":2,"versions":revisions,"links":visible_links,"full_access_verified":true}),
+        serde_json::json!({"native_tools":native_tools,"restored":true,"conversations":thread_count,"pages":sample.len(),"briefing_groups":groups,"searches":searches,"scopes":expected.len(),"records":checked,"reopens":2,"versions":revisions,"links":visible_links,"full_access_verified":true}),
     )
 }
 
+#[cfg(feature = "verified-search")]
+fn probe_search(
+    vault: &mut memorypilot_transfer::vault::Vault,
+    full: &memorypilot_transfer::vault::Application,
+    writer: &memorypilot_transfer::vault::Application,
+) -> Result<serde_json::Value> {
+    use memorypilot_transfer::vault::{Change, Scope, SearchCache};
+    use rust_recall_lab::VerifiedEngine;
+    let engine = VerifiedEngine::open(
+        Path::new(&std::env::var("RECALL_JINA_DIR")?),
+        Path::new(&std::env::var("RECALL_RANK_TOKENIZER")?),
+        Path::new(&std::env::var("RECALL_RANK_WEIGHTS")?),
+    )?;
+    let mut cache = SearchCache::default();
+    let cases: Vec<[String; 4]> =
+        serde_json::from_str(include_str!("../../fixtures/contrast.json"))?;
+    let [content, question, _, _] = &cases[0];
+    let mut session = vault.session("owner", "all-projects", full)?;
+    let id = session.add(Scope::Project("rehearsal-evidence".into()), "fact", content)?;
+    let mut times = Vec::new();
+    for _ in 0..2 {
+        let start = std::time::Instant::now();
+        let reply = session.search(&mut cache, &engine, question, None, None, 5)?;
+        times.push(start.elapsed().as_millis());
+        if reply["passage"]["id"] != id {
+            return Err("Probe evidence mismatch".into());
+        }
+    }
+    let count = session.list(false).filter(|m| m.reliable()).count();
+    let limited = vault.session("owner", "writer", writer)?;
+    let reply = limited.search(&mut cache, &engine, question, None, None, 5)?;
+    if reply["eligible"] != 1 || reply.to_string().contains(&id) {
+        return Err("Cross-scope search leakage".into());
+    }
+    let mut session = vault.session("owner", "all-projects", full)?;
+    session.change(&id, 1, Change::Archive)?;
+    let hidden = session.search(
+        &mut cache,
+        &engine,
+        question,
+        Some(&Scope::Project("rehearsal-evidence".into())),
+        None,
+        5,
+    )?;
+    if hidden["eligible"] != 0 {
+        return Err("Archived result".into());
+    }
+    Ok(serde_json::json!({"documents":count,"cold_warm_ms":times}))
+}
 #[cfg(test)]
 mod tests {
     use super::*;

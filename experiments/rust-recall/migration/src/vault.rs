@@ -1,7 +1,13 @@
 //! An owner-only launcher holds the key and authenticates the application.
 //! Never obtain identity, grants or vault handles from MCP request metadata.
 use super::*;
+mod conversations;
+mod graph;
+#[cfg(feature = "verified-search")]
+pub mod mcp;
 mod notes;
+pub use conversations::Page;
+mod recovery;
 use redb::ReadableTable;
 use std::collections::{BTreeMap, BTreeSet};
 const LOG: TableDefinition<u64, &[u8]> = TableDefinition::new("mp-vault-v1");
@@ -65,6 +71,7 @@ enum Event {
         full: bool,
         exceptions: BTreeMap<Scope, bool>,
     },
+    Facts(Vec<graph::Fact>),
 }
 #[derive(Serialize, Deserialize)]
 struct Entry {
@@ -73,6 +80,7 @@ struct Entry {
 }
 #[derive(Default)]
 struct State {
+    conversations: std::sync::OnceLock<conversations::Archive>,
     notes: Vec<String>,
     owner: String,
     credentials: BTreeMap<String, [u8; 32]>,
@@ -83,7 +91,10 @@ struct State {
     records: BTreeMap<String, Vec<Memory>>,
     reserved: BTreeSet<String>,
     expiry: BTreeMap<String, chrono::DateTime<chrono::Utc>>,
-    edges: BTreeMap<String, BTreeSet<String>>,
+    #[cfg(feature = "verified-search")]
+    vectors: BTreeMap<String, Vec<u8>>,
+    facts: BTreeMap<String, graph::Fact>,
+    edges: BTreeMap<String, BTreeSet<(String, i64, i64)>>,
 }
 pub struct Vault {
     base: Transfer,
@@ -140,6 +151,11 @@ fn context(binding: &[u8; 32], seq: u64) -> Vec<u8> {
 impl State {
     fn apply(&mut self, event: Event) {
         match event {
+            Event::Facts(facts) => {
+                for fact in facts {
+                    self.facts.insert(fact.id.clone(), fact);
+                }
+            }
             Event::Note(note) => self.notes.push(note),
             Event::Register { app, digest } => {
                 self.credentials.insert(app, digest);
@@ -186,6 +202,15 @@ impl State {
                 }
             }
             Event::Change { record, .. } => {
+                #[cfg(feature = "verified-search")]
+                if self
+                    .records
+                    .get(&record.id)
+                    .and_then(|v| v.last())
+                    .is_none_or(|old| old.content != record.content)
+                {
+                    self.vectors.remove(&record.id);
+                }
                 self.reserved.insert(record.id.clone());
                 self.records
                     .entry(record.id.clone())
@@ -205,13 +230,7 @@ impl State {
         let start = column(relation, "valid_from")?;
         let end = column(relation, "valid_to")?;
         base.visit(relation, |row| {
-            if row[start] == Cell::Null && row[end] == Cell::Null {
-                self.edges
-                    .entry(text(&row[from])?.into())
-                    .or_default()
-                    .insert(text(&row[to])?.into());
-            }
-            Ok(())
+            self.edge(text(&row[from])?, text(&row[to])?, &row[start], &row[end])
         })
     }
     fn history(&mut self, base: &Transfer, relation: &Relation) -> Result<()> {
@@ -225,12 +244,12 @@ impl State {
         let mut old = BTreeMap::<String, Vec<Memory>>::new();
         base.visit(relation, |row| {
             let key = text(&row[id])?;
-            let Some(current) = self.records.get(key).and_then(|v| v.last()) else {
+            if !self.records.contains_key(key) {
                 return Ok(());
             };
             let kind = text(&row[kind])?;
             let content = text(&row[body])?;
-            if current.scope != scope(&row[project])? || restricted(kind, content) {
+            if restricted(kind, content) {
                 return Ok(());
             }
             let Cell::Int(number) = row[seq] else {
@@ -238,7 +257,7 @@ impl State {
             };
             old.entry(key.to_string()).or_default().push(Memory {
                 id: key.into(),
-                scope: current.scope.clone(),
+                scope: scope(&row[project])?,
                 revision: number.try_into()?,
                 kind: kind.into(),
                 content: clean(content),
@@ -297,6 +316,12 @@ impl State {
             } else {
                 serde_json::from_str(text(&row[metadata])?)?
             };
+            #[cfg(feature = "verified-search")]
+            if let Some(position) = relation.fields.iter().position(|v| v == "embedding") {
+                if let Cell::Blob(bytes) = &row[position] {
+                    self.vectors.insert(id.clone(), bytes.clone());
+                }
+            }
             self.records.insert(
                 id.clone(),
                 vec![Memory {
@@ -325,6 +350,8 @@ impl Vault {
             }
             if matches!(relation.name.as_str(), "0.memories" | "0.memories_archive") {
                 state.load(&base, relation)?;
+            } else if relation.name == "0.knowledge_triples" {
+                state.facts(&base, relation)?;
             } else if relation.name == "0.memory_links" {
                 state.links(&base, relation)?;
             }
@@ -571,6 +598,12 @@ impl Session<'_> {
     }
     /// Return only edges with two visible active endpoints, never raw IDs.
     pub fn related(&self, id: &str) -> Vec<&Memory> {
+        self.related_at(
+            id,
+            chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now()).timestamp_millis(),
+        )
+    }
+    fn related_at(&self, id: &str, at: i64) -> Vec<&Memory> {
         if self.get(id).is_none_or(|m| !m.reliable()) {
             return Vec::new();
         }
@@ -580,13 +613,22 @@ impl Session<'_> {
             .get(id)
             .into_iter()
             .flatten()
-            .filter_map(|other| self.get(other))
+            .filter(|(_, start, end)| *start <= at && at <= *end)
+            .filter_map(|(other, _, _)| self.get(other))
             .filter(|m| m.reliable())
             .collect()
     }
-    pub fn revisions(&self, id: &str) -> Option<&[Memory]> {
+    pub fn revisions(&self, id: &str) -> Option<Vec<&Memory>> {
         self.get(id)?;
-        Some(self.vault.state.records.get(id)?.as_slice())
+        Some(
+            self.vault
+                .state
+                .records
+                .get(id)?
+                .iter()
+                .filter(|version| self.allowed(&version.scope, false))
+                .collect(),
+        )
     }
     fn save(&mut self, record: Memory) -> Result<()> {
         if !self.allowed(&record.scope, true)
@@ -676,6 +718,43 @@ mod tests {
     }
     fn base(f: &File) -> Result<Transfer> {
         Transfer::from_file(f.try_clone()?, &[4; 32])
+    }
+    #[test]
+    fn history_requires_access_to_both_projects() -> Result<()> {
+        let f = file("past-scope")?;
+        let source = base(&f)?;
+        source.seal(&[])?;
+        let mut vault = Vault::provision(source, "owner")?;
+        let key = vault.connect("reader")?;
+        vault.set_full_default(true)?;
+        let id = vault
+            .session("owner", "reader", &key)?
+            .add(Scope::Global, "fact", "new")?;
+        let versions = vault.state.records.get_mut(&id).ok_or("Missing record")?;
+        let mut original = versions[0].clone();
+        original.scope = Scope::Project("old".into());
+        original.content = "previous".into();
+        versions[0].revision = 2;
+        versions.insert(0, original);
+        assert_eq!(
+            vault
+                .session("owner", "reader", &key)?
+                .revisions(&id)
+                .unwrap()
+                .len(),
+            2
+        );
+        vault.limit("reader", Scope::Project("old".into()), Some(false))?;
+        let session = vault.session("owner", "reader", &key)?;
+        let visible = session.revisions(&id).unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].content, "new");
+        vault.limit("reader", Scope::Global, Some(false))?;
+        assert!(vault
+            .session("owner", "reader", &key)?
+            .revisions(&id)
+            .is_none());
+        Ok(())
     }
     #[test]
     fn scoped_permissions_are_durable_and_cannot_be_forged() -> Result<()> {
@@ -819,6 +898,6 @@ mod tests {
 #[cfg(feature = "verified-search")]
 mod search;
 #[cfg(feature = "verified-search")]
-pub use search::Passage;
+pub use search::{Passage, SearchCache};
 
 pub mod panel;

@@ -39,17 +39,33 @@ queries, exercises revocation, then adds a synthetic note and memory in an
 isolated scope. It checks them after closing and reopening twice. The transfer
 itself remains immutable. No original row is edited.
 
-The optional verified-search feature applies the local verifier to a window
-of at most ten current, authorized candidates. Its test requires the same
-local model environment as the parent experiment. It does not retrieve the
-candidate window. The storage and search library can run without the legacy
-reader. Raw transfer handles and lookups must never be exposed to an agent.
+## Native search, conversations and recovery
 
-This experiment does not authenticate OS clients, persist keys or protect
-against rollback of a complete vault file. The shared filter recognizes
-credential patterns but does not load a user's credential fingerprints.
-A production host needs these controls, scoped conversation access, temporal
-edges, durable recovery and full tool compatibility before switching stores.
+With verified-search enabled, a peer can rank its entire authorized live
+corpus using the parent experiment's local models. The index is cached for
+one application, journal head and ordered list of eligible revisions.
+A separate verification method accepts up to ten candidate revisions.
+The native library builds without the legacy reader. Do not expose raw
+transfer handles, recovery operations or owner settings to an MCP peer.
+
+An authenticated host can serve line-delimited MCP requests through Peer.
+The host supplies the owner and application credential out of band.
+History requires access to the current and historical scopes. A knowledge
+fact with more than one writable source needs an explicit source to end
+its validity. Conversation lists, title lookup and paged reads check project
+permissions. The cross-project briefing is available only to the host.
+
+The rehearsal restores a second encrypted file after closing the first.
+Restore checks a separately retained journal checkpoint and visits every
+sealed relation. With both features enabled, the rehearsal also checks
+the MCP inventory, reads a synthetic record and rejects permanent deletion
+through the restored peer. Both files and the key are disposable.
+
+The experiment still needs OS client authentication, persistent key and
+checkpoint management, credential fingerprint loading, automated backups
+and full tool and argument compatibility. A copied checkpoint stored next
+to an old vault cannot by itself prevent rollback. A successful rehearsal
+does not authorize cutover.
 
 ## Owner access settings
 
