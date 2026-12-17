@@ -11,6 +11,8 @@ pub struct Matrix {
     parts: Mutex<Vec<File>>,
     resident: Option<Vec<[u8; SIZE]>>,
     count: usize,
+    #[cfg(feature = "native-store")]
+    pub(super) hidden: std::collections::BTreeSet<usize>,
 }
 fn similarity(row: &[u8], query: &[u8], qscale: f32) -> f32 {
     let dot: i32 = row[4..]
@@ -31,6 +33,8 @@ impl Matrix {
             parts.push(file);
         }
         Ok(Self {
+            #[cfg(feature = "native-store")]
+            hidden: Default::default(),
             parts: Mutex::new(parts),
             resident: None,
             count,
@@ -39,8 +43,32 @@ impl Matrix {
     pub fn resident(rows: Vec<[u8; SIZE]>) -> Self {
         Self {
             count: rows.len(),
+            #[cfg(feature = "native-store")]
+            hidden: Default::default(),
             parts: Mutex::new(Vec::new()),
             resident: Some(rows),
+        }
+    }
+    #[cfg(feature = "native-store")]
+    pub(super) fn scratch(
+        parts: Vec<File>,
+        count: usize,
+        hidden: std::collections::BTreeSet<usize>,
+    ) -> Self {
+        Self {
+            parts: Mutex::new(parts),
+            count,
+            hidden,
+            resident: None,
+        }
+    }
+    #[cfg(feature = "native-store")]
+    pub(super) fn mark(&mut self, pos: usize, archived: bool) {
+        self.count = self.count.max(pos + 1);
+        if archived {
+            self.hidden.insert(pos);
+        } else {
+            self.hidden.remove(&pos);
         }
     }
     pub fn scores(&self, query: &[u8]) -> Result<Vec<f32>> {
@@ -57,6 +85,9 @@ impl Matrix {
                     }
                 })
                 .collect();
+        }
+        if self.count == 0 {
+            return Ok(Vec::new());
         }
         let mut scores = vec![0.0; self.count];
         let files = self.parts.lock().map_err(|_| "Neural index unavailable")?;
@@ -89,6 +120,10 @@ impl Matrix {
         })?;
         if scores.iter().any(|v| !v.is_finite()) {
             return Err("Invalid neural scores".into());
+        }
+        #[cfg(feature = "native-store")]
+        for &offset in &self.hidden {
+            scores[offset] = f32::NEG_INFINITY;
         }
         Ok(scores)
     }

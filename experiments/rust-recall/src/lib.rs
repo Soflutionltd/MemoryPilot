@@ -1,5 +1,7 @@
 //! Isolated retrieval experiment. No MemoryPilot, SQLite, ONNX Runtime or network dependency.
 mod live;
+#[cfg(feature = "native-store")]
+pub mod native;
 pub use live::{EvidenceHit, VerifiedEngine};
 mod answer;
 mod attributes;
@@ -408,6 +410,9 @@ impl Engine {
                     // A repeated vector can otherwise occupy the entire shortlist.
                     let mut bins = vec![None; 20001];
                     for (i, &sim) in scores.iter().enumerate() {
+                        if sim == f32::NEG_INFINITY {
+                            continue;
+                        }
                         let slot = &mut bins[((sim.clamp(-1., 1.) + 1.) * 10000.).round() as usize];
                         if slot.is_none_or(|(prev, _)| sim > prev) {
                             *slot = Some((sim, i as u64 + 1));

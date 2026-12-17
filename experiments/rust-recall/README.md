@@ -257,3 +257,44 @@ JSONL log run both `score` (correct document) and `passages reader`
 has eight positive and eight unanswerable questions. Repeated passes
 measure timing and stability only. Treat this set as regression data
 after the first evaluation.
+
+## Parallel native MCP
+
+The opt-in `native-store` feature builds a separate `memorypilot-native`
+stdio binary. It does not read the installed MemoryPilot directory or use
+SQLite. Do not register it as a production replacement. Use only synthetic
+records. It has no production migration, project ACLs, vault, notes UI,
+encrypted backups, graph, briefing or consolidation workers. Numeric IDs
+are local to one directory. The store contains plaintext. Do not point
+the launcher at private material.
+
+Build from this workspace with `cargo build --locked --features native-store
+--bin memorypilot-native`. Use the same three pinned model environment
+variables as the verified trial. The native process expects an explicit
+directory under a trusted, private parent. Run `init <new-directory>` once
+and `serve <directory>` on every start. Never share a directory between
+users or projects. The launcher owns the scope. It cannot be selected by
+a tool call. All commands fail on an incomplete store. The process opens
+one store exclusively and rejects conflicting revision numbers.
+
+Each transaction records text, vectors, previous versions and archive
+state in redb. The in-memory Tantivy index and a temporary, unlinked
+vector file are derived on startup. Reserve 772 bytes of temporary disk
+per record. Reopen after any uncertain write, then check the recorded
+revision before retrying. No purge tool exists. Archive and restore
+both create new revisions.
+
+To reproduce the million-record comparison, prepare the contrast-distinct
+fixture as above. Run the following in the fixture directory using a new
+store path outside the installed application.
+
+1. `memorypilot-native import-fixture ../synthetic-store`
+2. `memorypilot-native audit-fixture ../synthetic-store` compares the
+   persisted records and signed vector bytes with the input stream and
+   checks unique SHA-256 values for text and vector directions.
+3. `memorypilot-native benchmark ../synthetic-store` reopens the store,
+   runs two passes through the e6c1eaa verified path and emits JSONL.
+4. Evaluate the log with both `score` and `passages contrast`. Compare
+   IDs, decisions, offsets and peak resident memory against the original
+   `rust-recall-lab verified 1000000` run on the identical fixture.
+   This measures retrieval on known examples, not application parity.

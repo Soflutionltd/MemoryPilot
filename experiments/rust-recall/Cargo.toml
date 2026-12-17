@@ -21,3 +21,11 @@ tiktoken-rs = "0.12"
 [profile.test]
 opt-level = 3
 debug = false
+
+[features]
+native-store = []
+
+[[bin]]
+name = "memorypilot-native"
+path = "src/bin/native.rs"
+required-features = ["native-store"]
