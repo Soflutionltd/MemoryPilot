@@ -291,7 +291,32 @@ impl Reranker {
 const RERANK_TOKEN_BUDGET: usize = 1024;
 const RERANK_MAX_TOKENS: usize = 512;
 
+// The complete ordered window is part of the key: ONNX quantization
+// can depend on the batch. Never reuse partial, failed or stale scores.
+type CachedWindow = ([u8; 32], Vec<(usize, f32)>);
+#[derive(Default)]
+struct ScoreCache(std::collections::VecDeque<CachedWindow>);
+
+impl ScoreCache {
+    fn key(query: &str, documents: &[String]) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        let mut digest = Sha256::new();
+        for text in std::iter::once(query).chain(documents.iter().map(String::as_str)) {
+            digest.update(text.len().to_le_bytes());
+            digest.update(text.as_bytes());
+        }
+        digest.finalize().into()
+    }
+    fn put(&mut self, key: [u8; 32], scores: &[(usize, f32)], count: usize) {
+        if scores.len() == count && scores.iter().all(|(_, value)| value.is_finite()) {
+            self.0.push_front((key, scores.to_vec()));
+            self.0.truncate(64);
+        }
+    }
+}
+
 struct OrtReranker {
+    cache: ScoreCache,
     session: ort::session::Session,
     tokenizer: crate::tokenizer::SentencePieceBpe,
     run_options: ort::session::RunOptions,
@@ -345,6 +370,7 @@ impl OrtReranker {
             .map_err(|error| format!("ort arena shrinkage: {}", error))?;
 
         Ok(Self {
+            cache: ScoreCache::default(),
             session,
             tokenizer,
             run_options,
@@ -375,9 +401,17 @@ impl OrtReranker {
         documents: &[String],
         deadline: Option<std::time::Instant>,
     ) -> Result<Vec<(usize, f32)>, String> {
-        self.scores_until(query, documents, &mut || {
+        let key = ScoreCache::key(query, documents);
+        if deadline.is_none_or(|end| std::time::Instant::now() < end) {
+            if let Some((_, scores)) = self.cache.0.iter().find(|(hash, _)| hash == &key) {
+                return Ok(scores.clone());
+            }
+        }
+        let scores = self.scores_until(query, documents, &mut || {
             deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline)
-        })
+        })?;
+        self.cache.put(key, &scores, documents.len());
+        Ok(scores)
     }
 
     /// [`Self::scores_within`] with the clock given: `out_of_time` is asked
@@ -1368,4 +1402,21 @@ mod tests {
             sources: Vec::new(),
         }
     }
+}
+
+#[test]
+fn score_cache_is_ordered_content_bound_complete_and_bounded() {
+    let key = ScoreCache::key("a", &["bc".into(), "d".into()]);
+    assert_ne!(key, ScoreCache::key("ab", &["c".into(), "d".into()]));
+    assert_ne!(key, ScoreCache::key("a", &["d".into(), "bc".into()]));
+    assert_ne!(key, ScoreCache::key("a", &["bc".into(), "e".into()]));
+    let mut cache = ScoreCache::default();
+    cache.put(key, &[(0, 0.5)], 2);
+    cache.put(key, &[(0, f32::NAN)], 1);
+    assert!(cache.0.is_empty());
+    for index in 0..65 {
+        cache.put([index; 32], &[(0, 0.5)], 1);
+    }
+    assert_eq!(cache.0.len(), 64);
+    assert_eq!(cache.0.back().unwrap().0, [1; 32]);
 }
