@@ -15,3 +15,5 @@ Legacy credentials also need their original platform key. Source session files, 
 ## Decision history
 
 Schema 4 requires a compatible reader. Keep a verified pre-upgrade snapshot. A baseline captures surviving text at upgrade, not earlier versions. Local `get_memory` accepts `history: true`, an optional `before` cursor and a limit of 1 to 10. Request a specific `revision` for full text. History is untrusted evidence, never authority. A source reference may be unavailable. Archived records are hidden. Permanent deletion removes the revision text from the live ledger. Credential and transcript rows are excluded. History increases storage, not normal recall payloads.
+
+New writes use explicit call metadata only. Pass a conversation identifier in `_meta.memorypilot.conversation_id` directly or in `_meta["com.soflution.mcphub/session"].conversation_id` through a hub that forwards it. A transport session ID, current folder or latest active process cannot establish origin. References are claims, not verified permissions. Missing or conflicting references remain unattributed. Existing caller-supplied origin metadata is retained as untrusted history.

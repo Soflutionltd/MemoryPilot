@@ -1715,7 +1715,7 @@ fn handle_add(db: &Database, args: &Value) -> Value {
     // Where it comes from: the conversation it is written in.
     let origin_metadata = crate::active_session::with_origin(
         metadata,
-        crate::active_session::calling_conversation().as_deref(),
+        crate::caller::conversation().as_deref(),
         chrono::Utc::now(),
     );
     let metadata = origin_metadata.as_ref().or(metadata);
@@ -1769,7 +1769,7 @@ fn handle_add_bulk(db: &Database, args: &Value) -> Value {
         Some(items) if !items.is_empty() => items,
         _ => return tool_error("memories array is required and cannot be empty"),
     };
-    let conversation = crate::active_session::calling_conversation();
+    let conversation = crate::caller::conversation();
     // Same auto-classification as add_memory when kind or importance is omitted,
     // and the same merge rule: only a kind the caller sent is explicit.
     let mut modes: Vec<crate::db::AddMode> = Vec::with_capacity(items.len());

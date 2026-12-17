@@ -142,7 +142,7 @@ impl Database {
                     serde_json::json!({"revision":row.get::<_,i64>(0)?,"recorded_at":row.get::<_,String>(1)?,
                 "effective_at":row.get::<_,String>(2)?,"kind":row.get::<_,String>(3)?,
                 "text":body,"original_source":row.get::<_,String>(5)?,
-                "provenance":if origin.is_some(){"reference_only"}else{"unknown"},
+                "provenance":if origin.is_some(){"reference_only"}else{"no_explicit_conversation_reference"},
                 "conversation_id":origin,"status":row.get::<_,Option<String>>(7)?,
                 "replaced_by":row.get::<_,Option<String>>(8)?,"event":row.get::<_,String>(9)?}),
                 )

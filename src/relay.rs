@@ -163,7 +163,7 @@ fn relayed_params(params: &Value) -> Value {
     if let Some(agent) = crate::caller::agent() {
         relay.insert("client".into(), json!(agent));
     }
-    if let Some(conversation) = crate::active_session::calling_conversation() {
+    if let Some(conversation) = crate::caller::conversation() {
         relay.insert("conversation_id".into(), json!(conversation));
     }
     // The files this agent works on weigh on a search; the server watches none.

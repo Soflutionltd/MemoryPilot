@@ -94,10 +94,14 @@ pub fn calling<T>(call_params: &serde_json::Value, f: impl FnOnce() -> T) -> T {
     // A relayed call says who the stdio process answers for; a hub names its client.
     let named = client(crate::relay::RELAY_META).or_else(|| client(SESSION_META));
     let relay = meta.and_then(|meta| meta.get(crate::relay::RELAY_META));
-    let conversation = relay
-        .and_then(|relay| relay.get("conversation_id"))
-        .and_then(|id| id.as_str())
-        .and_then(conversation_id);
+    // A hub connection id is not a conversation. Require explicit,
+    // consistent references. They identify evidence, never authority.
+    let mut references = [relay, meta.and_then(|m| m.get(SESSION_META)), meta.and_then(|m| m.get("memorypilot"))]
+        .into_iter().flatten().filter_map(|m| m.get("conversation_id"));
+    let conversation = references.next().and_then(|first| {
+        if references.any(|other| other != first) { return None; }
+        first.as_str().and_then(conversation_id)
+    });
     let boost = relay.and_then(boost_from);
     let _restore = Restore(
         CALLING.with(|calling| calling.replace(named)),
@@ -204,5 +208,25 @@ mod tests {
         assert_eq!(conversation(), None);
         // Outside the call, the name is gone: one call never signs the next.
         calling(&json!({}), || assert_eq!(agent(), CONNECTED.lock().unwrap().clone()));
+    }
+
+    #[test]
+    fn concurrent_sources_are_scoped_to_one_call() {
+        let handles: Vec<_> = (0..8).map(|number| std::thread::spawn(move || {
+            let id = format!("thread-{number}");
+            let direct = json!({"_meta":{"memorypilot":{"conversation_id":id}}});
+            let hub = json!({"_meta":{SESSION_META:{"client":"Codex","id":"transport","conversation_id":id}}});
+            for params in [hub, direct] {
+                calling(&params, || {
+                    assert_eq!(conversation().as_deref(), Some(id.as_str()));
+                    calling(&json!({"_meta":{SESSION_META:{"id":"transport"}}}), || assert_eq!(conversation(),None));
+                    assert_eq!(conversation().as_deref(), Some(id.as_str()));
+                });
+                assert_eq!(conversation(),None);
+            }
+            let conflict=json!({"_meta":{SESSION_META:{"conversation_id":id},"memorypilot":{"conversation_id":"another"}}});
+            calling(&conflict, || assert_eq!(conversation(),None));
+        })).collect();
+        for handle in handles { handle.join().unwrap(); }
     }
 }
