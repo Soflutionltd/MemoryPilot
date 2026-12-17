@@ -85,10 +85,77 @@ impl VerifiedEngine {
         if passage.trim().is_empty() {
             return Err("Empty verified passage".into());
         }
+        if !has_time_anchor(query, passage) {
+            return Ok(None);
+        }
         Ok(Some(EvidenceHit {
             index,
             start: support.start,
             end: support.end,
         }))
+    }
+}
+
+// An incident description alone is not evidence of when it occurred.
+// This conservative gate only affects the additional live citation.
+fn has_time_anchor(query: &str, passage: &str) -> bool {
+    let question = terms(query);
+    if !matches!(question.first().map(String::as_str), Some("when" | "quand"))
+        && !question.starts_with(&terms("quel jour"))
+        && !question.starts_with(&terms("what day"))
+    {
+        return true;
+    }
+    let words = terms(passage);
+    let anchor="today tomorrow yesterday hier aujourd demain midi minuit noon midnight morning evening matin soir lundi mardi mercredi jeudi vendredi samedi dimanche monday tuesday wednesday thursday friday saturday sunday before after avant après dès until during pendant lorsque whenever";
+    words.iter().any(|word| {
+        MONTHS.iter().any(|(en, fr)| word == en || word == fr)
+            || anchor.split_whitespace().any(|w| w == word)
+            || matches!(word.parse::<u16>(), Ok(1000..=9999))
+            || word
+                .split_once('h')
+                .is_some_and(|(hour, minute)| valid_clock(hour, minute))
+    }) || passage
+        .split(|c: char| !c.is_ascii_digit() && c != ':' && c != '/')
+        .any(|piece| {
+            piece
+                .split_once(':')
+                .is_some_and(|(hour, minute)| valid_clock(hour, minute))
+                || piece.split_once('/').is_some_and(|(day, month)| {
+                    matches!(day.parse::<u8>(), Ok(1..=31))
+                        && matches!(month.parse::<u8>(), Ok(1..=12))
+                })
+        })
+}
+
+fn valid_clock(hour: &str, minute: &str) -> bool {
+    matches!(hour.parse::<u8>(), Ok(0..=23))
+        && (minute.is_empty() || (minute.len() == 2 && matches!(minute.parse::<u8>(), Ok(0..=59))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn time_questions_need_a_temporal_reference() {
+        assert!(!has_time_anchor(
+            "Quand le vélo sera-t-il réparé ?",
+            "Depuis la chute, le vélo reste à l’atelier."
+        ));
+        assert!(!has_time_anchor(
+            "Quand le vélo sera-t-il réparé ?",
+            "Le vélo est à l’atelier."
+        ));
+        assert!(!has_time_anchor("When will the gate open?", "Use gate 12."));
+        assert!(has_time_anchor(
+            "Quand ouvre la mairie ?",
+            "Le lundi à 8h30."
+        ));
+        assert!(has_time_anchor(
+            "When does the workshop open?",
+            "It opens at 10:15."
+        ));
+        assert!(has_time_anchor("When is the break?", "After the vote."));
+        assert!(has_time_anchor("Where is the bike?", "In the workshop."));
     }
 }
