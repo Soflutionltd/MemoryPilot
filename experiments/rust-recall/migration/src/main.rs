@@ -252,6 +252,20 @@ fn verify_access(
             return Err("Revocation failed".into());
         }
     }
+    vault.set_full_default(true)?;
+    let full_key = vault.connect("all-projects")?;
+    if vault.session("owner", "reader", &reader_key).is_ok() {
+        return Err("Default bypassed revocation".into());
+    }
+    let full = vault.session("owner", "all-projects", &full_key)?;
+    let visible = full
+        .list(false)
+        .chain(full.list(true))
+        .map(|m| &m.id)
+        .collect::<BTreeSet<_>>();
+    if visible != expected.values().flatten().collect::<BTreeSet<_>>() {
+        return Err("Full access mismatch".into());
+    }
     let scope = Scope::Project("rehearsal-private".into());
     if expected.contains_key(&scope) {
         return Err("Test scope collision".into());
@@ -282,18 +296,23 @@ fn verify_access(
         .change(&id, 3, Change::Restore)?;
     drop(vault);
     let mut vault = Vault::open(Transfer::from_file(file, key)?, "owner")?;
+    let mut full = vault.session("owner", "all-projects", &full_key)?;
+    if full.get(&id).is_none() || full.notes(&request)?["body"] != "local only" {
+        return Err("Full access failed after reopening".into());
+    }
+    full.change(&id, 4, Change::Replace("confirmed"))?;
     let mut writer = vault.session("owner", "writer", &writer_key)?;
     if writer.notes(&request)?["body"] != "local only"
         || writer.list(false).count() != 1
         || writer
             .get(&id)
-            .is_none_or(|m| m.archived || m.content != "second")
-        || writer.revisions(&id).map(<[_]>::len) != Some(4)
+            .is_none_or(|m| m.archived || m.content != "confirmed")
+        || writer.revisions(&id).map(<[_]>::len) != Some(5)
     {
         return Err("Recovery mismatch".into());
     }
     Ok(
-        serde_json::json!({"scopes":expected.len(),"records":checked,"reopens":2,"versions":revisions,"links":visible_links}),
+        serde_json::json!({"scopes":expected.len(),"records":checked,"reopens":2,"versions":revisions,"links":visible_links,"full_access_verified":true}),
     )
 }
 

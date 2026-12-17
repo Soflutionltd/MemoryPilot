@@ -50,3 +50,18 @@ against rollback of a complete vault file. The shared filter recognizes
 credential patterns but does not load a user's credential fingerprints.
 A production host needs these controls, scoped conversation access, temporal
 edges, durable recovery and full tool compatibility before switching stores.
+
+## Owner access settings
+
+The optional owner panel binds to loopback for ten minutes. The host must
+verify the owner for access to the settings and for each change. Never use a
+permissive callback for a user vault. The access_demo example creates only
+disposable synthetic data. It cannot open an existing vault.
+
+A new vault has no implicit permissions. The owner can enable full access
+for authenticated applications that follow the default. This includes global
+memory and future projects. Explicit profiles persist independently of the
+default. Selected projects starts with no access, while All except starts
+with read/write access. Each profile remembers its own exceptions. Neither
+mode grants access to other users, exposes credential entries or enables
+permanent deletion. Settings changes are revision-checked and journaled.

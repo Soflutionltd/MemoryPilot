@@ -1,0 +1,11 @@
+
+label {overflow-wrap:anywhere;min-width:0}
+select {max-width:100%}
+input[role=switch]{appearance:none;flex:none;width:48px;height:28px;border:2px solid #536176;border-radius:20px;cursor:pointer;background:#536176}
+input[role=switch]::after{content:"";display:block;width:20px;height:20px;border-radius:50%;background:white;margin:2px}
+input[role=switch]:checked{background:#00634c;border-color:#00634c}
+input[role=switch]:checked::after{transform:translateX(20px)}
+.rule {padding-left:34px;background:#f8fafc;font-size:14px}
+section{overflow:hidden}
+button{font:600 14px system-ui;min-height:44px;padding:8px 14px;cursor:pointer;border:1px solid #b5c3d2;border-radius:10px;background:white;color:inherit}
+button:last-child{background:#00634c;color:white;border-color:#00634c}

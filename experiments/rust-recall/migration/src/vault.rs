@@ -23,6 +23,15 @@ pub struct Memory {
     pub status: Option<String>,
     pub superseded: bool,
 }
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum AccessMode {
+    Inherit,
+    Full,
+    Custom,
+    Blocked,
+    CustomFull,
+}
+
 #[derive(Serialize, Deserialize)]
 enum Event {
     Note(String),
@@ -40,6 +49,22 @@ enum Event {
         app: String,
         record: Memory,
     },
+    // Append variants only: bincode persists the discriminant.
+    DefaultAccess(bool),
+    ApplicationAccess {
+        app: String,
+        mode: AccessMode,
+    },
+    Limit {
+        app: String,
+        scope: Scope,
+        read_only: Option<bool>,
+    },
+    Profile {
+        app: String,
+        full: bool,
+        exceptions: BTreeMap<Scope, bool>,
+    },
 }
 #[derive(Serialize, Deserialize)]
 struct Entry {
@@ -51,6 +76,9 @@ struct State {
     notes: Vec<String>,
     owner: String,
     credentials: BTreeMap<String, [u8; 32]>,
+    limits: BTreeMap<String, BTreeMap<Scope, bool>>,
+    full_default: bool,
+    modes: BTreeMap<String, AccessMode>,
     access: BTreeMap<String, BTreeMap<Scope, bool>>,
     records: BTreeMap<String, Vec<Memory>>,
     reserved: BTreeSet<String>,
@@ -117,7 +145,39 @@ impl State {
                 self.credentials.insert(app, digest);
             }
             Event::Owner(owner) => self.owner = owner,
+            Event::DefaultAccess(full) => self.full_default = full,
+            Event::ApplicationAccess { app, mode } => {
+                self.modes.insert(app, mode);
+            }
+            Event::Profile {
+                app,
+                full,
+                exceptions,
+            } => {
+                if full {
+                    self.modes.insert(app.clone(), AccessMode::CustomFull);
+                    self.limits.insert(app, exceptions);
+                } else {
+                    self.modes.insert(app.clone(), AccessMode::Custom);
+                    self.access.insert(app, exceptions);
+                }
+            }
+            Event::Limit {
+                app,
+                scope,
+                read_only,
+            } => {
+                self.modes.insert(app.clone(), AccessMode::CustomFull);
+                let limits = self.limits.entry(app).or_default();
+                if let Some(read) = read_only {
+                    limits.insert(scope, read);
+                } else {
+                    limits.remove(&scope);
+                }
+            }
             Event::Access { app, scope, write } => {
+                // A scoped grant or revocation always leaves inherited full access.
+                self.modes.insert(app.clone(), AccessMode::Custom);
                 let grants = self.access.entry(app).or_default();
                 if let Some(flag) = write {
                     grants.insert(scope, flag);
@@ -378,10 +438,76 @@ impl Vault {
         })?;
         Ok(Application(secret))
     }
+    /// Owner-side settings only. Existing per-application exceptions survive.
+    pub fn set_full_default(&mut self, full: bool) -> Result<()> {
+        if self.state.full_default == full {
+            return Ok(());
+        }
+        self.append(Event::DefaultAccess(full))
+    }
+    pub fn full_default(&self) -> bool {
+        self.state.full_default
+    }
+    pub fn mode(&self, app: &str) -> AccessMode {
+        self.state
+            .modes
+            .get(app)
+            .copied()
+            .unwrap_or(AccessMode::Inherit)
+    }
+    pub fn set_mode(&mut self, app: &str, mode: AccessMode) -> Result<()> {
+        if !valid(app) {
+            return Err("Invalid principal".into());
+        }
+        if self.mode(app) == mode {
+            return Ok(());
+        }
+        self.append(Event::ApplicationAccess {
+            app: app.into(),
+            mode,
+        })
+    }
+    fn full(&self, app: &str) -> bool {
+        match self.mode(app) {
+            AccessMode::Inherit => self.state.full_default,
+            AccessMode::Full | AccessMode::CustomFull => true,
+            AccessMode::Custom | AccessMode::Blocked => false,
+        }
+    }
+    /// Restrict one scope in an otherwise full-access profile, without
+    /// accidentally elevating a blocked or allowlist-only application.
+    pub fn limit(&mut self, app: &str, scope: Scope, read_only: Option<bool>) -> Result<()> {
+        if !valid(app) || !permitted(&scope) || !self.full(app) {
+            return Err("Expected full access".into());
+        }
+        self.append(Event::Limit {
+            app: app.into(),
+            scope,
+            read_only,
+        })
+    }
+    /// Owner view. None means denied, Some(false) read-only, Some(true) read/write.
+    pub fn rights(&self, app: &str, scope: &Scope) -> Option<bool> {
+        if !permitted(scope) || !self.state.credentials.contains_key(app) {
+            return None;
+        }
+        match self.mode(app) {
+            AccessMode::CustomFull => match self.state.limits.get(app).and_then(|v| v.get(scope)) {
+                Some(false) => None,
+                Some(true) => Some(false),
+                None => Some(true),
+            },
+            AccessMode::Custom => self.state.access.get(app)?.get(scope).copied(),
+            _ => self.full(app).then_some(true),
+        }
+    }
     /// Only available to the host. None revokes, Some(false) grants read only.
     pub fn grant(&mut self, app: &str, scope: Scope, write: Option<bool>) -> Result<()> {
         if !valid(app) || !permitted(&scope) {
             return Err("Invalid grant".into());
+        }
+        if self.mode(app) == AccessMode::Blocked {
+            return Err("Unblock the application before changing grants".into());
         }
         self.append(Event::Access {
             app: app.into(),
@@ -406,7 +532,9 @@ impl Vault {
             return Err("Access denied".into());
         }
 
-        if owner != self.state.owner || !self.state.access.get(app).is_some_and(|s| !s.is_empty()) {
+        let scoped = self.mode(app) == AccessMode::Custom
+            && self.state.access.get(app).is_some_and(|s| !s.is_empty());
+        if owner != self.state.owner || !(self.full(app) || scoped) {
             return Err("Access denied".into());
         }
         Ok(Session {
@@ -418,11 +546,8 @@ impl Vault {
 impl Session<'_> {
     fn allowed(&self, scope: &Scope, write: bool) -> bool {
         self.vault
-            .state
-            .access
-            .get(&self.app)
-            .and_then(|a| a.get(scope))
-            .is_some_and(|&can_write| !write || can_write)
+            .rights(&self.app, scope)
+            .is_some_and(|can_write| !write || can_write)
     }
     pub fn list(&self, archived: bool) -> impl Iterator<Item = &Memory> {
         self.vault
@@ -611,6 +736,65 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn full_default_includes_future_projects_but_never_overrides_exceptions() -> Result<()> {
+        let f = file("defaults")?;
+        let source = base(&f)?;
+        source.seal(&[])?;
+        let mut vault = Vault::provision(source, "owner")?;
+        let first = vault.connect("first")?;
+        let second = vault.connect("second")?;
+        assert!(!vault.full_default());
+        assert!(vault.session("owner", "first", &first).is_err());
+        vault.grant("second", Scope::Global, Some(false))?;
+        vault.set_full_default(true)?;
+        assert!(vault.session("other", "first", &first).is_err());
+        assert!(vault.session("owner", "first", &second).is_err());
+        let mut session = vault.session("owner", "first", &first)?;
+        let personal = session.add(Scope::Global, "fact", "personal")?;
+        let project = Scope::Project("Future".into());
+        let id = session.add(project.clone(), "fact", "project")?;
+        let mut reader = vault.session("owner", "second", &second)?;
+        assert!(reader.get(&personal).is_some() && reader.get(&id).is_none());
+        assert!(reader.change(&personal, 1, Change::Archive).is_err());
+        vault.set_mode("second", AccessMode::Blocked)?;
+        assert!(vault.grant("second", Scope::Global, Some(true)).is_err());
+        drop(vault);
+        let mut vault = Vault::open(base(&f)?, "owner")?;
+        assert!(vault.full_default());
+        assert!(vault.session("owner", "second", &second).is_err());
+        let later = vault.connect("later")?;
+        assert_eq!(
+            vault.session("owner", "later", &later)?.list(false).count(),
+            2
+        );
+        vault.limit("first", project.clone(), Some(false))?;
+        let restricted = vault.session("owner", "first", &first)?;
+        assert!(restricted.get(&id).is_none());
+        assert!(restricted.get(&personal).is_some());
+        vault.limit("first", project.clone(), Some(true))?;
+        let mut read = vault.session("owner", "first", &first)?;
+        assert!(read.get(&id).is_some());
+        assert!(read.change(&id, 1, Change::Archive).is_err());
+        assert!(vault.limit("second", project.clone(), None).is_err());
+        vault.grant("first", project, None)?;
+        assert!(vault.session("owner", "first", &first).is_err());
+        vault.set_mode("first", AccessMode::Inherit)?;
+        assert!(vault.session("owner", "first", &first)?.get(&id).is_some());
+        vault.set_full_default(false)?;
+        assert!(vault.session("owner", "first", &first).is_err());
+        vault.set_mode("first", AccessMode::Full)?;
+        assert!(vault.session("owner", "first", &first)?.get(&id).is_some());
+        vault.set_mode("second", AccessMode::Custom)?;
+        assert_eq!(
+            vault
+                .session("owner", "second", &second)?
+                .list(false)
+                .count(),
+            1
+        );
+        Ok(())
+    }
+    #[test]
     fn missing_or_corrupt_event_closes_vault() -> Result<()> {
         for corrupt in [false, true] {
             let f = file("journal")?;
@@ -636,3 +820,5 @@ mod tests {
 mod search;
 #[cfg(feature = "verified-search")]
 pub use search::Passage;
+
+pub mod panel;
