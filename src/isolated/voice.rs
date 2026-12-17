@@ -58,7 +58,7 @@ impl Voice {
         })
     }
 
-    fn generation(&self) -> Result<i64, String> {
+    pub(super) fn generation(&self) -> Result<i64, String> {
         self.version
             .query_row(
                 "SELECT COALESCE(MAX(seq),0) FROM memory_changes",
