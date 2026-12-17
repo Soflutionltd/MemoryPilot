@@ -15,6 +15,7 @@ mod migrate_layout;
 mod protection;
 mod protocol;
 mod relay;
+mod recovery;
 mod service;
 mod tools;
 mod update;
@@ -55,6 +56,9 @@ fn main() {
     db::require_explicit_maintenance();
     protocol::install_panic_hook();
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--recovery") {
+        std::process::exit(recovery::run(&args[2..]));
+    }
     if args.iter().any(|a| a == "--version" || a == "-v") {
         println!("MemoryPilot v{}", VERSION);
         return;
@@ -1398,6 +1402,7 @@ fn percentiles(values: &mut [f64]) -> Percentiles {
 }
 
 fn print_help() {
+    println!("  MemoryPilot --recovery save DIR | verify DIR | restore DIR NEW_DIRECTORY   Encrypted database pair. Requires a 32-byte vault pipe on stdin.");
     println!(
         "MemoryPilot v{} — MCP memory server with SQLite FTS5",
         VERSION

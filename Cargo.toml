@@ -24,7 +24,7 @@ path = "src/main.rs"
 memorypilot-core = { path = "crates/memorypilot-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-rusqlite = { version = "0.43", features = ["bundled", "modern_sqlite"] }
+rusqlite = { version = "0.43", features = ["bundled", "modern_sqlite", "backup", "serialize"] }
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
 # FSEvents on macOS: kqueue holds one descriptor per watched file, which
@@ -36,6 +36,7 @@ chacha20poly1305 = "0.10"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 minisign-verify = "0.3"
 sha2 = "0.11"
+zeroize = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
