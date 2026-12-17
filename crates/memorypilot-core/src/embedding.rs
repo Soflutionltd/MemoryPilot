@@ -492,11 +492,16 @@ fn build_engine() -> Engine {
             let spawned = std::thread::Builder::new().name("mp-embed-load".into()).spawn(move || {
                 let _ = sender.send(OrtEmbedder::load(model));
             });
-            match spawned.map(|_| receiver.recv_timeout(LOAD_DEADLINE)) {
+            let deadline = std::env::var("MEMORYPILOT_MODEL_LOAD_SECS").ok()
+                .and_then(|seconds| seconds.parse::<u64>().ok())
+                .filter(|seconds| (1..=300).contains(seconds))
+                .map(std::time::Duration::from_secs)
+                .unwrap_or(LOAD_DEADLINE);
+            match spawned.map(|_| receiver.recv_timeout(deadline)) {
                 Ok(Ok(loaded)) => loaded,
                 Ok(Err(std::sync::mpsc::RecvTimeoutError::Timeout)) => {
                     *pending = Some(RunningLoad { began, outcome: receiver });
-                    Err(format!("still loading after {} s (download in progress, or a network that does not answer)", LOAD_DEADLINE.as_secs()))
+                    Err(format!("still loading after {} s (download in progress, or a network that does not answer)", deadline.as_secs()))
                 }
                 Ok(Err(std::sync::mpsc::RecvTimeoutError::Disconnected)) => Err("the loading thread stopped without an answer".to_string()),
                 Err(error) => Err(format!("cannot start the loading thread: {}", error)),

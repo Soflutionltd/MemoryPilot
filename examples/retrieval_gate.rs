@@ -6,7 +6,24 @@ use memorypilot_core::{
 use serde_json::json;
 use std::time::{Duration, Instant};
 
-const NOTES: [&str; 18] = ["Je préfère le thé au jasmin sans sucre après le déjeuner.","The code for the blue bicycle is recorded in the orange notebook.","Le numéro du quai de départ pour Bellecombe est le sept.","The preferred invoice format is a PDF with the purchase order on page one.","Pour les clients hors ligne, les conflits de calendrier sont résolus par comparaison des versions et validation manuelle.","The render queue avoids duplicate jobs after disconnection by storing an idempotency key before retrying.","Le mode silencieux des trains de nuit exclut les alertes sonores mais garde les vibrations pour les correspondances.","The museum switched to paper tickets because phones often run out of battery at the entrance.","En février 2025 le rendez-vous du club de lecture était le mercredi.","Depuis avril 2025, le club de lecture se retrouve le vendredi.","In March 2024 the team met in the east atrium for planning.","In August 2024 the team moved planning meetings to the west terrace.","Le thé vert à la menthe est offert lors du petit déjeuner.","The red bicycle is kept beside the yellow locker.","La synchronisation des calendriers en ligne accepte la version du serveur.","The render queue uses a separate GPU worker for preview thumbnails.","Les billets du train de nuit sont accessibles sur téléphone.","The museum library opens late on Wednesday."];
+const NOTES: [&str; 18] = ["Je préfère le thé au jasmin sans sucre après le déjeuner.",
+"The code for the blue bicycle is recorded in the orange notebook.",
+"Le numéro du quai de départ pour Bellecombe est le sept.",
+"The preferred invoice format is a PDF with the purchase order on page one.",
+"Pour les clients hors ligne, les conflits de calendrier sont résolus par comparaison des versions et validation manuelle.",
+"The render queue avoids duplicate jobs after disconnection by storing an idempotency key before retrying.",
+"Le mode silencieux des trains de nuit exclut les alertes sonores mais garde les vibrations pour les correspondances.",
+"The museum switched to paper tickets because phones often run out of battery at the entrance.",
+"En février 2025 le rendez-vous du club de lecture était le mercredi.",
+"Depuis avril 2025, le club de lecture se retrouve le vendredi.",
+"In March 2024 the team met in the east atrium for planning.",
+"In August 2024 the team moved planning meetings to the west terrace.",
+"Le thé vert à la menthe est offert lors du petit déjeuner.",
+"The red bicycle is kept beside the yellow locker.",
+"La synchronisation des calendriers en ligne accepte la version du serveur.",
+"The render queue uses a separate GPU worker for preview thumbnails.",
+"Les billets du train de nuit sont accessibles sur téléphone.",
+"The museum library opens late on Wednesday."];
 const QUESTIONS: [(&str, &str, &str, usize); 12] = [
     ("simple", "fr", "thé au jasmin", 0),
     ("simple", "en", "blue bicycle notebook", 1),
@@ -84,6 +101,13 @@ fn main() -> Result<(), String> {
     db::require_explicit_maintenance();
     let path = root.join("memory.db");
     let store = Database::open_at(&path)?;
+    // Keep cold model startup separate from the first retrieval pass.
+    let load_start = Instant::now();
+    embedding::embed_query("initialization")?;
+    println!(
+        "{}",
+        json!({"model_load_us":load_start.elapsed().as_micros()})
+    );
     let mut ids = Vec::new();
     for index in 0..count {
         let content = NOTES.get(index).map(|s| s.to_string()).unwrap_or_else(|| {
