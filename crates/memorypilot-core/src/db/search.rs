@@ -344,7 +344,7 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
     query: &str,
     limit: usize,
     scope: SearchScope<'_>,
-    allow_shortlist: bool,
+    first_pass: bool,
 ) -> Result<(Vec<SearchResult>, SearchConfidence), String> {
     let SearchScope { project, kind, tags, watcher_keywords } = scope;
     if limit == 0 {
@@ -383,6 +383,9 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
 
     crate::stages::note("memory preparation", search_start.elapsed());
 
+    if first_pass && limit > 1 {
+        crate::reranking::prepare_local_reranker(query);
+    }
     let embed_start = std::time::Instant::now();
     // Without the embedding model the search goes on by words: the vector
     // lanes are skipped and the confidence says so.
@@ -552,7 +555,7 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
     let mut shortlisted = false;
     let vector_results = {
         let shortlist = match (query_emb.as_deref(), canonical_project.as_deref()) {
-            (Some(vector), Some(project)) if allow_shortlist && kind.is_none() && tags.is_none()
+            (Some(vector), Some(project)) if first_pass && kind.is_none() && tags.is_none()
                 && watcher_keywords.is_none() && limit <= 20 && !crate::reranking::wide_scope() => {
                 store.vector_shortlist(vector, project, &bm25_results, boundary.is_some())?
             }

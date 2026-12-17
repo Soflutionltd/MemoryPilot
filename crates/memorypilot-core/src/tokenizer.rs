@@ -552,9 +552,22 @@ impl SentencePieceBpe {
     /// Cross-encoder input `<bos> query <eos> document <eos>`, the
     /// document truncated so the whole sequence fits in `max_tokens`.
     pub fn encode_pair(&self, query: &str, document: &str, max_tokens: usize) -> Vec<u32> {
+        self.finish_pair(self.query_prefix(query), document, max_tokens)
+    }
+
+    fn query_prefix(&self, query: &str) -> Vec<u32> {
         let mut ids = vec![self.bos_id];
         self.encode_body(query, &mut ids);
         ids.push(self.eos_id);
+        ids
+    }
+
+    pub(crate) fn encode_pairs(&self, query: &str, documents: &[String], max_tokens: usize) -> Vec<Vec<u32>> {
+        let prefix = self.query_prefix(query);
+        documents.iter().map(|doc| self.finish_pair(prefix.clone(), doc, max_tokens)).collect()
+    }
+
+    fn finish_pair(&self, mut ids: Vec<u32>, document: &str, max_tokens: usize) -> Vec<u32> {
         let document_start = ids.len();
         self.encode_body(document, &mut ids);
         let document_budget = max_tokens.saturating_sub(document_start + 1);
@@ -673,5 +686,10 @@ mod tests {
         let ids = ours.encode_pair(query, &long, 512);
         assert_eq!(ids.len(), 512);
         assert_eq!(ids, expected);
+        let docs = vec![String::new(), "Déjà testé 🐦".into(), long, "cache invalidation".into()];
+        for budget in [16, 512] {
+            let single: Vec<_> = docs.iter().map(|doc| ours.encode_pair(query, doc, budget)).collect();
+            assert_eq!(ours.encode_pairs(query, &docs, budget), single);
+        }
     }
 }

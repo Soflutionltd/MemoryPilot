@@ -56,7 +56,7 @@ pub fn mirrored_file(tag: &str, file: &MirroredFile) -> Result<PathBuf, String> 
 
 /// A file is renamed into place only once its print is checked, so its
 /// presence at the pinned size is enough.
-fn is_in_place(path: &Path, file: &MirroredFile) -> bool {
+pub(crate) fn is_in_place(path: &Path, file: &MirroredFile) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.len() == file.bytes)
 }
 

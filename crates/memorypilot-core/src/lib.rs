@@ -20,6 +20,7 @@ pub mod llm;
 pub mod onepassword;
 pub mod model_mirror;
 pub mod model_pin;
+mod model_session;
 pub mod onnx_external;
 pub mod pool;
 pub mod reader;

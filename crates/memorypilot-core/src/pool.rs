@@ -131,8 +131,28 @@ impl<T: Send + 'static> IdlePool<T> {
         }
     }
 
+    /// Reserve a single cold slot. A speculative failure leaves the normal
+    /// acquisition path available, including its retry and repair policy.
+    pub(crate) fn prepare_if_empty(&'static self, build: impl FnOnce() -> Result<T, String> + Send + 'static) {
+        let mut state = self.state.lock().expect("model pool poisoned");
+        if state.in_use != 0 || !state.idle.is_empty() || self.capacity != 1 {
+            return;
+        }
+        state.in_use += 1;
+        drop(state);
+        let mut slot = PoolGuard { pool: self, session: None };
+        // Drop releases the reservation even on spawn failure or worker panic.
+        if let Err(error) = std::thread::Builder::new().name("model-preload".into()).spawn(move || {
+            match build() {
+                Ok(session) => slot.install(session),
+                Err(error) => eprintln!("[MemoryPilot] {} preload: {error}", self.name),
+            }
+        }) {
+            eprintln!("[MemoryPilot] {} preload worker: {error}", self.name);
+        }
+    }
+
     /// Number of sessions currently built (idle or handed out).
-    #[cfg(test)]
     pub fn loaded(&self) -> usize {
         let state = self.state.lock().expect("model pool poisoned");
         state.idle.len() + state.in_use
@@ -145,6 +165,10 @@ pub struct PoolGuard<T: Send + 'static> {
 }
 
 impl<T: Send + 'static> PoolGuard<T> {
+    fn install(&mut self, session: T) {
+        self.session = Some(session);
+    }
+
     pub fn get(&mut self) -> &mut T {
         self.session.as_mut().expect("pool guard already released")
     }
@@ -152,11 +176,10 @@ impl<T: Send + 'static> PoolGuard<T> {
 
 impl<T: Send + 'static> Drop for PoolGuard<T> {
     fn drop(&mut self) {
-        let Some(session) = self.session.take() else {
-            return;
-        };
         if let Ok(mut state) = self.pool.state.lock() {
-            state.idle.push(session);
+            if let Some(session) = self.session.take() {
+                state.idle.push(session);
+            }
             state.in_use = state.in_use.saturating_sub(1);
             state.last_used = Instant::now();
             self.pool.notify.notify_one();
@@ -176,6 +199,18 @@ mod tests {
     static POOL: std::sync::OnceLock<IdlePool<usize>> = std::sync::OnceLock::new();
     fn pool() -> &'static IdlePool<usize> {
         POOL.get_or_init(|| IdlePool::new("test", 2, build_counter))
+    }
+
+    #[test]
+    fn preload_reuses_one_slot_and_failure_does_not_block_acquisition() {
+        let ready = Box::leak(Box::new(IdlePool::new("prepared", 1, || 0)));
+        ready.prepare_if_empty(|| Ok(42));
+        ready.prepare_if_empty(|| Ok(12));
+        assert_eq!(*ready.acquire().get(), 42);
+        assert_eq!(ready.loaded(), 1);
+        let failed = Box::leak(Box::new(IdlePool::new("failed", 1, || 7)));
+        failed.prepare_if_empty(|| Err("no local model".into()));
+        assert_eq!(*failed.acquire().get(), 7);
     }
 
     #[test]

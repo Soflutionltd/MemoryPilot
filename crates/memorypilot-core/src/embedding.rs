@@ -249,29 +249,10 @@ impl OrtEmbedder {
 
     fn load_from_cache(model: SelectedModel) -> Result<Self, String> {
         let (graph_path, tokenizer_path) = model.fetch(true)?;
-        let tokenizer = crate::tokenizer::ByteLevelBpe::from_file(&tokenizer_path)
-            .map_err(|error| format!("tokenizer load: {}", error))?;
-
-        use ort::session::builder::GraphOptimizationLevel;
-        let session = ort::session::Session::builder()
-            .map_err(|error| format!("ort builder: {}", error))?
-            .with_optimization_level(GraphOptimizationLevel::Level3)
-            .map_err(|error| format!("ort optimization level: {}", error))?
-            .with_intra_threads(intra_threads())
-            .map_err(|error| format!("ort intra threads: {}", error))?
-            // Memory patterns pre-plan one big arena block per input
-            // shape; with variable-length text every new shape adds a
-            // block that is never released. Per-op allocation + arena
-            // shrinkage (below) keeps the footprint flat.
-            .with_memory_pattern(false)
-            .map_err(|error| format!("ort memory pattern: {}", error))?
-            // Let the device allocator own the initializers instead of
-            // copying them into the arena: one copy of the weights in
-            // memory, not two, while the session hydrates.
-            .with_config_entry("session.use_device_allocator_for_initializers", "1")
-            .map_err(|error| format!("ort config entry: {}", error))?
-            .commit_from_file(&graph_path)
-            .map_err(|error| format!("ort session load {}: {}", graph_path.display(), error))?;
+        let (session, tokenizer) = crate::model_session::load(&graph_path, intra_threads(), || {
+            crate::tokenizer::ByteLevelBpe::from_file(&tokenizer_path)
+                .map_err(|error| format!("tokenizer load: {}", error))
+        })?;
 
         // Give the arena back after each run: a 512-token chunk grows
         // it by a few hundred MB that would otherwise stay resident for

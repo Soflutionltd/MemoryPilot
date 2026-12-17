@@ -340,24 +340,20 @@ impl OrtReranker {
         // 1.28 loads that layout with ~3 copies resident. Convert once to
         // external data so the weights are memory-mapped instead.
         let source = crate::model_mirror::mirrored_file(spec.mirror_tag, &spec.graph)?;
-        let graph_path = crate::onnx_external::externalized_source(&source, spec.mirror_tag)?;
         let tokenizer_path = crate::model_mirror::mirrored_file(spec.mirror_tag, &spec.tokenizer)?;
-        let tokenizer = crate::tokenizer::SentencePieceBpe::from_file(&tokenizer_path)
-            .map_err(|error| format!("reranker tokenizer load: {}", error))?;
+        Self::from_files(spec, &source, &tokenizer_path)
+    }
 
-        use ort::session::builder::GraphOptimizationLevel;
-        let session = ort::session::Session::builder()
-            .map_err(|error| format!("ort builder: {}", error))?
-            .with_optimization_level(GraphOptimizationLevel::Level3)
-            .map_err(|error| format!("ort optimization level: {}", error))?
-            .with_intra_threads(rerank_intra_threads())
-            .map_err(|error| format!("ort intra threads: {}", error))?
-            .with_memory_pattern(false)
-            .map_err(|error| format!("ort memory pattern: {}", error))?
-            .with_config_entry("session.use_device_allocator_for_initializers", "1")
-            .map_err(|error| format!("ort config entry: {}", error))?
-            .commit_from_file(&graph_path)
-            .map_err(|error| format!("ort session load {}: {}", graph_path.display(), error))?;
+    fn from_files(
+        spec: OrtRerankerSpec,
+        source: &std::path::Path,
+        tokenizer_path: &std::path::Path,
+    ) -> Result<Self, String> {
+        let graph_path = crate::onnx_external::externalized_source(source, spec.mirror_tag)?;
+        let (session, tokenizer) = crate::model_session::load(&graph_path, rerank_intra_threads(), || {
+            crate::tokenizer::SentencePieceBpe::from_file(tokenizer_path)
+                .map_err(|error| format!("reranker tokenizer load: {}", error))
+        })?;
         let needs_token_type_ids = session
             .inputs()
             .iter()
@@ -379,10 +375,7 @@ impl OrtReranker {
     }
 
     fn scores(&mut self, query: &str, documents: &[String]) -> Result<Vec<f32>, String> {
-        let encodings: Vec<Vec<u32>> = documents
-            .iter()
-            .map(|document| self.tokenizer.encode_pair(query, document, RERANK_MAX_TOKENS))
-            .collect();
+        let encodings = self.tokenizer.encode_pairs(query, documents, RERANK_MAX_TOKENS);
 
         let mut scores = vec![0.0f32; documents.len()];
         self.score_range(&encodings, 0..encodings.len(), &mut scores, &mut Vec::new(), &mut || false)?;
@@ -422,10 +415,7 @@ impl OrtReranker {
         documents: &[String],
         out_of_time: &mut dyn FnMut() -> bool,
     ) -> Result<Vec<(usize, f32)>, String> {
-        let encodings: Vec<Vec<u32>> = documents
-            .iter()
-            .map(|document| self.tokenizer.encode_pair(query, document, RERANK_MAX_TOKENS))
-            .collect();
+        let encodings = self.tokenizer.encode_pairs(query, documents, RERANK_MAX_TOKENS);
         let head = DEFAULT_RERANK_WIDTH.min(encodings.len());
         let mut scores = vec![0.0f32; documents.len()];
         let mut scored: Vec<usize> = Vec::with_capacity(documents.len());
@@ -865,6 +855,34 @@ pub(crate) const HORIZON_SMALL_INT8: OrtRerankerSpec = OrtRerankerSpec {
 
 enum RerankerChoice {
     Ort(OrtRerankerSpec),
+}
+
+/// Overlap a cold model load with retrieval for a likely cross-encoder query.
+/// Never fetch weights, issue inference or consume a second slot speculatively.
+pub(crate) fn prepare_local_reranker(query: &str) {
+    #[cfg(test)]
+    if crate::embedding::outage::is_on() {
+        return;
+    }
+    if RERANK_POOL.get().is_some_and(|pool| pool.loaded() != 0)
+        || BUDGET_SCOPE.with(|budget| budget.get().is_some())
+        || !should_run_cross_encoder(query)
+    {
+        return;
+    }
+    let RerankerChoice::Ort(spec) = cross_reranker_model();
+    let dir = crate::embedding::fastembed_cache_dir().join("memorypilot-mirror").join(spec.mirror_tag);
+    let source = dir.join(spec.graph.name);
+    let tokenizer = dir.join(spec.tokenizer.name);
+    if !crate::model_mirror::is_in_place(&source, &spec.graph)
+        || !crate::model_mirror::is_in_place(&tokenizer, &spec.tokenizer)
+    {
+        return;
+    }
+    rerank_pool().prepare_if_empty(move || {
+        OrtReranker::from_files(spec, &source, &tokenizer)
+            .map(|model| CrossRerankerState::Ready(Reranker::Ort(Box::new(model))))
+    });
 }
 
 fn init_cross_reranker() -> CrossRerankerState {
