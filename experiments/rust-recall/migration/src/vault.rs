@@ -179,7 +179,10 @@ struct State {
     facts: BTreeMap<String, graph::Fact>,
     edges: BTreeMap<String, BTreeSet<(String, i64, i64)>>,
 }
+type CheckpointWriter = Box<dyn FnMut([u8; 32]) -> Result<()> + Send>;
 pub struct Vault {
+    checkpoint_writer: Option<CheckpointWriter>,
+    checkpoint_failed: bool,
     #[cfg(feature = "verified-search")]
     owner_panel: Option<panel::OwnerPanel>,
     #[cfg(feature = "verified-search")]
@@ -545,6 +548,8 @@ impl Vault {
             instance: std::sync::Arc::new(()),
             #[cfg(feature = "verified-search")]
             owner_panel: None,
+            checkpoint_writer: None,
+            checkpoint_failed: false,
             head: (0, [0; 32]),
             state,
         })
@@ -564,6 +569,9 @@ impl Vault {
     // A logical change can span several encrypted rows. Publish one head
     // and only update the live view once the entire transaction commits.
     fn append_many(&mut self, events: Vec<Event>) -> Result<()> {
+        if self.checkpoint_failed {
+            return Err("Checkpoint unavailable".into());
+        }
         if events.is_empty() {
             return Err("Empty transaction".into());
         }
@@ -605,6 +613,11 @@ impl Vault {
         }
         tx.commit()?;
         self.head = next;
+        if let Some(persist) = self.checkpoint_writer.as_mut() {
+            self.checkpoint_failed = true;
+            persist(next.1)?;
+            self.checkpoint_failed = false;
+        }
         for event in committed {
             self.state.apply(event);
         }
@@ -762,7 +775,7 @@ impl Vault {
 
         let scoped = self.mode(app) == AccessMode::Custom
             && self.state.access.get(app).is_some_and(|s| !s.is_empty());
-        if owner != self.state.owner || !(self.full(app) || scoped) {
+        if self.checkpoint_failed || owner != self.state.owner || !(self.full(app) || scoped) {
             return Err("Access denied".into());
         }
         Ok(Session {

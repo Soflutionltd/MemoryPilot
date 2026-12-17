@@ -1106,6 +1106,25 @@ impl Peer {
         };
         json!({"jsonrpc":"2.0","id":id,"result":body})
     }
+    /// Launch the personal host only after checking the peer capability.
+    /// The caller stores each committed checkpoint outside the vault before
+    /// the corresponding reply is exposed to the transport.
+    #[cfg(target_os = "macos")]
+    pub fn serve_personal(
+        &mut self,
+        file: File,
+        head: [u8; 32],
+        model: &VerifiedEngine,
+        input: impl BufRead,
+        output: impl Write,
+        persist: impl FnMut([u8; 32]) -> Result<()> + Send + 'static,
+    ) -> Result<()> {
+        let mut vault = personal::reopen(file, &self.owner, head)?;
+        vault.session(&self.owner, &self.application, &self.capability)?;
+        vault.checkpoint_writer = Some(Box::new(persist));
+        let shared = personal::start(vault)?;
+        self.serve(&shared, Some(model), input, output)
+    }
     pub fn serve(
         &mut self,
         vault: &std::sync::Mutex<Vault>,
@@ -1125,7 +1144,11 @@ impl Peer {
                 Ok(req) if req.get("id").is_none() && req["method"].is_string() => continue,
                 Ok(req) => {
                     let mut guard = vault.lock().map_err(|_| "Vault unavailable")?;
-                    self.reply(&mut guard, model, &req)
+                    let response = self.reply(&mut guard, model, &req);
+                    if guard.checkpoint_failed {
+                        return Err("Checkpoint unavailable".into());
+                    }
+                    response
                 }
                 Err(_) => {
                     json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Invalid JSON"}})
@@ -2079,6 +2102,37 @@ mod tests {
                 &json!({"project":"A","task":"review"})
             )
             .is_err());
+        Ok(())
+    }
+    #[test]
+    fn a_checkpoint_failure_never_acknowledges_a_write() -> Result<()> {
+        let mut vault = empty("durability")?;
+        let mut peer = Peer::new("owner", "agent", vault.connect("agent")?);
+        let shared = std::sync::Mutex::new(vault);
+        let request=json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"add_memory","arguments":{"content":"sample"}}}).to_string();
+        let mut output = Vec::new();
+        let (send, recv) = std::sync::mpsc::channel();
+        shared.lock().map_err(|_| "Vault lock")?.checkpoint_writer = Some(Box::new(move |head| {
+            send.send(head)?;
+            Err("storage unavailable".into())
+        }));
+        assert!(peer
+            .serve(&shared, None, request.as_bytes(), &mut output)
+            .is_err());
+        assert!(output.is_empty());
+        let mut guard = shared.lock().map_err(|_| "Vault lock")?;
+        assert_eq!(recv.try_recv()?, guard.checkpoint());
+        assert!(guard.set_full_default(false).is_err());
+        assert!(guard.snapshot().is_err());
+        Ok(())
+    }
+    #[test]
+    fn host_profile_changes_also_publish_checkpoints() -> Result<()> {
+        let mut vault = empty("durability-panel")?;
+        let (send, recv) = std::sync::mpsc::channel();
+        vault.checkpoint_writer = Some(Box::new(move |head| Ok(send.send(head)?)));
+        vault.set_full_default(false)?;
+        assert_eq!(recv.try_recv()?, vault.checkpoint());
         Ok(())
     }
     #[test]

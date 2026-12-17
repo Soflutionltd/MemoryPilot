@@ -35,7 +35,7 @@ pub struct Relation {
     pub digest: [u8; 32],
 }
 pub struct Transfer {
-    db: Database,
+    db: std::sync::Arc<Database>,
     key: XChaCha20Poly1305,
 }
 fn aad(id: u64) -> [u8; 16] {
@@ -49,7 +49,7 @@ impl Transfer {
             .set_cache_size(8 * 1024 * 1024)
             .create_file(file)?;
         Ok(Self {
-            db,
+            db: std::sync::Arc::new(db),
             key: XChaCha20Poly1305::new(key.into()),
         })
     }

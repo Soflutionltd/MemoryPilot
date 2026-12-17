@@ -14,6 +14,10 @@ pub fn lookup_login(title: &str) -> Fallible<Value> {
 }
 const ACTIVE_TITLE: &str = "MemoryPilot native vault";
 fn verify_personal(listing: &Value, reference: &Value) -> Fallible<()> {
+    verify_reference(listing, reference, ACTIVE_TITLE)
+}
+const BACKUP_TITLE: &str = "MemoryPilot Recovery 01";
+fn verify_reference(listing: &Value, reference: &Value, title: &str) -> Fallible<()> {
     let matches = listing["vaults"]
         .as_array()
         .ok_or("Locked or unavailable vault")?
@@ -27,7 +31,7 @@ fn verify_personal(listing: &Value, reference: &Value) -> Fallible<()> {
         })
         .count();
     if matches != 1
-        || reference["title"] != ACTIVE_TITLE
+        || reference["title"] != title
         || ["vault_id", "account_id", "id"]
             .iter()
             .any(|k| reference[*k].as_str().is_none_or(str::is_empty))
@@ -78,9 +82,347 @@ pub fn unlock(file: File, owner: &str, reference: &Value, checkpoint: [u8; 32]) 
         hub.password(reference)
     })
 }
+fn reference(backup: bool) -> Fallible<Value> {
+    let root = dirs::home_dir()
+        .ok_or("Missing home")?
+        .join(".MemoryPilot/config");
+    let path = if backup {
+        "daily-recovery/reference.json"
+    } else {
+        "native-vault-reference.json"
+    };
+    Ok(serde_json::from_slice(&std::fs::read(root.join(path))?)?)
+}
+fn key_for(owner: &str, backup: bool) -> Fallible<Zeroizing<[u8; 32]>> {
+    let item = reference(backup)?;
+    let home = dirs::home_dir().ok_or("Missing home")?;
+    let mut hub = Hub::connect(&home, "MemoryPilot native recovery")?;
+    verify_reference(
+        &hub.vault("list_vaults", json!({}), 4)?,
+        &item,
+        if backup { BACKUP_TITLE } else { ACTIVE_TITLE },
+    )?;
+    if backup {
+        let password = hub.password(&item)?;
+        let mut hash = Sha256::new();
+        hash.update(b"MemoryPilot/native-vault/backup/v1");
+        hash.update(password.as_bytes());
+        hash.update(owner.as_bytes());
+        return Ok(Zeroizing::new(hash.finalize().into()));
+    }
+    derive(&hub.password(&item)?, owner, &item)
+}
+/// Only for a newly created host-owned file. Never initialize on unlock failure.
+pub fn provision_copy(file: File, owner: &str) -> Fallible<Transfer> {
+    if !file.metadata()?.is_file() || file.metadata()?.len() != 0 {
+        return Err("New file required".into());
+    }
+    let key = key_for(owner, false)?;
+    Transfer::from_file(file, &key)
+}
+pub fn reopen(file: File, owner: &str, head: [u8; 32]) -> Fallible<Vault> {
+    let reference = reference(false)?;
+    unlock(file, owner, &reference, head)
+}
+pub fn save_version(vault: &Vault, file: &File) -> Fallible<[u8; 32]> {
+    let key = key_for(&vault.state.owner, true)?;
+    vault.export_version(file, &key)
+}
+pub fn recover_version(file: File, owner: &str, head: [u8; 32]) -> Fallible<Vault> {
+    if !file.metadata()?.is_file() || file.metadata()?.len() == 0 {
+        return Err("Missing backup".into());
+    }
+    let key = key_for(owner, true)?;
+    Vault::restore(Transfer::from_file(file, &key)?, owner, head)
+}
+// The completion marker is written only after a fully verified, synced image.
+// Incomplete versions are never selected for recovery or overwritten.
+fn marker_cipher(key: &[u8; 32]) -> super::XChaCha20Poly1305 {
+    use super::KeyInit;
+    super::XChaCha20Poly1305::new(key.into())
+}
+fn read_version(path: &Path, prefix: &str, owner: &str, key: &[u8; 32]) -> Fallible<Option<Vault>> {
+    use super::Aead;
+    use std::fs::{self, OpenOptions};
+    use std::os::unix::fs::OpenOptionsExt;
+    let verify = || -> Fallible<[u8; 32]> {
+        let marker = path.join("verified");
+        if marker.canonicalize()? != marker || marker.metadata()?.len() != 72 {
+            return Err("Invalid checkpoint".into());
+        }
+        let stamp: [u8; 72] = fs::read(marker)?
+            .try_into()
+            .map_err(|_| "Invalid checkpoint")?;
+        let head: [u8; 32] = marker_cipher(key)
+            .decrypt(
+                super::XNonce::from_slice(&stamp[..24]),
+                super::Payload {
+                    msg: &stamp[24..],
+                    aad: prefix.as_bytes(),
+                },
+            )
+            .map_err(|_| "Unauthenticated recovery marker")?
+            .try_into()
+            .map_err(|_| "Invalid checkpoint")?;
+        Ok(head)
+    };
+    let expected = verify();
+    let image = path.join("memory.redb");
+    if !image.try_exists()? {
+        return Ok(None);
+    }
+    if image.canonicalize()? != image {
+        return Err("Invalid recovery path".into());
+    }
+    // redb opens writable handles. Validate a private, unlinked copy, never the published image.
+    let mut input = File::open(image)?;
+    let scratch = std::env::temp_dir().join(super::new_id()?);
+    let mut copy = OpenOptions::new()
+        .mode(0o600)
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&scratch)?;
+    fs::remove_file(scratch)?;
+    std::io::copy(&mut input, &mut copy)?;
+
+    let head = match expected {
+        Ok(head) => head,
+        Err(error) => {
+            // A damaged marker can be skipped only with independent proof of the key.
+            let store = Transfer::from_file(copy, key)?;
+            store.manifest().map_err(|_| error)?;
+            return Ok(None);
+        }
+    };
+    let restored =
+        Transfer::from_file(copy, key).and_then(|store| Vault::restore(store, owner, head));
+    Ok(restored.ok())
+}
+/// Recover to an anonymous local image. No write to the source or active vault.
+pub fn recover_daily(path: &Path, day: &str, owner: &str) -> Fallible<Vault> {
+    let prefix = format!("native-{day}-");
+    if chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_err()
+        || !path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.starts_with(&prefix))
+        || path.canonicalize()? != path
+    {
+        return Err("Invalid recovery folder".into());
+    }
+    let key = key_for(owner, true)?;
+    read_version(path, &prefix, owner, &key)?
+        .ok_or_else(|| "Damaged or incomplete recovery image".into())
+}
+fn publish(
+    root: &Path,
+    day: &str,
+    vault: &super::recovery::Snapshot,
+    key: &[u8; 32],
+) -> Fallible<bool> {
+    use std::fs::{self, OpenOptions};
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    if !root.is_dir()
+        || root.canonicalize()? != root
+        || chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").is_err()
+    {
+        return Err("Invalid recovery location".into());
+    }
+    use super::{Aead, AeadCore};
+    let lock = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(root.join(".native-daily.lock"))?;
+    lock.try_lock()?;
+    let prefix = format!("native-{day}-");
+    for folder in fs::read_dir(root)? {
+        let folder = folder?;
+        if !folder.file_type()?.is_dir()
+            || !folder.file_name().to_string_lossy().starts_with(&prefix)
+        {
+            continue;
+        }
+        let path = folder.path();
+        let marker = path.join("verified");
+        if marker.try_exists()? {
+            if read_version(&path, &prefix, &vault.owner, key)?.is_some() {
+                return Ok(false);
+            }
+            eprintln!("MemoryPilot retained a damaged image and will verify a new version.");
+        }
+    }
+    let path = root.join(format!("{prefix}{}", super::new_id()?));
+    fs::DirBuilder::new().mode(0o700).create(&path)?;
+    let mut options = OpenOptions::new();
+    options.create_new(true).read(true).write(true).mode(0o600);
+    let image = options.open(path.join("memory.redb"))?;
+    let head = vault.export_version(&image, key)?;
+    image.sync_all()?;
+    drop(image);
+    let mut stamp = options.open(path.join("pending"))?;
+    let nonce = super::XChaCha20Poly1305::generate_nonce(&mut super::OsRng);
+    let sealed = marker_cipher(key)
+        .encrypt(
+            &nonce,
+            super::Payload {
+                msg: &head,
+                aad: prefix.as_bytes(),
+            },
+        )
+        .map_err(|_| "Cannot seal checkpoint")?;
+    stamp.write_all(nonce.as_slice())?;
+    stamp.write_all(&sealed)?;
+    stamp.sync_all()?;
+    fs::rename(path.join("pending"), path.join("verified"))?;
+    File::open(path)?.sync_all()?;
+    File::open(root)?.sync_all()?;
+    Ok(true)
+}
+fn today() -> String {
+    chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+        .format("%Y-%m-%d")
+        .to_string()
+}
+fn daily(vault: &std::sync::Mutex<Vault>, day: &str) -> Fallible<bool> {
+    let cloud = dirs::home_dir()
+        .ok_or("Missing home")?
+        .join("Library/Mobile Documents/com~apple~CloudDocs/MemoryPilot");
+    let snapshot = vault.lock().map_err(|_| "Vault lock")?.snapshot()?;
+    let key = key_for(&snapshot.owner, true)?;
+    publish(&cloud, day, &snapshot, &key)
+}
+/// Start only for a live owner session. A rehearsal must never write to iCloud.
+pub(super) fn start(vault: Vault) -> Fallible<std::sync::Arc<std::sync::Mutex<Vault>>> {
+    let vault = std::sync::Arc::new(std::sync::Mutex::new(vault));
+    attach(&vault)?;
+    let handle = std::sync::Arc::downgrade(&vault);
+    std::thread::Builder::new()
+        .name("native-daily".into())
+        .spawn(move || {
+            let mut verified = None;
+            while let Some(active) = handle.upgrade() {
+                let day = today();
+                if verified.as_ref() != Some(&day) {
+                    match daily(&active, &day) {
+                        Ok(_) => verified = Some(day),
+                        Err(_) => eprintln!(
+                            "MemoryPilot daily backup unavailable. Check iCloud and LocalVault."
+                        ),
+                    }
+                }
+                drop(active);
+                std::thread::sleep(std::time::Duration::from_secs(900));
+            }
+        })?;
+    Ok(vault)
+}
+fn approve(app: &str, rule: &str, mode: &str) -> bool {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let Ok(_lock) = LOCK.try_lock() else {
+        return false;
+    };
+    if [app, rule, mode].iter().any(|s| {
+        s.is_empty()
+            || s.len() > 128
+            || !s
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    }) {
+        return false;
+    }
+    let Some(home) = dirs::home_dir() else {
+        return false;
+    };
+    let program = home.join(".local/bin/MemoryPilot");
+    if !Command::new("/usr/bin/codesign").args(["--verify","--strict",r#"-R=anchor apple generic and identifier "MemoryPilot" and certificate leaf[subject.OU] = "TB8CC687M3""#]).arg(&program).status().is_ok_and(|s|s.success()){return false}
+    let Ok(mut child) = Command::new(program)
+        .arg("--local-approval")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    let sent = child
+        .stdin
+        .take()
+        .is_some_and(|mut pipe| write!(pipe, "MemoryPilot: {app} / {rule} / {mode}").is_ok());
+    let start = std::time::Instant::now();
+    while sent && start.elapsed().as_secs() < 70 {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return status.success()
+                    && child
+                        .wait_with_output()
+                        .is_ok_and(|o| o.stdout == b"approved\n")
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
+}
+pub fn attach(vault: &std::sync::Arc<std::sync::Mutex<Vault>>) -> Fallible<()> {
+    vault
+        .lock()
+        .map_err(|_| "Vault lock")?
+        .bind_approval(approve);
+    super::panel::Panel::attach(vault, |write| {
+        approve(
+            "MemoryPilot",
+            "access",
+            if write { "change" } else { "read" },
+        )
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_complete_verified_days_count() -> Fallible<()> {
+        let dir = std::env::temp_dir()
+            .canonicalize()?
+            .join(super::super::new_id()?);
+        std::fs::create_dir(&dir)?;
+        let file = File::create_new(dir.join("active"))?;
+        let store = Transfer::from_file(file, &[1; 32])?;
+        store.seal(&[])?;
+        let vault = Vault::provision(store, "owner")?.snapshot()?;
+        std::fs::create_dir(dir.join("native-2026-01-01-incomplete"))?;
+        assert!(publish(&dir, "2026-01-01", &vault, &[2; 32])?);
+        assert!(!publish(&dir, "2026-01-01", &vault, &[2; 32])?);
+        assert!(publish(&dir, "2026-01-01", &vault, &[3; 32]).is_err());
+        let damaged = std::fs::read_dir(&dir)?
+            .filter_map(|row| row.ok())
+            .map(|row| row.path().join("memory.redb"))
+            .find(|path| path.is_file())
+            .ok_or("Missing image")?;
+        std::fs::write(&damaged, b"synthetic corruption")?;
+        assert!(publish(&dir, "2026-01-01", &vault, &[2; 32])?);
+        assert_eq!(std::fs::read(damaged)?, b"synthetic corruption");
+        assert!(publish(&dir, "2026-01-02", &vault, &[2; 32])?);
+        let marker = std::fs::read_dir(&dir)?
+            .filter_map(|row| row.ok())
+            .find(|row| {
+                row.file_name()
+                    .to_string_lossy()
+                    .starts_with("native-2026-01-02-")
+            })
+            .ok_or("Missing version")?
+            .path()
+            .join("verified");
+        std::fs::write(&marker, b"damaged")?;
+        assert!(publish(&dir, "2026-01-02", &vault, &[2; 32])?);
+        assert_eq!(std::fs::read(marker)?, b"damaged");
+        drop(vault);
+        std::fs::remove_dir_all(dir)?;
+        Ok(())
+    }
     #[test]
     fn unavailable_never_creates_a_vault_or_falls_back() -> Fallible<()> {
         let reference =
