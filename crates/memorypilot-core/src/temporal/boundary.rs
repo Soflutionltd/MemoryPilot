@@ -98,6 +98,14 @@ impl Boundary {
     }
 
     pub(crate) fn evidence(&self, content: &str) -> Evidence {
+        // With no reference day both parsers require an explicit four-digit year.
+        let mut digits = 0;
+        if !content.bytes().any(|byte| {
+            digits = if byte.is_ascii_digit() { digits + 1 } else { 0 };
+            digits == 4
+        }) {
+            return Evidence::Unknown;
+        }
         let words = tokens(content);
         let mut dates = words
             .windows(2)

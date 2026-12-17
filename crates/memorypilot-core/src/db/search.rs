@@ -240,6 +240,40 @@ fn candidate_pool(limit: usize, wide: bool) -> usize {
 }
 
 
+// Only the first 100 ranks enter fusion. Preserve scan order for ties
+// and the original stable comparator for malformed legacy NaN scores.
+fn best_vectors(scores: &mut Vec<(String, f32, usize)>) {
+    if scores.iter().any(|entry| entry.1.is_nan()) {
+        scores.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        scores.truncate(100);
+        return;
+    }
+    let order = |a: &(String, f32, usize), b: &(String, f32, usize)| {
+        b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(a.2.cmp(&b.2))
+    };
+    if scores.len() > 100 {
+        scores.select_nth_unstable_by(100, order);
+        scores.truncate(100);
+    }
+    scores.sort_unstable_by(order);
+}
+
+// Maximum multipliers in score_candidate, rounded upwards with headroom.
+// Triple expiry can only reduce the score. Unbounded watcher bonuses
+// deliberately force exhaustive scoring.
+fn unranked_ceiling(window: bool, tags: Option<&[String]>, watchers: Option<&[String]>) -> f64 {
+    if watchers.is_some_and(|words| !words.is_empty()) {
+        return f64::INFINITY;
+    }
+    let coverage_intent_activation = 1.10 * 1.35 * 1.12;
+    let importance_recency = 1.06 * 1.05;
+    let knowledge_links = 1.15 * 1.25;
+    let period = if window { 1.25 } else { 1.0 };
+    let tag = if tags.is_some() { 1.5 } else { 1.0 };
+    crate::embedding::rrf_score(1000, 1000) * coverage_intent_activation
+        * importance_recency * knowledge_links * period * tag * 1.01
+}
+
 /// Vectors in the approximate index from which a search scores only the
 /// approximate neighbours and the keyword hits, instead of every memory.
 pub const ANN_BYPASS_THRESHOLD: usize = 5_000;
@@ -434,35 +468,29 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     }
 
     let vector_start = std::time::Instant::now();
+    let mut pending_vectors = std::collections::HashSet::new();
     let vector_results = {
         let rows = match query_emb.as_deref() {
             Some(query_emb) => store.vector_candidates(query_emb, canonical_project.as_deref(), kind, restricted_ids.as_deref())?,
             None => Vec::new(),
         };
-        let mut vector_scores: Vec<(String, f32)> = Vec::new();
-        for (mem, similarity) in rows {
-            all_memories
-                .entry(mem.id.clone())
-                .or_insert_with(|| mem.clone());
-            if let Some(score) = similarity {
-                candidate_sources
-                    .entry(mem.id.clone())
-                    .or_default()
-                    .insert("vector".to_string());
-                vector_scores.push((mem.id, score));
-            } else {
-                candidate_sources
-                    .entry(mem.id.clone())
-                    .or_default()
-                    .insert("vector_pending".to_string());
-                vector_scores.push((mem.id, 0.0));
+        let mut vector_scores = Vec::with_capacity(rows.len());
+        all_memories.reserve(rows.len());
+        for (ordinal, (mem, similarity)) in rows.into_iter().enumerate() {
+            let id = mem.id.clone();
+            // An unannotated row can only come from the vector scan.
+            // Allocate an explicit source set only for overlapping lanes.
+            if let Some(sources) = candidate_sources.get_mut(&id) {
+                sources.insert(if similarity.is_some() { "vector" } else { "vector_pending" }.into());
+            } else if similarity.is_none() {
+                pending_vectors.insert(id.clone());
             }
+            all_memories.entry(id.clone()).or_insert(mem);
+            vector_scores.push((id, similarity.unwrap_or(0.0), ordinal));
         }
-
-        vector_scores
-            .sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        best_vectors(&mut vector_scores);
         let mut vr = std::collections::HashMap::new();
-        for (i, (id, _)) in vector_scores.iter().take(100).enumerate() {
+        for (i, (id, _, _)) in vector_scores.iter().take(100).enumerate() {
             vr.insert(id.clone(), i + 1);
         }
         vr
@@ -538,7 +566,20 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
         .collect();
     let query_intent = Database::infer_query_intent(query);
 
-    for (id, mem) in &all_memories {
+    let wide = crate::reranking::wide_scope();
+    let pool = candidate_pool(limit, wide);
+    let session_candidate_limit = if crate::session_fusion::should_expand_candidates(query) {
+        (pool * 3).min(30).max(pool)
+    } else {
+        pool
+    };
+    let mmr_reserve_limit = if !wide && crate::diversity::is_enabled() {
+        (pool * crate::diversity::pool_multiplier()).min(24).max(pool)
+    } else {
+        0
+    };
+
+    let score_candidate = |id: &String, mem: &Memory| {
         let bm25_rank = bm25_results.get(id).copied().unwrap_or(1000);
         let vec_rank = vector_results.get(id).copied().unwrap_or(1000);
         let mut score = crate::embedding::rrf_score(bm25_rank, vec_rank);
@@ -651,7 +692,29 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
             }
         }
 
-        rrf_scores.push((id.clone(), score));
+        score
+    };
+
+    // Score every ranked or historically supported row first. Other rows
+    // have rank 1000 in both lanes. Skip them only if even their best
+    // possible score would strictly lose to a full pool (including MMR).
+    let needed = session_candidate_limit.max(mmr_reserve_limit);
+    let ceiling = unranked_ceiling(query_window.is_some(), tags, watcher_keywords);
+    let mut remaining = Vec::new();
+    let mut clear_winners = 0;
+    for (id, mem) in &all_memories {
+        if bm25_results.contains_key(id) || vector_results.contains_key(id)
+            || dated.contains(id) || mem.importance > 5
+        {
+            let score = score_candidate(id, mem);
+            clear_winners += usize::from(score > ceiling);
+            rrf_scores.push((id.clone(), score));
+        } else {
+            remaining.push((id, mem));
+        }
+    }
+    if clear_winners < needed {
+        rrf_scores.extend(remaining.into_iter().map(|(id, mem)| (id.clone(), score_candidate(id, mem))));
     }
 
     // Deterministic tie-break on the memory id. Without it, two
@@ -680,18 +743,6 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     // distinct candidate can still displace a near-duplicate.
     // A wide rerank needs that many finalists to rescore, whatever the
     // limit: the list is cut back to `limit` once they are ordered.
-    let wide = crate::reranking::wide_scope();
-    let pool = candidate_pool(limit, wide);
-    let session_candidate_limit = if crate::session_fusion::should_expand_candidates(query) {
-        (pool * 3).min(30).max(pool)
-    } else {
-        pool
-    };
-    let mmr_reserve_limit = if !wide && crate::diversity::is_enabled() {
-        (pool * crate::diversity::pool_multiplier()).min(24).max(pool)
-    } else {
-        0
-    };
     let mut mmr_reserve: Vec<SearchResult> = Vec::new();
     for (rank, (id, score)) in rrf_scores.into_iter().enumerate() {
         if rank >= session_candidate_limit.max(mmr_reserve_limit) {
@@ -701,7 +752,10 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
             let mut sources = candidate_sources
                 .remove(&id)
                 .map(|items| items.into_iter().collect::<Vec<_>>())
-                .unwrap_or_default();
+                .unwrap_or_else(|| {
+                    let source = if pending_vectors.contains(&id) { "vector_pending" } else { "vector" };
+                    vec![source.to_string()]
+                });
             sources.sort();
             let result = SearchResult {
                 memory: mem,
@@ -715,6 +769,11 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
             }
         }
     }
+
+    // Release the scan before the graph and neural models need the memory.
+    drop(all_memories);
+    drop(pending_vectors);
+    drop(candidate_sources);
 
     // 4. GraphRAG Traversal (Expand context based on top matches)
     let top_ids: Vec<String> = results
@@ -955,6 +1014,29 @@ mod pool_tests {
     use super::{asks_about_assistant, asks_for_whole_set, candidate_pool, compact_limit, final_order, CompactOptions};
     use crate::db::{Memory, SearchResult};
     use std::collections::HashMap;
+
+    #[test]
+    fn partial_vector_selection_matches_stable_sort_at_tied_cutoff() {
+        for size in [0, 1, 99, 100, 101, 100_000] {
+            let mut rows: Vec<_> = (0..size)
+                .map(|ordinal| (ordinal.to_string(), (ordinal % 13) as f32, ordinal))
+                .collect();
+            let mut expected = rows.clone();
+            expected.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
+            expected.truncate(100);
+            super::best_vectors(&mut rows);
+            assert_eq!(rows, expected);
+        }
+    }
+
+    #[test]
+    fn tail_bound_covers_all_bonuses_and_disables_skipping_for_watchers() {
+        let boosted = crate::embedding::rrf_score(1000, 1000)
+            * 1.10 * 1.35 * 1.12 * 1.06 * 1.05 * 1.25 * 1.15 * 1.25 * 1.5;
+        let tags = vec!["tag".to_string()];
+        assert!(super::unranked_ceiling(true, Some(&tags), None) > boosted);
+        assert!(super::unranked_ceiling(false, None, Some(&tags)).is_infinite());
+    }
 
     fn turn(id: &str, score: f64) -> SearchResult {
         SearchResult {

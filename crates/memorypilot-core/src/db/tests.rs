@@ -914,3 +914,25 @@ fn large_scopes_keep_expired_triples_and_exclude_other_sources() {
     }
     cleanup_db_files(&path);
 }
+
+#[test]
+fn legacy_nonbinary_embeddings_do_not_block_other_candidates() {
+    use super::RecallStore;
+    let path = temp_db_path("vector-storage-classes");
+    {
+        let db = Database::open_at(&path).unwrap();
+        db.conn.execute_batch(
+            "INSERT INTO memories(id,content,kind,tags,source,importance,created_at,updated_at,embedding)
+             VALUES ('wrong','old','fact','[]','test',3,'2025-01-01','2025-01-01','invalid'),
+                    ('pending','new','fact','[]','test',3,'2025-01-01','2025-01-01',NULL),
+                    ('valid','known','fact','[]','test',3,'2025-01-01','2025-01-01',zeroblob(772));"
+        ).unwrap();
+        let query = vec![0.0; crate::embedding::vector_dim()];
+        let candidates = db.vector_candidates(&query, None, None, None).unwrap();
+        assert_eq!(candidates.len(), 2);
+        assert!(candidates.iter().any(|(mem, score)| mem.id == "pending" && score.is_none()));
+        assert!(candidates.iter().any(|(mem, score)| mem.id == "valid" && score.is_some()));
+        assert_eq!(db.get_memory_by_id_or_prefix("wrong").unwrap().unwrap().content, "old");
+    }
+    cleanup_db_files(&path);
+}

@@ -544,20 +544,24 @@ impl RecallStore for Database {
         let rconn = self.read_conn();
         let mut stmt = rconn.prepare(&vec_sql).map_err(|e| format!("Vector Search: {}", e))?;
         let vec_refs: Vec<&dyn rusqlite::types::ToSql> = vec_params.iter().map(|p| p.as_ref()).collect();
-        let rows = stmt
-            .query_map(vec_refs.as_slice(), |row| {
-                let mem = row_to_memory(row);
-                let blob: Option<Vec<u8>> = row.get(13)?;
-                Ok((mem, blob))
-            })
-            .map_err(|e| format!("Vector Search error: {}", e))?;
-        Ok(rows
-            .flatten()
-            .map(|(mem, blob)| {
-                let score = blob.map(|b| crate::embedding::similarity_with_blob(query_embedding, &b));
-                (mem, score)
-            })
-            .collect())
+        let mut rows = stmt.query(vec_refs.as_slice()).map_err(|e| format!("Vector Search: {e}"))?;
+        let mut candidates = Vec::new();
+        let mut malformed = 0;
+        while let Some(row) = rows.next().map_err(|e| format!("Vector Search row: {e}"))? {
+            let value = row.get_ref(13).map_err(|e| format!("Vector Search column: {e}"))?;
+            // A malformed legacy row must not abort the other lanes. As before,
+            // it can still be retrieved by text. NULL means a pending vector.
+            let Ok(blob) = value.as_blob_or_null() else {
+                malformed += 1;
+                continue;
+            };
+            let score = blob.map(|bytes| crate::embedding::similarity_with_blob(query_embedding, bytes));
+            candidates.push((row_to_memory(row), score));
+        }
+        if malformed > 0 {
+            eprintln!("[MemoryPilot] skipped {malformed} non-binary embeddings in vector search");
+        }
+        Ok(candidates)
     }
 
     fn approximate_neighbours(&self, query_embedding: &[f32], limit: usize) -> Vec<(String, f32)> {
