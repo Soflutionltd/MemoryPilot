@@ -201,6 +201,30 @@ mod tests {
             42
         );
         assert_eq!(clone.prepare(&query(&clone, "edges")?)?.column_count(), 2);
+        let path = std::env::temp_dir().join(format!("mp-edge-check-{}", std::process::id()));
+        let file = std::fs::File::create_new(&path)?;
+        std::fs::remove_file(path)?;
+        let store = Transfer::from_file(file.try_clone()?, &[7; 32])?;
+        let mut stmt = clone.prepare(&query(&clone, "edges")?)?;
+        let mut cursor = stmt.query([])?;
+        let row = typed(cursor.next()?.ok_or("Missing edge")?)?;
+        let relation = store.append(
+            1,
+            "edges".into(),
+            vec!["a".into(), "b".into()],
+            std::iter::once(Ok(row)),
+        )?;
+        store.seal(&[relation])?;
+        drop(store);
+        let reopened = Transfer::from_file(file, &[7; 32])?;
+        let lookup = reopened.lookup("edges", "a")?;
+        assert_eq!(
+            lookup.visit_key(b"a", |r| {
+                assert!(*r == vec![Cell::Text(b"a".to_vec()), Cell::Text(b"b".to_vec())]);
+                Ok(())
+            })?,
+            1
+        );
         assert!(query(&clone, "collision").is_err());
         assert!(query(&clone, "unknown").is_err());
         assert!(query(&clone, "documents;").is_err());
