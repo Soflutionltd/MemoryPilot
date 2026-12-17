@@ -334,7 +334,7 @@ impl Engine {
             });
         }
         let searcher = self.reader.searcher();
-        let anchors = if reranker.is_some() && timeline::dated(&tokens) {
+        let anchors = if reranker.is_some() && (verify || timeline::dated(&tokens)) {
             entities::anchors(query, &searcher)?
         } else {
             Vec::new()
@@ -507,6 +507,10 @@ impl Engine {
             let mut candidates = Vec::new();
             for (prior, id, trusted) in overlap.shortlist(&ranked) {
                 let document = docs.get(id)?.ok_or("missing document")?.value().to_owned();
+                if verify && !anchors.is_empty() && !entities::matches(&anchors, &terms(&document))
+                {
+                    continue;
+                }
                 candidates.push((prior, id, trusted, document));
             }
             let logits = model.batch(query, &candidates)?;

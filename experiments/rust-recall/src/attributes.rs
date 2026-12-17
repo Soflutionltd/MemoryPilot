@@ -283,6 +283,97 @@ pub fn supported(q: &[String], body: &str, words: &[String]) -> bool {
         if let Some(head) =
             subject.find(|w| !FUNCTION_WORDS.split_whitespace().any(|marker| marker == *w))
         {
+            // A topical match is insufficient for a missing measurement,
+            // instrument, storage location or named supplier.
+            let new_value = body.split(|c: char| !c.is_alphanumeric()).any(|w| {
+                w.len() >= 3
+                    && !q.contains(&w.to_lowercase())
+                    && (w.chars().any(|c| c.is_ascii_digit())
+                        || w.chars().skip(1).any(char::is_uppercase))
+            });
+            let has_value = match head {
+                "resolution" | "résolution"
+                    if ask(&[
+                        "image", "preview", "previews", "pixel", "pixels", "video", "vidéo",
+                        "aperçu", "photo", "écran", "screen",
+                    ]) =>
+                {
+                    words
+                        .iter()
+                        .any(|w| w.bytes().any(|c| c.is_ascii_digit()) && !q.contains(w))
+                        || mentions(&["hd", "uhd", "vga", "qhd"])
+                }
+                "file" | "fichier" => {
+                    mentions(&[
+                        "file",
+                        "fichier",
+                        "filename",
+                        "path",
+                        "chemin",
+                        "directory",
+                        "dossier",
+                    ]) || body.split_whitespace().any(|token| {
+                        token.contains('/')
+                            || token
+                                .trim_end_matches(['.', ','])
+                                .split_once('.')
+                                .is_some_and(|(stem, ext)| {
+                                    !stem.is_empty() && ext.chars().any(char::is_alphabetic)
+                                })
+                    })
+                }
+                "provider" | "prestataire" | "fournisseur" | "vendor" => {
+                    new_value
+                        || mentions(&[
+                            "provider",
+                            "prestataire",
+                            "fournisseur",
+                            "vendor",
+                            "hosted",
+                            "hébergé",
+                            "via",
+                            "smtp",
+                        ])
+                }
+                "device" | "appareil" | "scanner" | "scanneur" | "camera" | "caméra"
+                | "imprimante" | "printer" => {
+                    new_value
+                        || mentions(&[
+                            "device",
+                            "appareil",
+                            "scanner",
+                            "scanneur",
+                            "camera",
+                            "caméra",
+                            "imprimante",
+                            "printer",
+                            "model",
+                            "modèle",
+                        ])
+                }
+                "quantité" | "quantity" | "amount"
+                    if q.get(start + 2).is_some_and(|w| {
+                        matches!(w.as_str(), "of" | "de")
+                            || head == "quantité"
+                                && !matches!(w.as_str(), "est" | "faut" | "doit" | "devrait")
+                    }) =>
+                {
+                    let substance = q.get(start + 2..).and_then(|tail| {
+                        tail.iter().find(|w| {
+                            !matches!(w.as_str(), "de" | "of" | "des" | "la" | "le" | "the")
+                        })
+                    });
+                    substance.is_some_and(|w| words.contains(w))
+                        || mentions(&[
+                            "ml", "cl", "litres", "liters", "liter", "litre", "cup", "cups",
+                            "grammes", "grams", "kg", "gallons",
+                        ])
+                }
+                _ => true,
+            };
+            if !has_value {
+                return false;
+            }
             for &(roles, clues) in ATTRIBUTES {
                 if roles.split_whitespace().any(|role| role == head)
                     && !clues
@@ -362,6 +453,34 @@ mod tests {
     use crate::terms;
     fn ok(q: &str, d: &str) -> bool {
         super::supported(&terms(q), d, &terms(d))
+    }
+    #[test]
+    fn rejects_missing_values_without_rejecting_specific_answers() {
+        for (q, missing, present) in [
+            (
+                "Which file holds the export?",
+                "The export runs nightly.",
+                "Stored in export.csv.",
+            ),
+            (
+                "What resolution is the screen?",
+                "A compact high resolution screen.",
+                "The panel is 1920x1080.",
+            ),
+            (
+                "Quelle quantité de lait ?",
+                "Trois cuillères de cacao.",
+                "Ajouter 20 cl de lait.",
+            ),
+            (
+                "Which printer is used?",
+                "We printed two copies.",
+                "We use the MX200.",
+            ),
+        ] {
+            assert!(!ok(q, missing));
+            assert!(ok(q, present));
+        }
     }
     #[test]
     fn distinguishes_adjacent_quantities() {

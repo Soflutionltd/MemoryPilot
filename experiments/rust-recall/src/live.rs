@@ -44,6 +44,12 @@ impl VerifiedEngine {
         })
     }
 
+    pub fn document_vector(&self, document: &str) -> Result<Vec<u8>> {
+        if document.trim().is_empty() || document.len() > 65536 {
+            return Err("Invalid document".into());
+        }
+        Ok(neural::quantize(&self.encoder.encode(&format!("Document: {document}"))?)?.to_vec())
+    }
     pub fn query_vector(&self, query: &str) -> Result<Vec<u8>> {
         if query.trim().is_empty() || query.len() > 4096 {
             return Err("Invalid search text".into());
