@@ -25,7 +25,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mode = std::env::args().nth(1);
     let fixture = match mode.as_deref() {
         None => include_str!("../fixtures/fresh.json"),
-        Some("relations" | "relations-blind") => include_str!("../fixtures/relations.json"),
+        Some("relations" | "relations-blind" | "relations-extra") => {
+            include_str!("../fixtures/relations.json")
+        }
         _ => return Err("unknown passage workload".into()),
     };
     let pairs: Vec<(String, String, String, String)> = serde_json::from_str(fixture)?;
@@ -37,7 +39,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .checked_sub(pairs.len())
         .ok_or("missing notes")?;
     let followup: Vec<(String, Option<String>)> =
-        serde_json::from_str(if mode.as_deref() == Some("relations-blind") {
+        serde_json::from_str(if mode.as_deref() == Some("relations-extra") {
+            include_str!("../fixtures/relations-extra.json")
+        } else if mode.as_deref() == Some("relations-blind") {
             include_str!("../fixtures/relations-blind.json")
         } else {
             include_str!("../fixtures/followup.json")

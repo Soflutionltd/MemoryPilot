@@ -192,3 +192,8 @@ of both retrieval processes.
   questions on those same notes. Use `score` and `passages relations-blind`.
   Distinguish eight answerable cases from eight unsupported requests.
   This small check cannot certify general accuracy.
+* Recheck citation scope after temporal and conditional changes using
+  `scenarios relations-extra` and `passages relations-extra`. These 16
+  additional questions use the same notes. Count a citation as a failure
+  if its excerpt omits the condition or relationship needed to answer,
+  even when the automatic substring check passes.

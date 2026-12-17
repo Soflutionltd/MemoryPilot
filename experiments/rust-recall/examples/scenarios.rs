@@ -85,7 +85,7 @@ fn main() -> std::io::Result<()> {
     }
     if matches!(
         mode.as_deref(),
-        Some("relations" | "relations-distinct" | "relations-blind")
+        Some("relations" | "relations-distinct" | "relations-blind" | "relations-extra")
     ) {
         let pairs: Vec<(String, String, String, String)> =
             serde_json::from_str(include_str!("../fixtures/relations.json"))?;
@@ -100,9 +100,13 @@ fn main() -> std::io::Result<()> {
             }
         }
     }
-    if mode.as_deref() == Some("relations-blind") {
+    if matches!(mode.as_deref(), Some("relations-blind" | "relations-extra")) {
         let rows: Vec<(String, Option<String>)> =
-            serde_json::from_str(include_str!("../fixtures/relations-blind.json"))?;
+            serde_json::from_str(if mode.as_deref() == Some("relations-extra") {
+                include_str!("../fixtures/relations-extra.json")
+            } else {
+                include_str!("../fixtures/relations-blind.json")
+            })?;
         let base = notes.lines().count() - rows.len();
         for (index, (query, answer)) in rows.into_iter().enumerate() {
             tasks.push((
@@ -155,7 +159,7 @@ fn main() -> std::io::Result<()> {
     );
     if !distinct && mode.as_deref() != Some("generate") {
         return Err(std::io::Error::other(
-            "expected prepare, challenge, revisions, unseen, transfer, suite, holdout, sealed, combined, independent, all, fresh, followup, reserved, fresh-distinct, known, relations, relations-distinct, relations-blind, parts, distinct or generate",
+            "expected prepare, challenge, revisions, unseen, transfer, suite, holdout, sealed, combined, independent, all, fresh, followup, reserved, fresh-distinct, known, relations, relations-distinct, relations-blind, relations-extra, parts, distinct or generate",
         ));
     }
     let themes: Vec<_> = themes.lines().collect();
@@ -393,15 +397,21 @@ fn evaluation_questions_are_disjoint_and_labels_are_in_range() {
     let cases: Vec<(String, String, String, String)> =
         serde_json::from_str(include_str!("../fixtures/relations.json")).unwrap();
     assert_eq!(cases.len(), 16);
-    let more: Vec<(String, Option<String>)> =
-        serde_json::from_str(include_str!("../fixtures/relations-blind.json")).unwrap();
-    assert_eq!(more.len(), cases.len());
-    assert_eq!(more.iter().filter(|row| row.1.is_some()).count(), 8);
-    for ((text, yes, no, excerpt), (other, key)) in cases.into_iter().zip(more) {
-        assert!(!other.trim().is_empty() && seen.insert(other.trim().to_lowercase()));
-        if let Some(key) = key {
-            assert!(!key.trim().is_empty() && text.contains(&key));
+    for suite in [
+        include_str!("../fixtures/relations-blind.json"),
+        include_str!("../fixtures/relations-extra.json"),
+    ] {
+        let more: Vec<(String, Option<String>)> = serde_json::from_str(suite).unwrap();
+        assert_eq!(more.len(), cases.len());
+        assert_eq!(more.iter().filter(|row| row.1.is_some()).count(), 8);
+        for ((text, _, _, _), (other, key)) in cases.iter().zip(more) {
+            assert!(!other.trim().is_empty() && seen.insert(other.trim().to_lowercase()));
+            if let Some(key) = key {
+                assert!(!key.trim().is_empty() && text.contains(&key));
+            }
         }
+    }
+    for (text, yes, no, excerpt) in cases {
         assert!(!excerpt.trim().is_empty() && text.contains(&excerpt));
         assert_eq!(text.lines().count(), 1);
         assert!(notes.insert(text));

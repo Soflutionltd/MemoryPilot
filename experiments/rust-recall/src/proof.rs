@@ -336,6 +336,78 @@ fn supports(kind: Kind, q: &[String], text: &str, words: &[String]) -> bool {
     }
 }
 
+// A historical sentence can be the best lexical hit even though the
+// requested exception or continuing policy is expressed later.
+fn qualify(q: &[String], body: &str, mut span: Support) -> Option<Support> {
+    if !matches!(span.kind, Kind::Attribute | Kind::Passage | Kind::Place) {
+        return Some(span);
+    }
+    let first = terms(&body[span.start..span.end]);
+    let current = has(
+        q,
+        "now currently still désormais encore toujours actuellement",
+    ) && has(
+        &first,
+        "before previously formerly until avant auparavant autrefois",
+    ) && !has(
+        &first,
+        "remains remain continues continue still reste restent demeure demeurent now désormais",
+    );
+    let conditional = has(q, "if when whenever lorsque quand si")
+        && !has(&first, "if when whenever lorsque quand si");
+    if !current && !conditional {
+        return Some(span);
+    }
+    let mut offset = span.end;
+    let mut match_end = None;
+    for sentence in body[span.end..].split_inclusive(['.', '!', '?', ';', '\n']) {
+        offset += sentence.len();
+        if offset - span.start > 640 {
+            break;
+        }
+        let words = terms(sentence);
+        if !words.iter().any(|w| {
+            w.chars().count() > 3
+                && first.contains(w)
+                && !has(
+                    std::slice::from_ref(w),
+                    "dans avec pour from this that will their they pour",
+                )
+        }) {
+            continue;
+        }
+        let continuity=has(&words,"remains remain continues continue still reste restent demeure demeurent now désormais actuellement");
+        let condition = has(&words, "if when whenever lorsque quand cas condition");
+        if current
+            && (!continuity
+                || !words.iter().any(|w| {
+                    q.contains(w)
+                && !first.contains(w)
+                && w.chars().count() > 3
+                && !has(
+                    std::slice::from_ref(w),
+                    "still now currently encore toujours handles handled uses used remains remain",
+                )
+                }))
+        {
+            continue;
+        }
+        if !current && !condition {
+            continue;
+        }
+        if contains_missing(&sentence.to_lowercase()) || match_end.is_some() {
+            return None;
+        }
+        match_end = Some(offset);
+    }
+    if let Some(end) = match_end {
+        span.end = end;
+    } else if current {
+        return None;
+    }
+    Some(span)
+}
+
 pub fn locate_query(query: &str, q: &[String], body: &str) -> Option<Support> {
     // Tokenization removes single-letter prepositions, including French "à".
     let lower = query.trim_start().to_lowercase();
@@ -373,6 +445,7 @@ pub fn locate_query(query: &str, q: &[String], body: &str) -> Option<Support> {
         support.start = 0;
         support.end = body.len();
     }
+    let support = qualify(q, body, support)?;
     let scalar = matches!(
         kind,
         Kind::Price | Kind::Quantity | Kind::Duration | Kind::Time
@@ -509,6 +582,38 @@ mod tests {
             "The guide will take the group."
         )
         .is_some());
+    }
+    #[test]
+    fn keeps_qualifying_clauses() {
+        let q = terms("Which printer still handles envelopes?");
+        let old = "Previously the printer handled labels.";
+        let text = format!("{old} The printer still handles envelopes.");
+        let span = Support {
+            start: 0,
+            end: old.len(),
+            kind: Kind::Attribute,
+        };
+        assert_eq!(qualify(&q, &text, span).unwrap().end, text.len());
+        assert!(qualify(&q, old, span).is_none());
+        let other = format!("{old} The printer still handles posters.");
+        assert!(qualify(&q, &other, span).is_none());
+        let first = "Le portail protège le dossier.";
+        let both = format!("{first} En cas de panne le dossier reste privé.");
+        let evidence = Support {
+            start: 0,
+            end: first.len(),
+            kind: Kind::Attribute,
+        };
+        assert_eq!(
+            qualify(
+                &terms("Quel dossier est protégé si le portail tombe en panne ?"),
+                &both,
+                evidence
+            )
+            .unwrap()
+            .end,
+            both.len()
+        );
     }
     #[test]
     fn distinguishes_sender_and_recipient() {
