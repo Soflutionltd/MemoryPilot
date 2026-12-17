@@ -3,6 +3,7 @@ mod answer;
 mod attributes;
 mod bpe;
 mod calendar;
+mod contrast;
 mod cross;
 mod diversity;
 mod encoder;
@@ -267,6 +268,7 @@ struct SearchOutcome {
     top: Vec<u64>,
     abstain: bool,
     support: Option<proof::Support>,
+    contrast: Option<contrast::Check>,
 }
 impl Engine {
     fn open(dir: &Path, mode: &str, count: usize) -> Result<Self> {
@@ -315,6 +317,7 @@ impl Engine {
         query: &str,
         vector: &[u8],
         reranker: Option<&cross::Cross>,
+        verify: bool,
     ) -> Result<SearchOutcome> {
         let tokens = terms(query);
         if tokens.is_empty() {
@@ -322,6 +325,7 @@ impl Engine {
                 top: Vec::new(),
                 abstain: true,
                 support: None,
+                contrast: None,
             });
         }
         let searcher = self.reader.searcher();
@@ -490,6 +494,7 @@ impl Engine {
             }
         }
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let mut pair_scores = Vec::new();
         if let Some(model) = reranker {
             let mut candidates = Vec::new();
             for (prior, id, trusted) in overlap.shortlist(&ranked) {
@@ -509,6 +514,9 @@ impl Engine {
             let scored: HashSet<_> = candidates.iter().map(|r| r.1).collect();
             for ((prior, id, trusted, document), logit) in candidates.into_iter().zip(logits) {
                 let words = terms(&document);
+                if verify {
+                    pair_scores.push((id, logit));
+                }
                 let admissible = entities::matches(&anchors, &words)
                     && evidence::semantic_guard(&constraints, &words)
                     && required.permits(&words)
@@ -545,9 +553,25 @@ impl Engine {
             !lead.2 || ranked.get(1).is_some_and(|next| lead.0 - next.0 < 0.001)
         });
         let top: Vec<_> = ranked.into_iter().take(5).map(|row| row.1).collect();
-        let support = if reranker.is_some() && !abstain {
+        let mut contrast = None;
+        let support = if let Some(model) = reranker.filter(|_| !abstain) {
             let document = docs.get(top[0])?.ok_or("missing selected document")?;
-            let support = proof::locate_query(query, &tokens, document.value());
+            let body = document.value();
+            let mut support = proof::locate_query(query, &tokens, body);
+            if let Some(span) = support.filter(|s| verify && s.needs_contrast()) {
+                let passage = body
+                    .get(span.start..span.end)
+                    .ok_or("invalid evidence offsets")?;
+                let cached = pair_scores
+                    .iter()
+                    .find(|row| row.0 == top[0] && passage == body)
+                    .map(|row| row.1);
+                let check = contrast::check(model, query, passage, cached)?;
+                if !check.accepts() {
+                    support = None;
+                }
+                contrast = Some(check);
+            }
             abstain = support.is_none();
             support
         } else {
@@ -557,6 +581,7 @@ impl Engine {
             top,
             abstain,
             support,
+            contrast,
         })
     }
 }
@@ -564,7 +589,7 @@ fn run() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let mode = args
         .next()
-        .ok_or("expected documents, fixture, teacher, build, neural-build, native, trained, shared, neural or ranked")?;
+        .ok_or("expected documents, fixture, teacher, build, neural-build, native, trained, shared, neural, ranked or verified")?;
     if mode == "documents" {
         return neural::documents();
     }
@@ -586,6 +611,8 @@ fn run() -> Result<()> {
     if mode == "build" {
         return build(dir, count);
     }
+    let verify = mode == "verified";
+    let mode = if verify { String::from("ranked") } else { mode };
     if !matches!(
         mode.as_str(),
         "native" | "trained" | "shared" | "neural" | "ranked"
@@ -644,11 +671,13 @@ fn run() -> Result<()> {
                 top,
                 abstain,
                 support,
-            } = engine.search(query, &vector, reranker.as_ref())?;
-            println!(
-                "{}",
-                json!({"pass":pass,"index":index,"ms":start.elapsed().as_secs_f64()*1000.,"top":top,"abstain":abstain,"support":support})
-            );
+                contrast,
+            } = engine.search(query, &vector, reranker.as_ref(), verify)?;
+            let mut record = json!({"pass":pass,"index":index,"ms":start.elapsed().as_secs_f64()*1000.,"top":top,"abstain":abstain,"support":support});
+            if verify {
+                record["contrast"] = serde_json::to_value(contrast)?;
+            }
+            println!("{record}");
         }
     }
     Ok(())

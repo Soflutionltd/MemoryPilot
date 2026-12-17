@@ -31,6 +31,12 @@ pub struct Support {
     kind: Kind,
 }
 
+impl Support {
+    pub fn needs_contrast(&self) -> bool {
+        matches!(self.kind, Kind::Attribute | Kind::Place)
+    }
+}
+
 fn has(tokens: &[String], lexicon: &str) -> bool {
     lexicon
         .split_whitespace()

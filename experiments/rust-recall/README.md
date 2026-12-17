@@ -197,3 +197,29 @@ of both retrieval processes.
   additional questions use the same notes. Count a citation as a failure
   if its excerpt omits the condition or relationship needed to answer,
   even when the automatic substring check passes.
+
+## Local neural evidence check
+
+The experimental `verified` lane runs the same ranked search and then
+checks supported attribute and location answers with the existing local
+cross-encoder. It can only veto an accepted answer. It never promotes a
+runner-up, changes the ranked list, or overrides a previous abstention.
+Use the same explicit model paths as for `ranked`. No new weights, network
+access or persisted model state are required.
+
+The verifier scores the actual cited span, reusing the ranking logit only
+for identical text. A strong match exits early. For weaker matches it
+removes potential names and normalizes both texts, then tests a passage
+containing only shared words and a query without its introductory focus.
+Each extra pass runs only if needed. The numerical diagnostics under
+`contrast` contain no text. Null fields mean the probe was unnecessary or
+unavailable. The thresholds are exploratory, chosen using earlier cases.
+These are relevance logits, not calibrated truth probabilities. Uppercase
+detection can miss names, and a valid paraphrase can lose supporting cues.
+
+For a new paired workload run `scenarios contrast` in an empty directory.
+Encode the 156 notes with `documents`, reuse the distinct segment inputs,
+then run `scenarios contrast-distinct` and `neural-build 1000000`. Run
+`ranked 1000000` and `verified 1000000` separately. Feed each output to
+`score` and `passages contrast`. Report precision, coverage and refusals
+together. These fixtures become regression cases once examined.

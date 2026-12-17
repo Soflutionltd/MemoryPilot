@@ -1,0 +1,122 @@
+[
+  [
+    "À l’auberge des Trois Pignons, Romélie préfère la chambre donnant sur le verger, car les livraisons commencent très tôt côté rue.",
+    "Quelle vue Romélie privilégie-t-elle lorsqu’elle séjourne aux Trois Pignons ?",
+    "Quel est le numéro de la chambre que Romélie préfère aux Trois Pignons ?",
+    "sur le verger"
+  ],
+  [
+    "Le mercredi, Gaspardine accompagne les enfants à l’escalade. Son frère Théolys vient les chercher après la séance et les ramène chez eux.",
+    "Qui assure le trajet de retour des enfants après l’escalade du mercredi ?",
+    "Qui donne le cours d’escalade auquel Gaspardine accompagne les enfants ?",
+    "Son frère Théolys"
+  ],
+  [
+    "Pour préparer les infusions de la maison Friselande, je mélange trois cuillères de verveine avec une cuillère de menthe séchée.",
+    "Combien de cuillères de verveine entrent dans le mélange de Friselande ?",
+    "Quelle quantité d’eau faut-il chauffer pour préparer une infusion de Friselande ?",
+    "trois cuillères de verveine"
+  ],
+  [
+    "Le marché de Clairécume a quitté les anciennes halles le 6 octobre 2025. Depuis cette date, les producteurs installent leurs étals dans la cour de la mairie.",
+    "Où les producteurs de Clairécume vendaient-ils leurs produits en novembre 2025 ?",
+    "Pourquoi la commune de Clairécume a-t-elle décidé de déplacer le marché ?",
+    "dans la cour de la mairie"
+  ],
+  [
+    "La petite valise de Sélorian contient une trousse orange. Les bouchons d’oreilles de voyage sont rangés dans la poche extérieure de cette trousse.",
+    "Dans quelle partie de la trousse orange Sélorian conserve-t-il ses protections auditives ?",
+    "De quelle matière sont faits les bouchons d’oreilles de Sélorian ?",
+    "la poche extérieure de cette trousse"
+  ],
+  [
+    "Le service Plumacier vérifie le format de chaque inscription avant de la transmettre au module Rosépine. Seul ce dernier peut envoyer le courriel de bienvenue.",
+    "Quel module est chargé d’expédier le message de bienvenue après le contrôle effectué par Plumacier ?",
+    "Quel prestataire de messagerie le module Rosépine utilise-t-il pour les courriels de bienvenue ?",
+    "au module Rosépine"
+  ],
+  [
+    "Le système de supervision de Foudrelin signale une anomalie lorsque quatre sondes consécutives échouent. Un contrôle réussi remet le compteur à zéro.",
+    "Combien d’échecs successifs provoquent une alerte dans Foudrelin ?",
+    "À quel intervalle les sondes de Foudrelin sont-elles exécutées ?",
+    "quatre sondes consécutives"
+  ],
+  [
+    "Sur le projet Citronelle, les pièces jointes sont analysées dans un environnement isolé. Les fichiers suspects restent en quarantaine tandis que les autres rejoignent le stockage principal.",
+    "Que deviennent les fichiers jugés dangereux après l’analyse de Citronelle ?",
+    "Combien de jours Citronelle conserve-t-il les pièces jointes en quarantaine ?",
+    "restent en quarantaine"
+  ],
+  [
+    "La plateforme Vélancie a changé de stratégie le 3 mars 2025. Auparavant, chaque correction relançait tous les calculs. Désormais, seules les lignes modifiées sont recalculées.",
+    "Quel était le comportement de Vélancie lors d’une correction en février 2025 ?",
+    "Quel pourcentage de temps de calcul Vélancie a-t-elle économisé depuis le changement de mars ?",
+    "chaque correction relançait tous les calculs"
+  ],
+  [
+    "Pour éviter les doublons lors des synchronisations de Bruméris, le client conserve le dernier numéro de séquence confirmé. Il reprend la lecture juste après ce numéro en cas de coupure.",
+    "Quelle information Bruméris mémorise-t-il pour savoir où reprendre une synchronisation interrompue ?",
+    "Dans quel fichier le client Bruméris enregistre-t-il son état de synchronisation ?",
+    "le dernier numéro de séquence confirmé"
+  ],
+  [
+    "At the Northmere dance school, Calista prefers private lessons in the morning. Her partner Jorren attends the group class on Thursday evenings.",
+    "What kind of dance lessons does Calista prefer at Northmere?",
+    "Which style of dance does Calista study during her morning lessons?",
+    "private lessons"
+  ],
+  [
+    "The Fernwick allotment committee gave Orenna permission to use the small shed behind the compost bins. The larger shed remains reserved for communal tools.",
+    "Which shed may Orenna use for her own gardening supplies?",
+    "Who holds the spare key to Orenna’s shed at Fernwick?",
+    "the small shed behind the compost bins"
+  ],
+  [
+    "For the annual Pebblecross picnic, Darrenby brings six folding chairs and two blankets. His cousin is responsible for the food and drinks.",
+    "How many portable chairs does Darrenby bring to the Pebblecross picnic?",
+    "How many people are expected to attend the Pebblecross picnic this year?",
+    "six folding chairs"
+  ],
+  [
+    "Until 18 April 2025, the Redwillow library accepted returns at the main desk. The following day it opened a dedicated return window beside the east entrance.",
+    "Where should a reader have returned books at Redwillow on 20 April 2025?",
+    "What time does the dedicated return window at Redwillow close on Fridays?",
+    "a dedicated return window beside the east entrance"
+  ],
+  [
+    "Mirabeline sent the original family photographs to her aunt Celeste for restoration. Celeste returned the originals but kept digital copies for her archive.",
+    "Who retained electronic copies of Mirabeline’s photographs after the restoration?",
+    "Which scanner did Celeste use to digitize Mirabeline’s family photographs?",
+    "Celeste returned the originals but kept digital copies"
+  ],
+  [
+    "The Starhollow image processor creates a low-resolution preview before uploading the original. If the upload fails, the preview remains available locally.",
+    "What can a Starhollow user still view when the original image fails to upload?",
+    "What resolution does Starhollow use for locally generated previews?",
+    "the preview remains available locally"
+  ],
+  [
+    "In the Copperglade system, the intake service assigns a tracking identifier. The routing service uses that identifier to forward each request to the correct regional worker.",
+    "Which service creates the tracking identifier used by Copperglade’s routing component?",
+    "How many regional workers are available to Copperglade’s routing service?",
+    "the intake service assigns a tracking identifier"
+  ],
+  [
+    "Rainspire limits each background worker to twelve open connections. Requests beyond that limit wait in a queue until a connection becomes available.",
+    "What happens when a Rainspire worker receives another request while all twelve connections are occupied?",
+    "How long will Rainspire allow a request to remain in its connection queue?",
+    "wait in a queue until a connection becomes available"
+  ],
+  [
+    "The Meadowforge team disabled automatic schema updates in production after a failed migration. Development environments still apply pending changes at startup.",
+    "In which environments does Meadowforge still apply schema changes automatically when starting up?",
+    "Which database table was damaged during the failed Meadowforge migration?",
+    "Development environments"
+  ],
+  [
+    "The Ivorybranch scheduler stores execution times in UTC but displays them using the project’s configured time zone. Changing the viewer’s device settings has no effect.",
+    "Whose time-zone configuration determines how Ivorybranch displays scheduled jobs?",
+    "Which time zone is currently configured for the oldest Ivorybranch project?",
+    "the project’s configured time zone"
+  ]
+]

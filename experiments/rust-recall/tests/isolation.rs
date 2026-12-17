@@ -11,7 +11,16 @@ fn rejects_a_real_database_path() {
 
 #[test]
 fn ranked_requires_explicit_weights() {
-    let dir = std::env::temp_dir().join(format!("rank-missing-{}", std::process::id()));
+    check_missing_weights("ranked");
+}
+
+#[test]
+fn verified_requires_explicit_weights() {
+    check_missing_weights("verified");
+}
+
+fn check_missing_weights(mode: &str) {
+    let dir = std::env::temp_dir().join(format!("{mode}-missing-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
     let workload = dir.join("workload100000.json");
     std::fs::write(&workload, "[]").unwrap();
@@ -19,7 +28,7 @@ fn ranked_requires_explicit_weights() {
         .current_dir(&dir)
         .env_remove("RECALL_RANK_TOKENIZER")
         .env_remove("RECALL_RANK_WEIGHTS")
-        .args(["ranked", "100000"])
+        .args([mode, "100000"])
         .output()
         .unwrap();
     std::fs::remove_file(workload).unwrap();

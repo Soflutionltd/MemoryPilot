@@ -25,6 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mode = std::env::args().nth(1);
     let fixture = match mode.as_deref() {
         None => include_str!("../fixtures/fresh.json"),
+        Some("contrast") => include_str!("../fixtures/contrast.json"),
         Some("relations" | "relations-blind" | "relations-extra") => {
             include_str!("../fixtures/relations.json")
         }
