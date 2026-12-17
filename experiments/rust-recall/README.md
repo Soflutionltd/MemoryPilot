@@ -1,6 +1,6 @@
 # Isolated retrieval lab
 
-This independent Cargo workspace does not link to MemoryPilot, SQLite, ONNX Runtime or USearch. The Rust executable uses redb for documents, Tantivy for BM25 and signed 8-bit vectors. It combines lexical and vector ranks, rescores token coverage, checks for literal passages and handles explicit French and English month boundaries. It does not implement a production vault, access control, graph, retention policies, background consolidation or the production cross-encoder.
+This independent Cargo workspace does not link to MemoryPilot, SQLite, ONNX Runtime or USearch. The Rust executable uses redb for documents, Tantivy for BM25 and signed 8-bit vectors. It combines lexical and vector ranks, rescores token coverage, checks for literal passages and handles explicit French and English month boundaries. It does not implement a production vault, access control, graph, retention policies, background consolidation or the full production pipeline.
 
 ## Reproduce a local trial
 
@@ -37,4 +37,39 @@ For a local test, use an empty disposable directory and optimized control execut
 4. Run `rust-recall-lab neural-build 1000000` to build an isolated index. Use trusted synthetic inputs only. The header check detects mix-ups with other fixtures but cannot authenticate a user-supplied index.
 5. Run `rust-recall-lab neural 1000000`. The timing includes neural encoding, four bounded streaming scans of disjoint ranges of the 772 MB matrix, lexical retrieval, ranking and abstention. Report startup separately. Each search reads the entire matrix, so results depend on the filesystem cache, disk and CPU. This is not a low-power design for continuous requests.
 
-The first 60 questions are development cases. The final 20 were withheld for the initial evaluation and are now regression cases. A positive answer requires the expected ID in first position without abstention. Zero means the engine should abstain. Expected labels are never read by the search executable. This lab does not reproduce the production cross-encoder, graph, history, encryption or access controls. Never point it at a live store.
+The first 60 questions are development cases. The final 20 were withheld for the initial evaluation and are now regression cases. A positive answer requires the expected ID in first position without abstention. Zero means the engine should abstain. Expected labels are never read by the search executable. This lab does not reproduce the production pipeline, graph, history, encryption or access controls. Never point it at a live store.
+
+## Optional Rust pair scoring
+
+Use the same isolated neural index and RECALL_JINA_DIR as above. Set
+`RECALL_RANK_WEIGHTS` to the Horizon small v1 external `model_quantized.onnx_data`
+file and `RECALL_RANK_TOKENIZER` to its `tokenizer.json`. Both files must match
+the pinned lengths and SHA-256 digests in cross.rs. No download or inference
+service is used. Weights are not distributed. Check the licenses of both
+models separately before use.
+
+Compare `rust-recall-lab ranked 1000000` with `rust-recall-lab neural 1000000`
+in the same directory, sequentially. In fresh directories replace
+`scenarios prepare` with `scenarios challenge` (24 development cases),
+`scenarios revisions` (20 further development cases), or `scenarios unseen`
+(20 initial blind evaluation cases, now regression examples).
+Only the fixture generator reads the labels. Compare both passes separately
+with the expected IDs and count abstentions as zero. Never serve a diagnostic
+top ID when abstain is true.
+
+The ranked mode keeps the leading candidate and diversifies the shortlist
+using repeated similarity scores as an approximate redundancy signal.
+Four pairs at most are evaluated in parallel by a fixed 22-layer encoder
+with a 512-token pair limit. Long inputs may lose evidence. Logits are
+not calibrated probabilities. The experiment also changes the candidate
+pool, cache size, date checks and attribute checks, so differences cannot
+be attributed to the cross-encoder alone.
+
+Date checks cover a single explicit day or month with year in English,
+French or ISO day form. Early and late mean days 1 to 10 and 21 to month
+end respectively. Before and after exclude the boundary, since includes it.
+This is event filtering, not reconstruction of a version history. Ambiguous
+language, multiple events, missing attributes and paraphrases can still
+cause false answers or abstentions. Repeated topic vectors in the synthetic
+benchmark amplify the redundancy signal. Evaluate independently encoded
+documents before drawing conclusions about real recall.

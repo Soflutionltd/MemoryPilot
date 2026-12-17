@@ -6,17 +6,27 @@ use std::{
 fn main() -> std::io::Result<()> {
     let themes = include_str!("../fixtures/themes.txt");
     let notes = include_str!("../fixtures/anchors.txt").to_owned() + themes;
-    if std::env::args().nth(1).as_deref() == Some("prepare") {
-        let tasks: Vec<(String, u64)> =
-            serde_json::from_str(include_str!("../fixtures/questions.json"))?;
+    let mode = std::env::args().nth(1);
+    if let Some(choice @ ("prepare" | "challenge" | "revisions" | "unseen")) = mode.as_deref() {
+        let tasks: Vec<(String, u64)> = serde_json::from_str(if choice == "revisions" {
+            include_str!("../fixtures/revisions.json")
+        } else if choice == "unseen" {
+            include_str!("../fixtures/unseen.json")
+        } else if choice == "challenge" {
+            include_str!("../fixtures/challenge.json")
+        } else {
+            include_str!("../fixtures/questions.json")
+        })?;
         let (queries, labels): (Vec<_>, Vec<_>) = tasks.into_iter().unzip();
         fs::File::create_new("notes")?.write_all(notes.as_bytes())?;
         fs::File::create_new("workload1000000.json")?.write_all(&serde_json::to_vec(&queries)?)?;
         fs::File::create_new("expected1000000.json")?.write_all(&serde_json::to_vec(&labels)?)?;
         return Ok(());
     }
-    if std::env::args().nth(1).as_deref() != Some("generate") {
-        return Err(std::io::Error::other("expected prepare or generate"));
+    if mode.as_deref() != Some("generate") {
+        return Err(std::io::Error::other(
+            "expected prepare, challenge, revisions, unseen or generate",
+        ));
     }
 
     let themes: Vec<_> = themes.lines().collect();

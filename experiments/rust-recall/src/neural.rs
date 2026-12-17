@@ -14,7 +14,7 @@ const NORM: usize = 2_100_224;
 const WEIGHT_HASH: &str = "ee7870eb143a7353be08b33f79992a51de3e32b41f684ccd82953a710c2f2f9c";
 const TOKEN_HASH: &str = "98d4a1d32152d6cedf85b5e88f3b205106dca1fe72aaab34e0ac13c238421069";
 
-fn verified(path: &Path, len: usize, hash: &str) -> Result<Vec<u8>> {
+pub(crate) fn verified(path: &Path, len: usize, hash: &str) -> Result<Vec<u8>> {
     if path.metadata()?.len() != len as u64 {
         return Err("Unexpected model file length".into());
     }

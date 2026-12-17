@@ -1,13 +1,17 @@
 //! Isolated retrieval experiment. No MemoryPilot, SQLite, ONNX Runtime or network dependency.
+mod answer;
 mod bpe;
 mod calendar;
+mod cross;
 mod encoder;
 mod evidence;
 #[path = "../fixture.rs"]
 mod fixture;
 mod neural;
+mod pair;
 mod semantic;
 mod sparse;
+mod timeline;
 use redb::{Database, ReadableDatabase, TableDefinition};
 use serde_json::json;
 use std::{
@@ -184,21 +188,21 @@ fn order(left: &(f32, u64), right: &(f32, u64)) -> std::cmp::Ordering {
     right.0.total_cmp(&left.0).then(left.1.cmp(&right.1))
 }
 
+const MONTHS: [(&str, &str); 12] = [
+    ("january", "janvier"),
+    ("february", "février"),
+    ("march", "mars"),
+    ("april", "avril"),
+    ("may", "mai"),
+    ("june", "juin"),
+    ("july", "juillet"),
+    ("august", "août"),
+    ("september", "septembre"),
+    ("october", "octobre"),
+    ("november", "novembre"),
+    ("december", "décembre"),
+];
 fn month(tokens: &[String]) -> Option<i32> {
-    const MONTHS: [(&str, &str); 12] = [
-        ("january", "janvier"),
-        ("february", "février"),
-        ("march", "mars"),
-        ("april", "avril"),
-        ("may", "mai"),
-        ("june", "juin"),
-        ("july", "juillet"),
-        ("august", "août"),
-        ("september", "septembre"),
-        ("october", "octobre"),
-        ("november", "novembre"),
-        ("december", "décembre"),
-    ];
     tokens.windows(2).find_map(|pair| {
         let year = pair[1]
             .parse::<i32>()
@@ -259,8 +263,14 @@ impl Engine {
         let index = Index::open_in_dir(dir)?;
         let reader = index.reader()?;
         let parser = QueryParser::for_index(&index, vec![index.schema().get_field("body")?]);
-        let db = Database::open(dir.join("texts.redb"))?;
-        let vectors = if mode == "neural" {
+        let db = if mode == "ranked" {
+            Database::builder()
+                .set_cache_size(32 * 1024 * 1024)
+                .open(dir.join("texts.redb"))?
+        } else {
+            Database::open(dir.join("texts.redb"))?
+        };
+        let vectors = if matches!(mode, "ranked" | "neural") {
             if fs::read_to_string(dir.join("neural"))? != "jina-v5-nano-int8" {
                 return Err("Wrong embedding space".into());
             }
@@ -287,7 +297,12 @@ impl Engine {
             vectors,
         })
     }
-    fn search(&self, query: &str, vector: &[u8]) -> Result<(Vec<u64>, bool)> {
+    fn search(
+        &self,
+        query: &str,
+        vector: &[u8],
+        reranker: Option<&cross::Cross>,
+    ) -> Result<(Vec<u64>, bool)> {
         let tokens = terms(query);
         if tokens.is_empty() {
             return Ok((Vec::new(), true));
@@ -328,6 +343,12 @@ impl Engine {
             }
         }
         let evidence = evidence::Evidence::new(&tokens);
+        let constraints = if reranker.is_some() {
+            answer::constraints(&tokens)
+        } else {
+            tokens.clone()
+        };
+        let required = evidence::Evidence::new(&constraints);
         let expanded = evidence.expansion();
         if !expanded.is_empty() {
             let synonyms = self.parser.parse_query(&expanded)?;
@@ -350,7 +371,25 @@ impl Engine {
             Vectors::Dense(bytes) => neighbors(bytes, vector),
             Vectors::Neural(matrix) => {
                 let scores = matrix.scores(vector)?;
-                let best = best_scores(scores.iter().copied());
+                let mut best = best_scores(scores.iter().copied());
+                if reranker.is_some() {
+                    // A repeated vector can otherwise occupy the entire shortlist.
+                    let mut bins = vec![None; 20001];
+                    for (i, &sim) in scores.iter().enumerate() {
+                        let slot = &mut bins[((sim.clamp(-1., 1.) + 1.) * 10000.).round() as usize];
+                        if slot.is_none_or(|(prev, _)| sim > prev) {
+                            *slot = Some((sim, i as u64 + 1));
+                        }
+                    }
+                    let mut seen: HashSet<_> = best.iter().map(|&(_, id)| id).collect();
+                    best.extend(
+                        bins.into_iter()
+                            .rev()
+                            .flatten()
+                            .filter(|(_, id)| seen.insert(*id))
+                            .take(64),
+                    );
+                }
                 neural_scores = Some(scores);
                 best
             }
@@ -369,18 +408,36 @@ impl Engine {
             .collect();
         let normalized = query.to_lowercase();
 
+        let mut frequency = rustc_hash::FxHashMap::default();
+        if let (Some(_), Some(scores)) = (reranker, neural_scores.as_ref()) {
+            for id in fusion.keys() {
+                frequency.insert(scores[*id as usize - 1].to_bits(), 0u32);
+            }
+            for score in scores {
+                if let Some(count) = frequency.get_mut(&score.to_bits()) {
+                    *count += 1;
+                }
+            }
+        }
         let mut ranked = Vec::new();
         for (id, score) in fusion {
             let row = docs.get(id)?.ok_or("missing document")?;
             let body = row.value();
-            if day.is_some_and(|date| !body.contains(date)) {
+            if reranker.is_none() && day.is_some_and(|date| !body.contains(date)) {
                 continue;
             }
             let words = terms(body);
             let coverage = unique.iter().filter(|word| words.contains(word)).count() as f32
                 / unique.len().max(1) as f32;
             let literal = body.to_lowercase().contains(&normalized);
-            let temporal = period(&tokens, &words);
+            let temporal = if reranker.is_some() {
+                if !timeline::compatible(&tokens, &words) {
+                    continue;
+                }
+                1.0
+            } else {
+                period(&tokens, &words)
+            };
             if temporal < 1.0 {
                 continue;
             }
@@ -409,6 +466,59 @@ impl Engine {
             ranked.push((priority, id, confident));
         }
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        if let (Some(model), Some(scores)) = (reranker, neural_scores.as_ref()) {
+            let mut candidates = Vec::new();
+            // Keep the strongest lead and reserve slots for less redundant evidence.
+            // Equal dot products only approximate duplicates. Never deduplicate by score.
+            let mut varied = ranked.clone();
+            let diversity = |row: &(f32, u64, bool)| {
+                let key = scores[row.1 as usize - 1].to_bits();
+                row.0 - 0.045 * (frequency[&key] as f32).ln().min(7.)
+            };
+            varied.sort_by(|a, b| diversity(b).total_cmp(&diversity(a)));
+            let mut seen = HashSet::new();
+            for &(prior, id, trusted) in ranked.iter().take(1).chain(&varied) {
+                if !seen.insert(id) {
+                    continue;
+                }
+                let document = docs.get(id)?.ok_or("missing document")?.value().to_owned();
+                candidates.push((prior, id, trusted, document));
+                if candidates.len() == 4 {
+                    break;
+                }
+            }
+            let logits = model.batch(query, &candidates)?;
+            let reliable_prior = |id: u64, trusted: bool, logit: f32| {
+                let repeated = frequency[&scores[id as usize - 1].to_bits()] > 1;
+                trusted && (!repeated || day.is_some()) && logit >= -6.
+            };
+            let strong_lead = candidates
+                .first()
+                .zip(logits.first())
+                .is_some_and(|(row, score)| reliable_prior(row.1, row.2, *score));
+            let scored: HashSet<_> = candidates.iter().map(|r| r.1).collect();
+            for ((prior, id, trusted, document), logit) in candidates.into_iter().zip(logits) {
+                let words = terms(&document);
+                let admissible = evidence::semantic_guard(&constraints, &words)
+                    && required.permits(&words)
+                    && answer::supported(query, &tokens, &document, &words);
+                let confidence = admissible && (logit >= 1.0 || reliable_prior(id, trusted, logit));
+                let value = prior
+                    + cross::adjustment(logit, strong_lead)
+                    + timeline::revision_adjustment(&tokens, &words);
+                if let Some(row) = ranked.iter_mut().find(|r| r.1 == id) {
+                    *row = (value, id, confidence);
+                }
+            }
+            // Only a scored candidate may be served. Retain the rest for diagnostics.
+            for row in &mut ranked {
+                if !scored.contains(&row.1) {
+                    row.2 = false;
+                    row.0 -= 10.;
+                }
+            }
+            ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        }
         let abstain = ranked.first().is_none_or(|lead| {
             !lead.2 || ranked.get(1).is_some_and(|next| lead.0 - next.0 < 0.001)
         });
@@ -422,7 +532,7 @@ fn run() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let mode = args
         .next()
-        .ok_or("expected documents, fixture, teacher, build, neural-build, native, trained, shared or neural")?;
+        .ok_or("expected documents, fixture, teacher, build, neural-build, native, trained, shared, neural or ranked")?;
     if mode == "documents" {
         return neural::documents();
     }
@@ -444,7 +554,10 @@ fn run() -> Result<()> {
     if mode == "build" {
         return build(dir, count);
     }
-    if !matches!(mode.as_str(), "native" | "trained" | "shared" | "neural") {
+    if !matches!(
+        mode.as_str(),
+        "native" | "trained" | "shared" | "neural" | "ranked"
+    ) {
         return Err("unknown mode".into());
     }
     // Fit before reading even the first query. Account for fitting separately.
@@ -468,7 +581,12 @@ fn run() -> Result<()> {
         return Err("invalid query vectors".into());
     }
     let start = Instant::now();
-    let neural = if mode == "neural" {
+    let reranker = if mode == "ranked" {
+        Some(cross::Cross::local()?)
+    } else {
+        None
+    };
+    let neural = if matches!(mode.as_str(), "ranked" | "neural") {
         Some(neural::local()?)
     } else {
         None
@@ -490,7 +608,7 @@ fn run() -> Result<()> {
                     .as_ref()
                     .map_or_else(|| encode(query), |encoder| encoder.encode(query)),
             };
-            let (top, abstain) = engine.search(query, &vector)?;
+            let (top, abstain) = engine.search(query, &vector, reranker.as_ref())?;
             println!(
                 "{}",
                 json!({"pass":pass,"index":index,"ms":start.elapsed().as_secs_f64()*1000.,"top":top,"abstain":abstain})
