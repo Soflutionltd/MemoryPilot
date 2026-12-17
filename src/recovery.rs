@@ -189,6 +189,22 @@ fn read_image(
     if digest_hex(&bytes) != image.sha256 {
         return Err("Image digest mismatch".into());
     }
+    if target.is_none() {
+        // A serialized snapshot already includes all committed WAL pages.
+        // SQLite's in-memory VFS cannot open a WAL, so only adjust the
+        // ephemeral view, after authentication. Restore writes exact bytes.
+        if bytes[18..20] == [2, 2] {
+            bytes[18..20].copy_from_slice(&[1, 1]);
+        }
+        let mut probe = Connection::open_in_memory()?;
+        probe.execute_batch("PRAGMA temp_store=MEMORY; PRAGMA trusted_schema=OFF;")?;
+        probe.deserialize_read_exact("main", bytes.as_slice(), bytes.len(), true)?;
+        drop(bytes);
+        if inspect(&probe, index)? != (image.rows, image.schema) {
+            return Err("In-memory recovery mismatch".into());
+        }
+        return Ok(());
+    }
     if let Some(output) = target {
         let path = output.join(name);
         let mut dest = create(&path)?;
@@ -305,6 +321,12 @@ mod tests {
             "sentinel test content"
         );
         assert_eq!(inspect(&restored, 0).unwrap().0, 1);
+        let manifest_path = bundle.join(MANIFEST);
+        let full_manifest = fs::read(&manifest_path).unwrap();
+        fs::write(&manifest_path, &full_manifest[..full_manifest.len() / 2]).unwrap();
+        assert!(recover(&bundle, Some(&dir.join("interrupted")), &key).is_err());
+        assert!(!dir.join("interrupted").exists());
+        fs::write(&manifest_path, full_manifest).unwrap();
         let path = bundle.join("memory.db.mp1");
         let mut bytes = fs::read(&path).unwrap();
         assert!(!bytes
