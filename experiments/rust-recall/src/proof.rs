@@ -741,6 +741,10 @@ mod tests {
     use super::*;
     #[test]
     fn timezone_is_not_a_clock_or_a_french_verb() {
+        let q = "What time will the server restart in my time zone?";
+        assert!(
+            !crate::evidence::Evidence::new(&terms(q)).permits(&terms("Server restart in UTC."))
+        );
         let q = "Which time zone is configured for the user?";
         assert!(super::locate_query(
             q,

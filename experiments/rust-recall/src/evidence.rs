@@ -76,10 +76,11 @@ impl<'a> Evidence<'a> {
                 || tokens
                     .windows(2)
                     .any(|p| matches!(p[0].as_str(), "what" | "which") && p[1] == "time"))
-                && !tokens.windows(2).any(|p| {
-                    p == ["time", "zone"]
-                        || p == ["fuseau", "horaire"]
-                        || p == ["repère", "horaire"]
+                && !tokens.windows(3).take(2).any(|p| {
+                    matches!(p[0].as_str(), "which" | "what" | "quel" | "quelle")
+                        && (p[1..] == ["time", "zone"]
+                            || p[1..] == ["fuseau", "horaire"]
+                            || p[1..] == ["repère", "horaire"])
                 }),
             asks_identifier: keys.contains("exact")
                 && keys
