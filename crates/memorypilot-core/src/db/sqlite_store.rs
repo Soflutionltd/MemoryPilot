@@ -662,6 +662,25 @@ impl RecallStore for Database {
         if ids.is_empty() {
             return counts;
         }
+        // A single IN list can exceed SQLite's variable limit and silently
+        // discard all expiry penalties. Large scopes use one grouped scan.
+        if ids.len() > 900 {
+            let sql = "SELECT source_memory_id, SUM(valid_to IS NULL), SUM(valid_to IS NOT NULL)
+                       FROM knowledge_triples WHERE source_memory_id IS NOT NULL
+                       GROUP BY source_memory_id";
+            if let Ok(mut statement) = self.conn.prepare(sql) {
+                if let Ok(rows) = statement.query_map([], |row| {
+                    Ok((row.get::<_, String>(0)?, (row.get::<_, i64>(1)?, row.get::<_, i64>(2)?)))
+                }) {
+                    counts.extend(rows.flatten());
+                    if !counts.is_empty() {
+                        let requested: HashSet<_> = ids.iter().copied().collect();
+                        counts.retain(|id, _| requested.contains(id));
+                    }
+                }
+            }
+            return counts;
+        }
         let sql = format!(
             "SELECT source_memory_id, \
              SUM(CASE WHEN valid_to IS NULL THEN 1 ELSE 0 END), \

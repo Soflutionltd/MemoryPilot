@@ -891,3 +891,26 @@ fn related_terms_are_read_through_an_index_and_come_first_by_value() {
     drop(db);
     cleanup_db_files(&path);
 }
+
+#[test]
+fn large_scopes_keep_expired_triples_and_exclude_other_sources() {
+    use super::store::RecallStore;
+    let path = temp_db_path("large-triple-scope");
+    {
+        let db = Database::open_at(&path).unwrap();
+        for id in ["first", "last", "unrelated"] {
+            db.conn.execute("INSERT INTO memories(id,content,kind,tags,source,importance,created_at,updated_at)
+                VALUES(?1,?1,'fact','[]','test',3,'2025-01-01','2025-01-01')", [id]).unwrap();
+            db.conn.execute("INSERT INTO knowledge_triples(id,subject,predicate,object,valid_to,source_memory_id,created_at)
+                VALUES(?1,?1,'was','obsolete','2025-01-02',?1,'2025-01-01')", [id]).unwrap();
+        }
+        let mut ids: Vec<_> = (0..100_000).map(|i| i.to_string()).collect();
+        ids[0] = "first".into();
+        ids[99_999] = "last".into();
+        let scoped = db.triple_counts(&ids.iter().collect::<Vec<_>>());
+        assert_eq!(scoped, db.triple_counts(&[&ids[0], &ids[99_999]]));
+        assert_eq!(scoped.len(), 2);
+        assert_eq!(scoped["last"], (0, 1));
+    }
+    cleanup_db_files(&path);
+}
