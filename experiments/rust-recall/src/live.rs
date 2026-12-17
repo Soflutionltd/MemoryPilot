@@ -2,6 +2,13 @@
 //! Only the model weights survive a call. No on-disk index or global ID map.
 use super::*;
 
+pub struct SearchIndex {
+    engine: Engine,
+}
+pub struct RankedEvidence {
+    pub positions: Vec<usize>,
+    pub passage: Option<EvidenceHit>,
+}
 pub struct VerifiedEngine {
     encoder: neural::Model,
     ranker: cross::Cross,
@@ -33,7 +40,40 @@ impl VerifiedEngine {
         if candidates.len() > 10 || query.len() > 4096 || query.trim().is_empty() {
             return Err("Invalid verified search window".into());
         }
-        let mut rows = Vec::with_capacity(candidates.len());
+        let index = self.build_index(
+            candidates
+                .iter()
+                .map(|&(body, embedding)| (body, embedding.map(neural::quantize))),
+        )?;
+        Ok(self.search_index(&index, query)?.passage)
+    }
+    /// Input must already be filtered to one authorized snapshot.
+    pub fn index_quantized<'a>(
+        &self,
+        documents: impl IntoIterator<Item = (&'a str, Option<&'a [u8]>)>,
+    ) -> Result<SearchIndex> {
+        self.build_index(documents.into_iter().map(|(body, vector)| {
+            (
+                body,
+                vector.map(|bytes| {
+                    if bytes.len() != SIZE
+                        || !scale(bytes).is_finite()
+                        || scale(bytes) <= 0.
+                        || !bytes[4..].iter().any(|b| *b != 0)
+                    {
+                        return Err("Invalid stored embedding".into());
+                    }
+                    Ok(bytes.try_into()?)
+                }),
+            )
+        }))
+    }
+    fn build_index<'a>(
+        &self,
+        candidates: impl IntoIterator<Item = (&'a str, Option<Result<[u8; SIZE]>>)>,
+    ) -> Result<SearchIndex> {
+        let candidates = candidates.into_iter();
+        let mut rows = Vec::with_capacity(candidates.size_hint().0);
         let mut schema = Schema::builder();
         let body = schema.add_text_field("body", TEXT);
         let key = schema.add_u64_field("key", FAST);
@@ -45,7 +85,7 @@ impl VerifiedEngine {
         let tx = db.begin_write()?;
         {
             let mut docs = tx.open_table(TEXTS)?;
-            for (position, &(text, vector)) in candidates.iter().enumerate() {
+            for (position, (text, vector)) in candidates.enumerate() {
                 if text.trim().is_empty() || text.len() > 65536 {
                     return Err("Unsupported verified document length".into());
                 }
@@ -53,7 +93,7 @@ impl VerifiedEngine {
                 docs.insert(id, text)?;
                 writer.add_document(doc!(body=>text,key=>id))?;
                 rows.push(match vector {
-                    Some(values) => neural::quantize(values)?,
+                    Some(values) => values?,
                     None => neural::quantize(&self.encoder.encode(&format!("Document: {text}"))?)?,
                 });
             }
@@ -67,32 +107,50 @@ impl VerifiedEngine {
             db,
             vectors: Vectors::Neural(semantic::Matrix::resident(rows)),
         };
+        Ok(SearchIndex { engine })
+    }
+    pub fn search_index(&self, index: &SearchIndex, query: &str) -> Result<RankedEvidence> {
+        if query.trim().is_empty() || query.len() > 4096 {
+            return Err("Invalid search text".into());
+        }
+        let engine = &index.engine;
         let vector = neural::quantize(&self.encoder.encode(&format!("Query: {query}"))?)?;
         let outcome = engine.search(query, &vector, Some(&self.ranker), true)?;
+        let positions = outcome
+            .top
+            .iter()
+            .map(|id| id.checked_sub(1).map(|p| p as usize).ok_or("Invalid rank"))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let mut ranked = RankedEvidence {
+            positions,
+            passage: None,
+        };
         if outcome.abstain {
-            return Ok(None);
+            return Ok(ranked);
         }
         let support = outcome.support.ok_or("Missing verified passage")?;
-        let index = outcome
-            .top
+        let index = *ranked
+            .positions
             .first()
-            .and_then(|id| id.checked_sub(1))
-            .ok_or("Missing verified document")? as usize;
-        let passage = candidates
-            .get(index)
-            .and_then(|(text, _)| text.get(support.start..support.end))
+            .ok_or("Missing verified document")?;
+        let tx = engine.db.begin_read()?;
+        let table = tx.open_table(TEXTS)?;
+        let value = table.get(index as u64 + 1)?.ok_or("Invalid selection")?;
+        let passage = value
+            .value()
+            .get(support.start..support.end)
             .ok_or("Invalid verified passage")?;
         if passage.trim().is_empty() {
             return Err("Empty verified passage".into());
         }
-        if !has_time_anchor(query, passage) {
-            return Ok(None);
+        if has_time_anchor(query, passage) {
+            ranked.passage = Some(EvidenceHit {
+                index,
+                start: support.start,
+                end: support.end,
+            });
         }
-        Ok(Some(EvidenceHit {
-            index,
-            start: support.start,
-            end: support.end,
-        }))
+        Ok(ranked)
     }
 }
 

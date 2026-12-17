@@ -2,7 +2,7 @@
 mod live;
 #[cfg(feature = "native-store")]
 pub mod native;
-pub use live::{EvidenceHit, VerifiedEngine};
+pub use live::{EvidenceHit, RankedEvidence, SearchIndex, VerifiedEngine};
 mod answer;
 mod attributes;
 mod bpe;
