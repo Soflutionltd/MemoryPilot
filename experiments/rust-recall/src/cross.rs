@@ -74,6 +74,47 @@ fn heads(mut qkv: Array2<f32>, local: bool, angles: &[[(f32, f32); 32]]) -> Arra
     }
     joined
 }
+// Decode aligned blocks directly into their final allocation. Hash the bytes
+// actually consumed so that no second full model image is needed.
+fn load_weights(path: &Path) -> Result<(Vec<f32>, Vec<u8>)> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    const SIZE: usize = 267_655_680;
+    let mut file = std::fs::File::open(path)?;
+    if file.metadata()?.len() != SIZE as u64 {
+        return Err("Unexpected reranker length".into());
+    }
+    let mut hash = Sha256::new();
+    let mut weights = Vec::with_capacity(TABLE / 4);
+    let mut scratch = vec![0; 65536];
+    while weights.len() < TABLE / 4 {
+        let n = (TABLE - weights.len() * 4).min(scratch.len());
+        let chunk = &mut scratch[..n];
+        file.read_exact(chunk)?;
+        hash.update(&*chunk);
+        weights.extend(
+            chunk
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b)),
+        );
+    }
+    let mut table = vec![0; SIZE - TABLE];
+    file.read_exact(&mut table)?;
+    hash.update(&table);
+    use std::fmt::Write;
+    let mut checksum = String::new();
+    for byte in hash.finalize() {
+        write!(&mut checksum, "{byte:02x}")?;
+    }
+    if file.read(&mut [0])? != 0
+        || checksum != "85fdf5d27d1ef0cbb2e3766f1c63a809fa7915283238bc40f89dde9a86d6466e"
+    {
+        return Err("Reranker checksum mismatch".into());
+    }
+    Ok((weights, table))
+}
 impl Cross {
     pub fn local() -> Result<Self> {
         Self::open(
@@ -89,18 +130,7 @@ impl Cross {
         )?;
         let tokenizer = SentencePieceBpe::from_bytes(&tokens)?;
         drop(tokens);
-        let bytes = verified(
-            weights_path,
-            267655680,
-            "85fdf5d27d1ef0cbb2e3766f1c63a809fa7915283238bc40f89dde9a86d6466e",
-        )?;
-        let weights = bytes[..TABLE]
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| f32::from_le_bytes(*b))
-            .collect();
-        let table = bytes[TABLE..].to_vec();
+        let (weights, table) = load_weights(weights_path)?;
         Ok(Self {
             tokenizer,
             weights,
