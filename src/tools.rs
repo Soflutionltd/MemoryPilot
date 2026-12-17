@@ -2115,7 +2115,8 @@ fn handle_search(db: &Database, args: &Value) -> Value {
         db.search_at(now, query, fetched, project, kind, tags.as_deref(), wk_ref)
     };
     match found {
-        Ok((mut results, confidence)) => {
+        Ok((mut results, mut confidence)) => {
+            let assessed = results.first().map(|hit| hit.memory.id.clone());
             if !sources.is_empty() {
                 results.retain(|r| sources.iter().any(|source| source.eq_ignore_ascii_case(&r.memory.source)));
                 results.truncate(wanted);
@@ -2124,6 +2125,15 @@ fn handle_search(db: &Database, args: &Value) -> Value {
                 Ok(scores) => scores,
                 Err(message) => return tool_error(&message),
             };
+            // Neither the reader nor the client should trust a score for a removed hit.
+            if assessed.as_ref() != results.first().map(|hit| &hit.memory.id) {
+                confidence = crate::db::SearchConfidence {
+                    abstain: true,
+                    level: "none",
+                    degraded: confidence.degraded,
+                    ..Default::default()
+                };
+            }
             let listed: Vec<Value> = if compact {
                 compact_results(query, &results)
             } else {
