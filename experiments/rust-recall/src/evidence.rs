@@ -72,10 +72,15 @@ impl<'a> Evidence<'a> {
             })
             .collect();
         Self {
-            asks_time: keys.contains("clock")
+            asks_time: (keys.contains("clock")
                 || tokens
                     .windows(2)
-                    .any(|p| matches!(p[0].as_str(), "what" | "which") && p[1] == "time"),
+                    .any(|p| matches!(p[0].as_str(), "what" | "which") && p[1] == "time"))
+                && !tokens.windows(2).any(|p| {
+                    p == ["time", "zone"]
+                        || p == ["fuseau", "horaire"]
+                        || p == ["repère", "horaire"]
+                }),
             asks_identifier: keys.contains("exact")
                 && keys
                     .iter()
@@ -116,7 +121,8 @@ impl<'a> Evidence<'a> {
                 )
             }) && self.keys.contains("temps")
             || words.iter().any(|word| {
-                word.parse::<u64>().is_ok()
+                crate::answer::quantity_word(word) && !matches!(word.as_str(), "un" | "une")
+                    || word.parse::<u64>().is_ok()
                     || matches!(
                         word.as_str(),
                         "one"

@@ -458,7 +458,10 @@ impl Engine {
                 / unique.len().max(1) as f32;
             let literal = body.to_lowercase().contains(&normalized);
             let temporal = if reranker.is_some() {
-                if !timeline::compatible(&tokens, &words) || !relations::compatible(&tokens, body) {
+                if !(timeline::compatible(&tokens, &words)
+                    || (verify && timeline::transition(&tokens, &words)))
+                    || !relations::compatible(&tokens, body)
+                {
                     continue;
                 }
                 overlap.add(id, &words);
@@ -529,10 +532,13 @@ impl Engine {
                 if verify {
                     pair_scores.push((id, logit));
                 }
+                let linked = verify && logit >= 2. && proof::linked(&tokens, &document).is_some();
                 let admissible = entities::matches(&anchors, &words)
                     && evidence::semantic_guard(&constraints, &words)
+                    && attributes::supported(&tokens, &document, &words)
                     && required.permits(&words)
-                    && answer::supported(query, &tokens, &document, &words);
+                    && (timeline::compatible(&tokens, &words) || linked)
+                    && (linked || answer::supported(query, &tokens, &document, &words));
                 let confidence = admissible && (logit >= 1.0 || reliable_prior(id, trusted, logit));
                 // Only promote a supported alternative over a close leader when
                 // the pair model also provides strong independent evidence.
@@ -569,7 +575,16 @@ impl Engine {
         let support = if let Some(model) = reranker.filter(|_| !abstain) {
             let document = docs.get(top[0])?.ok_or("missing selected document")?;
             let body = document.value();
-            let mut support = proof::locate_query(query, &tokens, body);
+            let mut support = if verify
+                && pair_scores
+                    .iter()
+                    .any(|(id, score)| *id == top[0] && *score >= 2.)
+            {
+                proof::linked(&tokens, body)
+            } else {
+                None
+            }
+            .or_else(|| proof::locate_query(query, &tokens, body));
             if let Some(span) = support.filter(|s| verify && s.needs_contrast()) {
                 let passage = body
                     .get(span.start..span.end)

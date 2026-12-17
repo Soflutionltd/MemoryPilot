@@ -17,7 +17,8 @@ pub fn constraints(query: &[String]) -> Vec<String> {
         .map(|(_, w)| w.clone())
         .collect()
 }
-fn quantity_word(word: &str) -> bool {
+pub(crate) fn quantity_word(word: &str) -> bool {
+    if "eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred onze douze treize quatorze quinze seize vingt trente quarante cinquante soixante cent".split_whitespace().any(|n|n==word){return true;}
     matches!(word.parse::<u64>(), Ok(n) if !(1900..=2100).contains(&n))
         || matches!(
             word,
@@ -59,6 +60,7 @@ fn same_unit(a: &str, b: &str) -> bool {
             "guests",
             "invités",
         ][..],
+        &["bikes", "bike", "bicycle", "bicycles", "vélos", "cycles"],
         &["days", "jours", "day", "jour"],
         &["hours", "heures", "hour", "heure"],
         &["weeks", "semaines", "week", "semaine"],
@@ -71,6 +73,46 @@ pub fn supported(query: &str, q: &[String], body: &str, words: &[String]) -> boo
     if !crate::attributes::supported(q, body, words) {
         return false;
     }
+    // A schedule can state several capacities. A weekend is not a weekday.
+    const WEEK: [&str; 14] = [
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+        "lundi",
+        "mardi",
+        "mercredi",
+        "jeudi",
+        "vendredi",
+        "samedi",
+        "dimanche",
+    ];
+    for term in q {
+        if let Some(index) = WEEK
+            .iter()
+            .position(|name| *name == term.trim_end_matches('s'))
+        {
+            let day = index % 7;
+            let explicit = words
+                .iter()
+                .any(|w| [WEEK[day], WEEK[day + 7]].contains(&w.trim_end_matches('s')));
+            let group = if day < 5 {
+                has(words, &["weekdays", "weekday", "ouvrés"])
+            } else {
+                has(words, &["weekends", "weekend"])
+            };
+            if !explicit
+                && !group
+                && !has(words, &["daily", "quotidiennement"])
+                && has(q, &["many", "combien", "time", "heure", "when", "quand"])
+            {
+                return false;
+            }
+        }
+    }
     let asks = |values: &[&str]| has(q, values);
     let mentions = |values: &[&str]| has(words, values);
     let number = words.iter().any(|w| {
@@ -81,23 +123,36 @@ pub fn supported(query: &str, q: &[String], body: &str, words: &[String]) -> boo
         .iter()
         .position(|w| matches!(w.as_str(), "many" | "combien"))
     {
-        let noun = q[position + 1..]
-            .iter()
-            .find(|w| !matches!(w.as_str(), "de" | "des"));
+        let noun = q[position + 1..].iter().find(|w| {
+            !matches!(
+                w.as_str(),
+                "de" | "des" | "portable" | "available" | "additional" | "extra" | "total"
+            )
+        });
         if let Some(noun) = noun {
             if !matches!(
                 noun.as_str(),
                 "temps" | "coûte" | "coûtent" | "cost" | "fois"
             ) {
-                let found = words.iter().enumerate().any(|(i, w)| {
-                    if !quantity_word(w) {
-                        return false;
-                    }
-                    words[i + 1..]
-                        .iter()
-                        .take(3)
-                        .any(|unit| same_unit(noun, unit))
-                });
+                let failure_count = matches!(noun.as_str(), "failures" | "échecs")
+                    && words.windows(4).any(|p| {
+                        quantity_word(&p[0])
+                            && has(
+                                p,
+                                &["consécutives", "consécutifs", "consecutive", "successive"],
+                            )
+                            && has(p, &["échouent", "échoue", "failed", "fail"])
+                    });
+                let found = failure_count
+                    || words.iter().enumerate().any(|(i, w)| {
+                        if !quantity_word(w) {
+                            return false;
+                        }
+                        words[i + 1..]
+                            .iter()
+                            .take(3)
+                            .any(|unit| same_unit(noun, unit))
+                    });
                 if !found {
                     return false;
                 }
@@ -112,7 +167,10 @@ pub fn supported(query: &str, q: &[String], body: &str, words: &[String]) -> boo
     {
         return false;
     }
-    if asks(&["numéro", "number", "serial", "identifier", "identifiant"]) && !number {
+    if asks(&["numéro", "number", "serial", "identifier", "identifiant"])
+        && !number
+        && !crate::attributes::asks_producer(q, words)
+    {
         return false;
     }
     let vendor = [
@@ -336,6 +394,9 @@ pub fn supported(query: &str, q: &[String], body: &str, words: &[String]) -> boo
             })
             || asks(&["appartient", "propriétaire"]) && mentions(&["propriétaire", "appartient"]);
         if !owner
+            && !body
+                .split(['.', '!', '?'])
+                .any(|s| crate::relations::transfer(q, s))
             && !agent
             && !crate::proof::named_actor(q, body)
             && !mentions(&[
@@ -358,6 +419,19 @@ pub fn supported(query: &str, q: &[String], body: &str, words: &[String]) -> boo
 #[cfg(test)]
 mod tests {
     use crate::terms;
+    #[test]
+    fn respects_the_day_of_a_scheduled_quantity() {
+        let q = "How many bikes on Saturday?";
+        for (doc, expected) in [
+            ("Four bicycles on Sundays.", false),
+            ("Three bikes on Saturdays.", true),
+        ] {
+            assert_eq!(
+                super::supported(q, &crate::terms(q), doc, &crate::terms(doc)),
+                expected
+            );
+        }
+    }
     #[test]
     fn rejects_missing_attributes() {
         let ok = |q: &str, d: &str| super::supported(q, &terms(q), d, &terms(d));

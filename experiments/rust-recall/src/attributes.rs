@@ -100,6 +100,35 @@ fn duration(words: &[String]) -> bool {
     })
 }
 
+pub fn asks_producer(q: &[String], words: &[String]) -> bool {
+    let head = &q[..q.len().min(4)];
+    any(
+        head,
+        &["service", "component", "composant", "process", "processus"],
+    ) && any(
+        q,
+        &[
+            "creates",
+            "produces",
+            "generates",
+            "assigns",
+            "génère",
+            "crée",
+        ],
+    ) && any(
+        words,
+        &[
+            "creates",
+            "produces",
+            "generates",
+            "assigns",
+            "génère",
+            "crée",
+            "attribue",
+        ],
+    ) && any(words, &["identifier", "identifiant"])
+        && !any(words, &["not", "never", "jamais", "pas"])
+}
 pub fn supported(q: &[String], body: &str, words: &[String]) -> bool {
     let ask = |values: &[&str]| any(q, values);
     let mentions = |values: &[&str]| any(words, values);
@@ -152,12 +181,14 @@ pub fn supported(q: &[String], body: &str, words: &[String]) -> bool {
         "postcode",
         "immatriculation",
         "isbn",
-    ]) && !words.iter().any(|w| {
-        w.len() >= 3
-            && !q.contains(w)
-            && w.bytes().any(|c| c.is_ascii_digit())
-            && !matches!(w.parse::<u32>(), Ok(1900..=2100))
-    }) {
+    ]) && !asks_producer(q, words)
+        && !words.iter().any(|w| {
+            w.len() >= 3
+                && !q.contains(w)
+                && w.bytes().any(|c| c.is_ascii_digit())
+                && !matches!(w.parse::<u32>(), Ok(1900..=2100))
+        })
+    {
         return false;
     }
     if (pair("number", "of") || pair("nombre", "de"))
@@ -268,6 +299,21 @@ pub fn supported(q: &[String], body: &str, words: &[String]) -> bool {
         && !mentions(&[
             "until", "till", "to", "ends", "end", "finish", "finishes", "closes", "close",
             "closing", "fin", "ferme", "termine", "finit", "jusqu",
+        ])
+    {
+        return false;
+    }
+    if (pair("took", "over") || pair("taken", "over") || pair("pris", "relais"))
+        && !mentions(&[
+            "took",
+            "taken",
+            "replaced",
+            "successor",
+            "assumed",
+            "inherited",
+            "repris",
+            "relais",
+            "remplacé",
         ])
     {
         return false;

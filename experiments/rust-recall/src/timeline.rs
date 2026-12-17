@@ -77,6 +77,79 @@ pub fn exact(words: &[String]) -> bool {
 pub fn dated(query: &[String]) -> bool {
     parse(query).is_some()
 }
+// Only apply a state transition when the entire query interval falls on one side.
+pub fn transition(query: &[String], body: &[String]) -> bool {
+    let Some(target) = parse(query) else {
+        return false;
+    };
+    // A move followed by a dated reversal defines an open interval.
+    let years: Vec<_> = body
+        .iter()
+        .enumerate()
+        .filter(|(_, token)| matches!(token.parse::<u16>(), Ok(1000..=2999)))
+        .map(|(i, _)| i)
+        .collect();
+    if let [first, _] = years.as_slice() {
+        let (before, after) = body.split_at(first + 1);
+        let has = |words: &[String], lex: &str| {
+            words.iter().any(|w| lex.split_whitespace().any(|k| w == k))
+        };
+        if !has(before, "moved transferred déplacé transféré")
+            || !has(after, "returned reverted restored revenus retourné rétabli")
+            || has(body, "not never pas jamais")
+            || has(query, "before after avant après since depuis")
+        {
+            return false;
+        }
+        return matches!((parse(before),parse(after)),(Some(left),Some(right)) if left.0==left.1 && right.0==right.1 && left.1<target.0 && target.1<right.0);
+    }
+    let Some(event) = parse(body) else {
+        return false;
+    };
+    let has =
+        |words: &[String], lex: &str| words.iter().any(|w| lex.split_whitespace().any(|k| w == k));
+    if has(query, "before avant")
+        && has(query, "change changement transition switch")
+        && has(body, "switched changed remplacé passé")
+        && has(body, "from de")
+        && has(body, "to vers")
+        && event.0 == event.1
+        && target.0 <= event.0
+        && event.1 <= target.1
+    {
+        return true;
+    }
+    if event.0 != event.1
+        || query.iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "before" | "after" | "avant" | "après" | "since" | "depuis"
+            )
+        })
+    {
+        return false;
+    }
+    let phrase = |s: &str| {
+        let key = crate::terms(s);
+        body.windows(key.len()).any(|p| p == key)
+    };
+    if target.1 < event.0 {
+        return phrase("jusqu au")
+            || phrase("until")
+            || phrase("auparavant")
+            || phrase("previously")
+            || phrase("formerly");
+    }
+    target.0 > event.1
+        && (phrase("depuis cette date")
+            || phrase("from then on")
+            || phrase("the following day")
+            || phrase("le lendemain")
+            || phrase("désormais")
+            || phrase("since then")
+            || phrase("on that date")
+            || phrase("cette date"))
+}
 pub fn compatible(query: &[String], body: &[String]) -> bool {
     let mut target = match parse_checked(query) {
         Ok(Some(interval)) => interval,
@@ -206,6 +279,25 @@ pub fn revision_adjustment(query: &[String], words: &[String]) -> f32 {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bounded_state_requires_a_real_transition_and_strict_dates() {
+        let note = crate::terms(
+            "The meeting moved to Berlin on 8 April 2025. On 19 April 2025 it returned to Vienna.",
+        );
+        for (q, expected) in [
+            ("Where on 12 April 2025?", true),
+            ("Where on 8 April 2025?", false),
+            ("Where on 19 April 2025?", false),
+            ("Where in April 2025?", false),
+            ("Where on 29 February 2025?", false),
+        ] {
+            assert_eq!(super::transition(&crate::terms(q), &note), expected);
+        }
+        assert!(!super::transition(
+            &crate::terms("Where on 12 April 2025?"),
+            &crate::terms("A conference on 8 April 2025. Another one on 19 April 2025.")
+        ));
+    }
     #[test]
     fn revision_direction() {
         let proposal = crate::terms("Draft proposal");

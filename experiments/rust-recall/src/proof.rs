@@ -138,7 +138,7 @@ fn contains_missing(text: &str) -> bool {
     .any(|p| text.contains(p))
 }
 fn number(w: &str) -> bool {
-    w.bytes().any(|c|c.is_ascii_digit())||"un une deux trois quatre cinq six sept huit neuf dix zero zéro one two three four five seven eight nine ten half moitié".split_whitespace().any(|v|w==v)
+    crate::answer::quantity_word(w)||w.bytes().any(|c|c.is_ascii_digit())||"un une deux trois quatre cinq six sept huit neuf dix zero zéro one two three four five seven eight nine ten half moitié".split_whitespace().any(|v|w==v)
 }
 fn clock(s: &str) -> bool {
     s.split(|c: char| !c.is_ascii_digit() && !matches!(c, 'h' | ':'))
@@ -296,7 +296,16 @@ fn supports(kind: Kind, q: &[String], text: &str, words: &[String]) -> bool {
     }
     match kind {
         Kind::Frequency=>mentions("daily weekly monthly nightly hourly annually quotidiennement régulièrement chaque every toutes tous") && novel_text,
-        Kind::TimeZone=>mentions("utc gmt cet cest est pst universel universal timezone fuseau") && novel_text,
+        Kind::TimeZone=>{
+            // A storage clock says nothing about a project's configured display zone.
+            let configured=asks("configured configuration configuré configurée paramétré paramétrée");
+            let display=asks("display displayed affichage affiché affichée");
+            novel_text && lower.replace(" but ",";").replace(" mais ",";").split([';',',']).any(|clause|{
+                let tokens=terms(clause);
+                let named=has(&tokens,"utc gmt cet cest pst universel universal") || clause.contains("europe/") || clause.contains("america/");
+                named && (!configured||has(&tokens,"configured configuration configuré configurée paramétré paramétrée")) && (!display||has(&tokens,"display displays displayed affichage affiché affichée"))
+            })
+        },
         Kind::Price=> {
             let currency=|w:&str| matches!(w,"eur"|"usd"|"gbp"|"dollars"|"dollar"|"euros"|"euro"|"pounds"|"livres"|"chf");
             mentions("free gratuit gratuite offert") || words.iter().enumerate().any(|(i,w)|{
@@ -414,6 +423,170 @@ fn qualify(q: &[String], body: &str, mut span: Support) -> Option<Support> {
     Some(span)
 }
 
+// A short multi-clause citation preserves the subject, antecedent and qualifier.
+// Require an explicit predicate, not just shared entities or a high relevance score.
+pub fn linked(q: &[String], body: &str) -> Option<Support> {
+    if body.len() > 640 || contains_missing(&body.to_lowercase()) || body.contains([';', '\n']) {
+        return None;
+    }
+    let words = terms(body);
+    if has(&words, "not never jamais aucun aucune unknown inconnu")
+        || has(
+            q,
+            "why pourquoi cost price prix montant number numéro percentage pourcentage",
+        )
+    {
+        return None;
+    }
+    let asks = |s| has(q, s);
+    let says = |s| has(&words, s);
+    let begins = |s: &str| q.starts_with(&terms(s));
+    let phrase = |s: &str| {
+        let key = terms(s);
+        words.windows(key.len()).any(|p| p == key)
+    };
+    if asks("saturday sunday monday tuesday wednesday thursday friday lundi mardi mercredi jeudi vendredi samedi dimanche") && asks("many combien time heure"){return None;}
+    let common=q.iter().filter(|w| w.chars().count()>3 && words.contains(w) && !has(std::slice::from_ref(*w),"which what when where how many quelle quel pour dans avec from after avant après")).count();
+    if common == 0 {
+        return None;
+    }
+    let person = begins("who") || begins("qui");
+    let returned = asks("retour return pickup")
+        && says("ramène ramènent récupère reconduit raccompagne collects drives brings")
+        && common >= 2;
+    let kept = asks("retained kept conserved conservé gardé")
+        && says("kept retained conservé gardé")
+        && common >= 2;
+    let approved = (begins("who signed off") || begins("who approved") || begins("qui approuvé"))
+        && says("approved approuvé validé")
+        && (common >= 2 || asks("written transcripts") && says("transcripts transcription"));
+    let actor = person
+        && (returned || kept || approved)
+        && body.split(['.', '!', '?', ',']).any(|clause| {
+            let mut subject = false;
+            for word in clause
+                .split(|c: char| !c.is_alphabetic())
+                .filter(|w| !w.is_empty())
+            {
+                let lower = word.to_lowercase();
+                let predicate = if approved {
+                    "approved approuvé validé"
+                } else if returned {
+                    "ramène ramènent récupère reconduit raccompagne collects drives brings"
+                } else {
+                    "kept retained conservé gardé"
+                };
+                if predicate.split_whitespace().any(|v| v == lower) {
+                    return subject;
+                }
+                if matches!(
+                    lower.as_str(),
+                    "by" | "par" | "to" | "à" | "while" | "mais" | "which" | "who"
+                ) {
+                    subject = false
+                }
+                if word.starts_with(char::is_uppercase)
+                    && word.chars().count() > 2
+                    && !q.contains(&lower)
+                    && !matches!(word, "The" | "For" | "Son" | "Les" | "Des" | "His" | "Her")
+                {
+                    subject = true
+                }
+            }
+            false
+        });
+    let duration = (begins("combien de temps") || begins("how long"))
+        && !body
+            .trim_end_matches(['.', '!', '?'])
+            .contains(['.', '!', '?', ','])
+        && !says("and et but however while whereas mais cependant tandis")
+        && words.windows(2).any(|p| {
+            number(&p[0])
+                && has(
+                    &p[1..],
+                    "jours days weeks semaines hours heures months mois minutes",
+                )
+        })
+        && common >= 2;
+    let substitution = asks("couleur color colour")
+        && asks("remplacé replaced")
+        && (phrase("au profit de") || phrase("replaced by") || phrase("in favour of"))
+        && common >= 2
+        && q.iter().any(|w| {
+            w.len() >= 4
+                && words.iter().any(|v| v.trim_end_matches('e') == w)
+                && has(
+                    std::slice::from_ref(w),
+                    "bleu vert noir violet gris blue green black red white yellow",
+                )
+        });
+    let event = timeline::transition(q, &words)
+        && common >= 2
+        && ((begins("où") || begins("where") || begins("dans quelle région"))
+            && says("dans vers moved beside at near région située situé")
+            || asks("comportement behavior behaviour") && says("auparavant previously formerly")
+            || person
+                && says("fonction poste position role")
+                && (phrase("repris cette fonction") || phrase("took over"))
+                && says("quitté left resigned")
+            || asks("source sources")
+                && says("switched changed replaced remplacé")
+                && says("from to vers")
+            || (begins("how often") || begins("quelle fréquence"))
+                && says("before previously nightly weekly daily monthly quotidiennement")
+                && asks("before avant"));
+    // Resolve a single explicit handover. Do not equate facility names with people.
+    let handover = person
+        && asks("serves serve served sert distribue provides")
+        && common >= 2
+        && (phrase("prend le relais") || phrase("takes over"))
+        && ((asks("dîner dinner supper") && says("soir evening")
+            || asks("breakfast") && says("morning matin"))
+            && says("repas meals meal")
+            && says("distribue sert serves distributes"))
+        && body
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .any(|p| p[0].starts_with(char::is_uppercase) && matches!(p[1], "prend" | "takes"));
+    let linked_place = (begins("où") || begins("where"))
+        && asks("person personne")
+        && asks("garde keeps holds entrusted confié confiés confiées")
+        && common >= 2
+        && (phrase("cette dernière") || phrase("ce dernier") || phrase("the latter"))
+        && says("travaille works habite lives")
+        && says("confié confiés confiées assigned entrusted")
+        && body
+            .split(['.', '?', '!'])
+            .filter(|s| !s.trim().is_empty())
+            .count()
+            == 2
+        && body
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .windows(2)
+            .filter(|p| matches!(p[0], "à" | "to") && p[1].starts_with(char::is_uppercase))
+            .count()
+            == 1;
+    let ownership = (begins("whose") || begins("de qui"))
+        && asks("configuration settings paramètres")
+        && says("configured configuration settings paramètres")
+        && (body.contains("’s ") || body.contains("'s "))
+        && common >= 2;
+    let success = (begins("what time") || begins("quelle heure"))
+        && asks("finally finalement")
+        && says("succeeded réussi")
+        && body
+            .split(['.', '!', '?'])
+            .any(|s| clock(s) && has(&terms(s), "succeeded réussi"))
+        && common >= 2;
+    (actor || duration || event || substitution || ownership || success || handover || linked_place)
+        .then_some(Support {
+            start: 0,
+            end: body.len(),
+            kind: Kind::Passage,
+        })
+}
 pub fn locate_query(query: &str, q: &[String], body: &str) -> Option<Support> {
     // Tokenization removes single-letter prepositions, including French "à".
     let lower = query.trim_start().to_lowercase();
@@ -566,6 +739,61 @@ fn locate_kind(kind: Kind, q: &[String], body: &str) -> Option<Support> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn timezone_is_not_a_clock_or_a_french_verb() {
+        let q = "Which time zone is configured for the user?";
+        assert!(super::locate_query(
+            q,
+            &terms(q),
+            "We store in UTC but use the configured time zone for each user."
+        )
+        .is_none());
+        assert!(super::locate_query(
+            q,
+            &terms(q),
+            "The time zone configured for the user is CET."
+        )
+        .is_some());
+        assert!(super::locate_query(
+            "Quel fuseau horaire ?",
+            &terms("Quel fuseau horaire ?"),
+            "Le serveur est prêt."
+        )
+        .is_none());
+        let q = terms("Quel repère horaire pour les événements ?");
+        assert!(crate::evidence::Evidence::new(&q).permits(&terms("Les événements sont en UTC.")));
+        assert!(!crate::evidence::Evidence::new(&terms("À quelle heure ?"))
+            .permits(&terms("Les événements sont en UTC.")));
+    }
+    #[test]
+    fn transitions_require_an_unambiguous_interval() {
+        assert!(super::linked(
+            &terms("How long is the morning workshop?"),
+            "The morning workshop runs daily. Parking is free for two hours."
+        )
+        .is_none());
+        assert!(super::linked(
+            &terms("How long is the morning workshop?"),
+            "The morning workshop runs daily and parking is free for two hours."
+        )
+        .is_none());
+        let d="The library changed its rules on 12 May 2023. From then on readers deposited books near reception.";
+        assert!(super::linked(
+            &terms("Where did library readers leave books in June 2023?"),
+            d
+        )
+        .is_some());
+        assert!(super::linked(
+            &terms("Where did library readers leave books in May 2023?"),
+            d
+        )
+        .is_none());
+        assert!(super::linked(
+            &terms("Who approved the library rules?"),
+            "The library rules were not approved by Elena."
+        )
+        .is_none());
+    }
     #[test]
     fn rejects_incompatible_dimensions() {
         assert!(locate(
