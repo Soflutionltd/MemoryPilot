@@ -1,0 +1,98 @@
+[
+  [
+    "Quel symbole permet de reconnaître les cartons d’Éloane qui doivent rester au garage ?",
+    "une lune"
+  ],
+  [
+    "Quelle épaisseur font les plaques de cuivre fournies par l’atelier de Belombre ?",
+    null
+  ],
+  [
+    "Sur quelle place Marjolin vendait-il son pain avant le 4 avril 2025 ?",
+    "la place aux Herbes"
+  ],
+  [
+    "À quelle température Isalune règle-t-elle la poêle pour cuire ses crêpes ?",
+    null
+  ],
+  [
+    "Quelle distance Néloria parcourt-elle habituellement avec son lapin ?",
+    null
+  ],
+  [
+    "Quel document bancaire ne permet pas à lui seul d’obtenir le remboursement des gilets à Keravelin ?",
+    "Un relevé bancaire seul ne suffit pas"
+  ],
+  [
+    "Quel moteur de base de données Caldrune utilise-t-il pour ses transactions ?",
+    null
+  ],
+  [
+    "Combien de tentatives de redéploiement Virelune autorise-t-il après une interruption ?",
+    null
+  ],
+  [
+    "Sur quelle instance Miragivre effectue-t-il la reconstruction de ses index ?",
+    "une réplique isolée"
+  ],
+  [
+    "Quelle quantité de données Célestide lit-il à chaque bloc pendant un import ?",
+    "256 Kio"
+  ],
+  [
+    "Quel protocole transporte le flux continu de notifications d’Orfeline ?",
+    null
+  ],
+  [
+    "À quel moment Rochemiel tient-il compte du fuseau horaire de la personne qui consulte une facture ?",
+    "à l’affichage"
+  ],
+  [
+    "Why did Brindleford stop holding pottery lessons in the evening?",
+    "the kiln is unavailable after dark"
+  ],
+  [
+    "What colour is the pouch that holds Tamselle’s bicycle repair supplies?",
+    "red tool pouch"
+  ],
+  [
+    "How much does Moonbarrow charge visitors per kilogram of pears?",
+    null
+  ],
+  [
+    "Where will the Larkspindle choir members get their passports back?",
+    "hand them back on board"
+  ],
+  [
+    "How many members voted against the travel essays at the Alderquay meeting?",
+    null
+  ],
+  [
+    "How long does Fenwilla simmer the plum jam before filling the jars?",
+    null
+  ],
+  [
+    "When does Driftcairn save the idempotency key relative to sending the payment request?",
+    "before sending a payment request"
+  ],
+  [
+    "What went wrong when Quartzmeadow shared cached build outputs across different architectures?",
+    "produced unusable binaries"
+  ],
+  [
+    "Which filesystem does Cloudthimble use for its temporary export directory?",
+    null
+  ],
+  [
+    "What is the maximum time a Saltwillow worker may spend finishing an existing job after its lease expires?",
+    null
+  ],
+  [
+    "On what date did Frostloom introduce quarter-hourly search updates?",
+    "8 February 2025"
+  ],
+  [
+    "Which version of the PDF rendering library does Fablewick use?",
+    null
+  ]
+]

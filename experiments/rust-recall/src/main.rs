@@ -12,6 +12,7 @@ mod evidence;
 mod fixture;
 mod neural;
 mod pair;
+mod proof;
 mod semantic;
 mod sparse;
 mod timeline;
@@ -261,6 +262,11 @@ struct Engine {
     db: Database,
     vectors: Vectors,
 }
+struct SearchOutcome {
+    top: Vec<u64>,
+    abstain: bool,
+    support: Option<proof::Support>,
+}
 impl Engine {
     fn open(dir: &Path, mode: &str, count: usize) -> Result<Self> {
         if fs::read_to_string(dir.join("ready"))? != count.to_string() {
@@ -308,10 +314,14 @@ impl Engine {
         query: &str,
         vector: &[u8],
         reranker: Option<&cross::Cross>,
-    ) -> Result<(Vec<u64>, bool)> {
+    ) -> Result<SearchOutcome> {
         let tokens = terms(query);
         if tokens.is_empty() {
-            return Ok((Vec::new(), true));
+            return Ok(SearchOutcome {
+                top: Vec::new(),
+                abstain: true,
+                support: None,
+            });
         }
         let searcher = self.reader.searcher();
         let anchors = if reranker.is_some() && timeline::dated(&tokens) {
@@ -530,13 +540,23 @@ impl Engine {
             }
             ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         }
-        let abstain = ranked.first().is_none_or(|lead| {
+        let mut abstain = ranked.first().is_none_or(|lead| {
             !lead.2 || ranked.get(1).is_some_and(|next| lead.0 - next.0 < 0.001)
         });
-        Ok((
-            ranked.into_iter().take(5).map(|row| row.1).collect(),
+        let top: Vec<_> = ranked.into_iter().take(5).map(|row| row.1).collect();
+        let support = if reranker.is_some() && !abstain {
+            let document = docs.get(top[0])?.ok_or("missing selected document")?;
+            let support = proof::locate_query(query, &tokens, document.value());
+            abstain = support.is_none();
+            support
+        } else {
+            None
+        };
+        Ok(SearchOutcome {
+            top,
             abstain,
-        ))
+            support,
+        })
     }
 }
 fn run() -> Result<()> {
@@ -619,10 +639,14 @@ fn run() -> Result<()> {
                     .as_ref()
                     .map_or_else(|| encode(query), |encoder| encoder.encode(query)),
             };
-            let (top, abstain) = engine.search(query, &vector, reranker.as_ref())?;
+            let SearchOutcome {
+                top,
+                abstain,
+                support,
+            } = engine.search(query, &vector, reranker.as_ref())?;
             println!(
                 "{}",
-                json!({"pass":pass,"index":index,"ms":start.elapsed().as_secs_f64()*1000.,"top":top,"abstain":abstain})
+                json!({"pass":pass,"index":index,"ms":start.elapsed().as_secs_f64()*1000.,"top":top,"abstain":abstain,"support":support})
             );
         }
     }

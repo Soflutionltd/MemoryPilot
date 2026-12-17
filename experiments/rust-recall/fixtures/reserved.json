@@ -1,0 +1,98 @@
+[
+  [
+    "Combien de cartons d’Éloane sont destinés au grenier ?",
+    null
+  ],
+  [
+    "Pourquoi faut-il se protéger les vêtements pendant l’atelier de Belombre ?",
+    "les encres tachent"
+  ],
+  [
+    "Depuis quelle date la boulangerie ambulante de Marjolin est-elle installée près du théâtre ?",
+    "le 4 avril 2025"
+  ],
+  [
+    "Quel lait Isalune préfère-t-elle pour préparer ses crêpes ?",
+    null
+  ],
+  [
+    "Quel type de couverture Néloria utilise-t-elle pour protéger la caisse de son lapin ?",
+    "une couverture légère"
+  ],
+  [
+    "Quel est le plafond de remboursement des frais de location de gilets à Keravelin ?",
+    null
+  ],
+  [
+    "Dans Caldrune, où l’écriture du journal est-elle effectuée par rapport à celle du document ?",
+    "dans la même transaction que le document"
+  ],
+  [
+    "Pendant combien de temps le taux d’erreur de Virelune doit-il rester au-dessus de 3 % pour interrompre le déploiement ?",
+    "cinq minutes consécutives"
+  ],
+  [
+    "Combien de temps Miragivre met-il à reconstruire ses index sur la réplique isolée ?",
+    null
+  ],
+  [
+    "Quel encodage de caractères Célestide attend-il dans ses fichiers d’import ?",
+    null
+  ],
+  [
+    "Quelle équipe a assuré la transition d’Orfeline vers les flux d’événements en août 2024 ?",
+    null
+  ],
+  [
+    "Le fuseau horaire local modifie-t-il les dates enregistrées dans Rochemiel ou uniquement leur présentation ?",
+    "Le fuseau du lecteur ne sert qu’à l’affichage."
+  ],
+  [
+    "Which instructor teaches the Saturday pottery class at Brindleford?",
+    null
+  ],
+  [
+    "How does Tamselle fold or arrange the spare tube inside the bicycle pouch?",
+    "rolled inside the red tool pouch"
+  ],
+  [
+    "What needs to happen to the morning moisture before visitors can pick pears at Moonbarrow?",
+    "the morning dew has dried"
+  ],
+  [
+    "At what location are the Larkspindle choir members supposed to surrender their passports?",
+    "at the ferry terminal"
+  ],
+  [
+    "Where will the Alderquay book circle meet to discuss the travel essays?",
+    null
+  ],
+  [
+    "What variety of plum does Fenwilla use for her jam?",
+    null
+  ],
+  [
+    "What problem is the repeated use of a payment key intended to prevent in Driftcairn?",
+    "a second charge"
+  ],
+  [
+    "Which compiler version is currently used for Quartzmeadow’s production builds?",
+    null
+  ],
+  [
+    "How long does Cloudthimble keep abandoned temporary exports before deleting them?",
+    null
+  ],
+  [
+    "What is the first restriction imposed on a Saltwillow worker when its lease is lost?",
+    "it stops accepting jobs immediately"
+  ],
+  [
+    "Which search engine powers Frostloom’s quarter-hourly index updates?",
+    null
+  ],
+  [
+    "Where does Fablewick place the fonts so the finished PDF does not depend on the reader’s installed fonts?",
+    "embeds them in every generated report"
+  ]
+]

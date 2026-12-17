@@ -107,7 +107,13 @@ pub fn supported(q: &[String], body: &str, words: &[String]) -> bool {
     if (q.windows(3).any(|p| p == ["combien", "de", "temps"])
         || pair("combien", "temps")
         || pair("how", "long")
-        || ask(&["duration", "durée", "latency", "latence", "delay", "délai"]))
+        || ask(&[
+            "minimum", "maximum", "min", "max", "average", "moyen", "moyenne",
+        ]) && ask(&["duration", "durée", "latency", "latence", "delay", "délai"])
+        || any(
+            &q[..q.len().min(4)],
+            &["duration", "durée", "latency", "latence", "delay", "délai"],
+        ))
         && !duration(words)
     {
         return false;
@@ -344,7 +350,7 @@ pub fn supported(q: &[String], body: &str, words: &[String]) -> bool {
                         | "elles"
                 )
         });
-        if !named {
+        if !named && !crate::proof::named_actor(q, body) {
             return false;
         }
     }

@@ -337,6 +337,7 @@ pub fn supported(query: &str, q: &[String], body: &str, words: &[String]) -> boo
             || asks(&["appartient", "propriétaire"]) && mentions(&["propriétaire", "appartient"]);
         if !owner
             && !agent
+            && !crate::proof::named_actor(q, body)
             && !mentions(&[
                 "par",
                 "by",

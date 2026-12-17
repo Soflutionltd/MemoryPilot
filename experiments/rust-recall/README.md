@@ -120,3 +120,41 @@ standard input. It checks row order, completion and agreement between passes,
 counts each question once for quality, and uses both passes for latency.
 A run with no answers has undefined precision. Recheck one-based miss indices
 against the workload. Keep answer keys out of the retrieval process.
+
+## Passage evidence (experimental ranked lane)
+
+Ranked retrieval now abstains when it cannot find support in the leading
+document. Each accepted result carries a support kind and a half-open
+UTF-8 byte range in that document. The top list is diagnostic even on
+abstention. Never serve a refused candidate. This is a bilingual heuristic
+filter, not a proof of entailment. Open questions can use two short
+sentences for context. Incidental numbers, implicit roles, negations,
+ambiguous names, relations and cross-language paraphrases remain difficult.
+
+Use separate empty directories and the distinct-vector procedure above.
+
+* Use `scenarios all` for the previous 262 questions with the original
+  136 seeds. Use `scenarios distinct` as before.
+* Use `scenarios fresh` to append 24 fictional documents and create
+  48 paired questions. Encode all 160 notes with `documents`. Keep the
+  same segment inputs and use `scenarios fresh-distinct` instead of
+  `scenarios distinct`. The total stays at one million. Complete the
+  neural build and run ranked searches as above.
+* Run the separate `passages` example beside `score` on the same paired
+  run log in the fresh directory. It checks both passes, the selected
+  document and whether the returned byte range contains the reference
+  excerpt. This stricter criterion can reject a valid paraphrase and
+  does not measure generated answer quality.
+
+These fixtures become regression cases once examined. Do not treat
+repeat scores as independent evidence of generalization.
+
+For the 24 additional questions, use `scenarios followup` in another empty
+directory. Verify that its notes match the fresh workload, reuse that
+synthetic index, then run the same ranked search, score and passages
+checks. These questions reuse documents but ask about different facts.
+
+Repeat that procedure with `scenarios reserved` for the final 24
+questions, written after freezing the retrieval binary. Each set has
+12 answerable questions and 12 missing facts. They test new questions
+on known documents. Do not pool these results with the development set.

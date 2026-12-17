@@ -6,7 +6,7 @@ use std::{
 };
 fn main() -> std::io::Result<()> {
     let themes = include_str!("../fixtures/themes.txt");
-    let notes = include_str!("../fixtures/anchors.txt").to_owned() + themes;
+    let mut notes = include_str!("../fixtures/anchors.txt").to_owned() + themes;
     let mode = std::env::args().nth(1);
     let suites = &[
         ("unseen", include_str!("../fixtures/unseen.json")),
@@ -19,8 +19,39 @@ fn main() -> std::io::Result<()> {
         ("independent", include_str!("../fixtures/independent.json")),
     ];
     let mut tasks = Vec::new();
+    if matches!(
+        mode.as_deref(),
+        Some("fresh" | "fresh-distinct" | "followup" | "reserved")
+    ) {
+        let pairs: Vec<(String, String, String, String)> =
+            serde_json::from_str(include_str!("../fixtures/fresh.json"))?;
+        let mut id = notes.lines().count() as u64;
+        let followup: Vec<(String, Option<String>)> =
+            serde_json::from_str(if mode.as_deref() == Some("reserved") {
+                include_str!("../fixtures/reserved.json")
+            } else {
+                include_str!("../fixtures/followup.json")
+            })?;
+        if pairs.len() != followup.len() {
+            return Err(std::io::Error::other("inconsistent question counts"));
+        }
+        for ((text, positive, negative, _), (question, excerpt)) in pairs.into_iter().zip(followup)
+        {
+            if !notes.ends_with('\n') {
+                notes.push('\n');
+            }
+            notes.push_str(&text);
+            id += 1;
+            if mode.as_deref() == Some("fresh") {
+                tasks.extend([(positive, id), (negative, 0)]);
+            } else if matches!(mode.as_deref(), Some("followup" | "reserved")) {
+                tasks.push((question, if excerpt.is_some() { id } else { 0 }));
+            }
+        }
+    }
     for &(key, cases) in suites {
         if mode.as_deref() == Some(key)
+            || mode.as_deref() == Some("all")
             || (mode.as_deref() == Some("suite")
                 && !matches!(key, "holdout" | "sealed" | "independent"))
             || (mode.as_deref() == Some("combined") && key != "independent")
@@ -62,15 +93,15 @@ fn main() -> std::io::Result<()> {
         }
         return Ok(());
     }
-    let distinct = mode.as_deref() == Some("distinct");
+    let distinct = matches!(mode.as_deref(), Some("distinct" | "fresh-distinct"));
     if !distinct && mode.as_deref() != Some("generate") {
         return Err(std::io::Error::other(
-            "expected prepare, challenge, revisions, unseen, transfer, suite, holdout, sealed, combined, independent, parts, distinct or generate",
+            "expected prepare, challenge, revisions, unseen, transfer, suite, holdout, sealed, combined, independent, all, fresh, followup, reserved, fresh-distinct, parts, distinct or generate",
         ));
     }
     let themes: Vec<_> = themes.lines().collect();
     let vectors = fs::read("vectors")?;
-    if vectors.len() != 136 * 772 || fs::read_to_string("notes")? != notes {
+    if vectors.len() != notes.lines().count() * 772 || fs::read_to_string("notes")? != notes {
         return Err(std::io::Error::other("wrong synthetic notes or vectors"));
     }
     let mut pool = std::collections::HashMap::new();
@@ -110,7 +141,7 @@ fn main() -> std::io::Result<()> {
         state as usize % max
     };
     let mut seen = std::collections::HashSet::new();
-    for _ in 136..1000000 {
+    for _ in notes.lines().count()..1000000 {
         let (s, a, b, weight, packed) = loop {
             let a = pick(80);
             let english = a >= 40;
@@ -268,4 +299,35 @@ fn evaluation_questions_are_disjoint_and_labels_are_in_range() {
         }
     }
     assert_eq!(groups, [(168, 58), (40, 20), (24, 12), (30, 15)]);
+
+    let fresh: Vec<(String, String, String, String)> =
+        serde_json::from_str(include_str!("../fixtures/fresh.json")).unwrap();
+    assert_eq!(fresh.len(), 24);
+    let reserved: Vec<(String, Option<String>)> =
+        serde_json::from_str(include_str!("../fixtures/reserved.json")).unwrap();
+    assert_eq!(reserved.len(), 24);
+    assert_eq!(reserved.iter().filter(|row| row.1.is_some()).count(), 12);
+    for ((text, _, _, _), (question, key)) in fresh.iter().zip(reserved) {
+        assert!(!question.trim().is_empty() && seen.insert(question.trim().to_lowercase()));
+        if let Some(key) = key {
+            assert!(!key.is_empty() && text.contains(&key));
+        }
+    }
+    let mut notes = std::collections::BTreeSet::new();
+    let followup: Vec<(String, Option<String>)> =
+        serde_json::from_str(include_str!("../fixtures/followup.json")).unwrap();
+    assert_eq!(followup.len(), 24);
+    assert_eq!(followup.iter().filter(|row| row.1.is_some()).count(), 12);
+    for ((text, positive, negative, expected), (question, key)) in fresh.into_iter().zip(followup) {
+        assert!(seen.insert(question.trim().to_lowercase()));
+        if let Some(key) = key {
+            assert!(!key.is_empty() && text.contains(&key));
+        }
+        assert!(!expected.trim().is_empty() && text.contains(&expected));
+        assert_eq!(text.lines().count(), 1);
+        assert!(notes.insert(text));
+        for query in [positive, negative] {
+            assert!(!query.trim().is_empty() && seen.insert(query.trim().to_lowercase()));
+        }
+    }
 }

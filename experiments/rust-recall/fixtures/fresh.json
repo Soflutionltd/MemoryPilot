@@ -1,0 +1,146 @@
+[
+  [
+    "Pour le déménagement d’Éloane, les cartons marqués d’un soleil doivent monter directement au grenier. Ceux avec une lune restent au garage.",
+    "Où déposer les caisses d’Éloane qui portent un dessin de soleil ?",
+    "Avec quelle couleur Éloane a-t-elle dessiné les soleils sur les cartons ?",
+    "au grenier"
+  ],
+  [
+    "L’atelier de gravure de Belombre fournit les plaques de cuivre. Il faut apporter son propre tablier, car les encres tachent.",
+    "Quel vêtement dois-je prendre pour la séance de gravure à Belombre ?",
+    "Qui anime la séance de gravure à Belombre ?",
+    "son propre tablier"
+  ],
+  [
+    "Depuis le 4 avril 2025, la roulotte de Marjolin vend son pain sur le parvis du théâtre. Elle a quitté la place aux Herbes.",
+    "Où aller acheter le pain de Marjolin après son déménagement du printemps 2025 ?",
+    "À quelle heure Marjolin commence-t-il à vendre le pain devant le théâtre ?",
+    "sur le parvis du théâtre"
+  ],
+  [
+    "Chez Isalune, on laisse reposer la pâte à crêpes deux heures au frais avant de la cuire.",
+    "Combien de temps Isalune garde-t-elle la préparation au froid avant de faire les crêpes ?",
+    "Quelle quantité de farine Isalune met-elle dans sa pâte à crêpes ?",
+    "deux heures"
+  ],
+  [
+    "Pour ne pas effrayer le lapin de Néloria, on installe sa caisse de voyage sous une couverture légère pendant les trajets.",
+    "Pourquoi couvre-t-on la caisse du lapin de Néloria en voiture ?",
+    "Comment s’appelle le lapin de Néloria qui voyage sous une couverture ?",
+    "Pour ne pas effrayer le lapin"
+  ],
+  [
+    "Le club de voile de Keravelin rembourse la location des gilets sur présentation du ticket de caisse. Un relevé bancaire seul ne suffit pas.",
+    "Quel justificatif le club de Keravelin accepte-t-il pour rembourser les gilets loués ?",
+    "Combien de jours le club de Keravelin met-il à rembourser la location des gilets ?",
+    "ticket de caisse"
+  ],
+  [
+    "Dans Caldrune, le journal des modifications est désormais écrit dans la même transaction que le document. Cela évite de publier une modification annulée.",
+    "Comment Caldrune empêche-t-il qu’une mise à jour abandonnée apparaisse dans le journal ?",
+    "Pendant combien de mois Caldrune conserve-t-il son journal des modifications ?",
+    "dans la même transaction que le document"
+  ],
+  [
+    "Le déploiement de Virelune s’interrompt dès que le taux d’erreur dépasse 3 % sur cinq minutes consécutives.",
+    "Au-delà de quel pourcentage d’échecs Virelune bloque-t-il la mise en ligne sur une période de cinq minutes ?",
+    "Quel canal reçoit l’alerte lorsque Virelune suspend le déploiement ?",
+    "3 %"
+  ],
+  [
+    "Les index de Miragivre sont reconstruits sur une réplique isolée. On compare ensuite les sommes de contrôle avant la bascule.",
+    "Que vérifie l’équipe de Miragivre avant de passer sur les index reconstruits ?",
+    "Quelle taille occupent les index de Miragivre sur la réplique ?",
+    "les sommes de contrôle"
+  ],
+  [
+    "Les tâches d’import de Célestide lisent le fichier par blocs de 256 Kio afin de limiter les pointes de mémoire.",
+    "Pourquoi Célestide traite-t-il les fichiers entrants par morceaux au lieu de les lire en entier ?",
+    "Combien de fichiers Célestide peut-il importer en parallèle ?",
+    "limiter les pointes de mémoire"
+  ],
+  [
+    "Le 16 août 2024, Orfeline a abandonné les notifications par interrogation périodique au profit d’un flux d’événements continu.",
+    "Quel mécanisme a remplacé les vérifications répétées d’Orfeline en août 2024 ?",
+    "À quelle fréquence Orfeline interrogeait-il le serveur avant le 16 août 2024 ?",
+    "un flux d’événements continu"
+  ],
+  [
+    "Pour Rochemiel, les dates de facturation sont enregistrées en temps universel. Le fuseau du lecteur ne sert qu’à l’affichage.",
+    "Quel repère horaire Rochemiel utilise-t-il pour conserver les dates des factures ?",
+    "Quel format de date Rochemiel affiche-t-il sur les factures imprimées ?",
+    "temps universel"
+  ],
+  [
+    "At Brindleford, the pottery class moved from Tuesday evenings to Saturday mornings because the kiln is unavailable after dark.",
+    "When should I attend the Brindleford ceramics class under the new schedule?",
+    "How many students can enroll in the Saturday ceramics class at Brindleford?",
+    "Saturday mornings"
+  ],
+  [
+    "Tamselle keeps a spare bicycle tube rolled inside the red tool pouch beneath her saddle.",
+    "Where should I look for Tamselle’s replacement inner tube if she gets a flat?",
+    "What wheel diameter does Tamselle’s spare inner tube fit?",
+    "inside the red tool pouch"
+  ],
+  [
+    "The Moonbarrow orchard lets visitors pick pears only after the morning dew has dried. Wet fruit bruises more easily.",
+    "Why does Moonbarrow wait for dry conditions before letting people harvest pears?",
+    "Which pear variety does Moonbarrow allow visitors to harvest?",
+    "Wet fruit bruises more easily"
+  ],
+  [
+    "For the Larkspindle choir trip, the conductor will collect everyone’s passports at the ferry terminal and hand them back on board.",
+    "Who looks after the Larkspindle singers’ passports during boarding?",
+    "Which country is the Larkspindle choir sailing to?",
+    "the conductor"
+  ],
+  [
+    "On 12 March 2025 the Alderquay book circle voted to read a collection of travel essays instead of the detective novel.",
+    "What kind of reading did Alderquay settle on at its March 2025 meeting?",
+    "Who wrote the travel essays chosen by the Alderquay book circle?",
+    "a collection of travel essays"
+  ],
+  [
+    "Fenwilla puts a wooden spoon across the top of the saucepan to keep the lid slightly open while the plum jam simmers.",
+    "What does Fenwilla use to prop up the lid while cooking plum preserves?",
+    "How much sugar does Fenwilla use for each batch of plum preserves?",
+    "a wooden spoon"
+  ],
+  [
+    "Driftcairn records an idempotency key before sending a payment request. A retry reuses that key to prevent a second charge.",
+    "How does Driftcairn avoid billing someone twice when a payment is retried?",
+    "How long does Driftcairn retain a payment’s idempotency key?",
+    "A retry reuses that key to prevent a second charge"
+  ],
+  [
+    "The Quartzmeadow build cache is partitioned by compiler version and target architecture. Sharing entries between architectures produced unusable binaries.",
+    "Which two properties determine the cache partition for a Quartzmeadow build?",
+    "What is the maximum size of the Quartzmeadow build cache?",
+    "compiler version and target architecture"
+  ],
+  [
+    "Cloudthimble stores pending exports in a temporary directory and renames the completed file atomically. Readers never see a partially written export.",
+    "How does Cloudthimble keep unfinished export files away from readers?",
+    "Which compression format does Cloudthimble use for completed exports?",
+    "renames the completed file atomically"
+  ],
+  [
+    "When a Saltwillow worker loses its lease, it stops accepting jobs immediately but allows the current job to finish.",
+    "What happens to work already in progress if a Saltwillow worker loses its lease?",
+    "How frequently does a Saltwillow worker renew its lease?",
+    "allows the current job to finish"
+  ],
+  [
+    "The Frostloom search service switched from nightly refreshes to updates every fifteen minutes on 8 February 2025.",
+    "How often were Frostloom search results refreshed before the February 2025 change?",
+    "Who approved the February 2025 change to Frostloom’s refresh schedule?",
+    "nightly"
+  ],
+  [
+    "To keep customer reports reproducible, Fablewick pins the font files used by its PDF renderer and embeds them in every generated report.",
+    "What does Fablewick do with fonts to make exported reports render consistently?",
+    "Which typeface is embedded in the reports generated by Fablewick?",
+    "pins the font files used by its PDF renderer and embeds them"
+  ]
+]
