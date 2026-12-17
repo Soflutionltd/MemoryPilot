@@ -16,3 +16,9 @@ For an external vector control, use `teacher` instead of `fixture` in a fresh di
 ## Measurement
 
 Each process emits JSON lines with startup and training times followed by two ordered passes. Compare the first ID and the top five with the expected IDs outside the engine. A top-ranked match marked as abstained is not an answered question. Count abstentions on negative questions separately. Measure peak resident memory for a fresh search process outside index construction. Record the machine load and sample sizes. This small, exact-passage-heavy dataset is for scale and regression testing, not evidence of general semantic parity.
+
+## Evidence and parallel scan
+
+The native search scans four disjoint vector ranges for large indexes and merges their local top 64 with deterministic ID tie-breaking. The original BM25 query remains separate from a lower-weight bilingual expansion. A small manually curated concept lexicon combines inflections and related terms. Ranking counts distinct concepts and checks explicit month boundaries. Literal matches still have to pass the confidence checks. Heuristics for missing quantities, times and identifiers are conservative, not proof that the returned text entails the answer. Numeric tokens are retained, so regenerate old lab fixtures and indexes in a fresh directory.
+
+Run `cargo test --locked` in this workspace for a 100,000-document integration run or set `RECALL_MILLION=1` for one million. Use an optimized test profile as configured here. The test creates a fresh temporary corpus, appends the 40 cases in regression.json to the original workload and checks both passes. Only the test harness reads the expected answers. Those cases informed vocabulary and threshold development and are regression tests, not an independent estimate of generalization. No change to production retrieval is implied.

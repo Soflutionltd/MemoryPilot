@@ -1,0 +1,80 @@
+skip many much the for how from who what did does when their where why can are these which that this with were was his her had our have has you about before after since les des dans par pour une que qui comment quand pourquoi est sur avec aux ses son leur leurs quel quelle quels quelles depuis avant après sous plus sont fait être était pas ont mais lors sans deux
+calendar calendars agenda agendas calendrier calendriers
+conflict conflicts conflit conflits divergent divergence divergences incompatible
+version versions revision revisions révision révisions
+change changes changement changements modifié modifiés modification modified
+network connection connexion connectivity réseau
+offline disconnection disconnected déconnexion
+retry retried retries retrying réessayer relancer
+duplicate duplicates duplicated repeated repetition twice repeating doublon doublons
+render rendering renders rendu rendus
+job jobs tâche tâches
+avoid avoids prevent prevents preventing éviter empêche
+failure failed error errors échec erreur erreurs
+alert alerts alertes alerte prévenir prévenu averti avertis notification notifications notify notified
+quiet silently silent silence silencieux silencieuse discrètement
+train trains
+trip trips voyage voyages
+ticket tickets passes billet billets
+paper printed papier imprimé
+phone phones smartphone smartphones device devices téléphone téléphones mobile
+battery batteries charged charge recharge batterie
+entrance admission entry entrée accès
+museum musée
+meeting meetings réunir meet met réunion réunions réunissait réunit gathering rendez
+planning planification planifier planned plan plans
+move moved moving relocated relocation déménagement
+book books livre livres lecture reading
+club clubs groupe group
+bicycle bicycles bikes bike vélo vélos
+code combination combinaison
+price cost costs tarif prix montant coût
+clock heure heures horaire horaires
+name nom prénom named
+maker manufacturer manufactured fabricant marque
+address adresse
+duration durée
+weight poids
+phone_number tél
+distance kilomètres
+salary salaire
+invoice invoices facture factures
+format formats
+document documents fichier fichiers file files
+order orders commande commandes
+departure départ partir
+platform quai
+sugar sucre sucré sucrée
+lunch déjeuner midi
+coffee café
+tea thé
+red rouge
+blue bleu bleue
+green vert verte
+night nuit
+morning matin
+evening soir
+meal repas
+served serves serve offert servi offerte proposée
+breakfast petit
+page pages
+chapter chapters chapitre chapitres
+station gare
+library bibliothèque
+march mars
+february février
+january janvier
+april avril
+may mai
+june juin
+july juillet
+august août
+september septembre
+october octobre
+november novembre
+december décembre
+city ville commune
+exact précise précis exacte
+identifier identifiant
+number numéro
+reference référence

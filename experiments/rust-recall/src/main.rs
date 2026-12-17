@@ -1,5 +1,6 @@
 //! Isolated retrieval experiment. No MemoryPilot, SQLite, ONNX or network dependency.
 mod encoder;
+mod evidence;
 #[path = "../fixture.rs"]
 mod fixture;
 use redb::{Database, ReadableDatabase, TableDefinition};
@@ -25,7 +26,7 @@ const SIZE: usize = DIM + 4;
 
 fn terms(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric())
-        .filter(|s| s.chars().count() > 1)
+        .filter(|s| s.chars().count() > 1 || s.as_bytes().first().is_some_and(u8::is_ascii_digit))
         .map(str::to_lowercase)
         .collect()
 }
@@ -110,6 +111,34 @@ fn build(dir: &Path, count: usize) -> Result<()> {
 }
 
 fn neighbors(vectors: &[u8], query: &[u8]) -> Vec<(f32, u64)> {
+    if vectors.len() < 100_000 * SIZE {
+        return scan(vectors, query);
+    }
+    let stride = (vectors.len() / SIZE).div_ceil(4) * SIZE;
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = vectors
+            .chunks(stride)
+            .enumerate()
+            .map(|(index, part)| {
+                scope.spawn(move || {
+                    let mut local = scan(part, query);
+                    for (_, id) in &mut local {
+                        *id += (index * (stride / SIZE)) as u64;
+                    }
+                    local
+                })
+            })
+            .collect();
+        let mut merged: Vec<_> = workers
+            .into_iter()
+            .flat_map(|task| task.join().expect("scoped vector scan failed"))
+            .collect();
+        merged.sort_unstable_by(order);
+        merged.truncate(64);
+        merged
+    })
+}
+fn scan(vectors: &[u8], query: &[u8]) -> Vec<(f32, u64)> {
     let mut best = Vec::with_capacity(128);
     let mut floor = f32::NEG_INFINITY;
     let qscale = scale(query);
@@ -168,20 +197,29 @@ fn period(query: &[String], body: &[String]) -> f32 {
     let Some(cutoff) = month(query) else {
         return 1.0;
     };
-    let before = query
-        .iter()
-        .any(|token| matches!(token.as_str(), "before" | "avant"));
-    if !before
-        && !query
-            .iter()
-            .any(|token| matches!(token.as_str(), "since" | "depuis" | "after" | "après"))
-    {
-        return 1.0;
-    }
-    match month(body) {
-        None => 0.7,
-        Some(date) if (date < cutoff) == before => 1.5,
-        _ => 0.1,
+    let Some(date) = month(body) else {
+        return 0.0;
+    };
+    let has = |choices: &[&str]| query.iter().any(|token| choices.contains(&token.as_str()));
+    let valid = if has(&["before", "avant"]) {
+        date < cutoff
+    } else if has(&["since", "depuis"]) {
+        date >= cutoff
+    } else if has(&["after", "après"]) {
+        // A named transition can occur within the boundary month.
+        date > cutoff
+            || (date == cutoff
+                && has(&["move", "déménagement"])
+                && body
+                    .iter()
+                    .any(|w| matches!(w.as_str(), "moved" | "move" | "déménagement")))
+    } else {
+        return if date == cutoff { 1.0 } else { 0.0 };
+    };
+    if valid {
+        1.5
+    } else {
+        0.0
     }
 }
 
@@ -228,6 +266,24 @@ impl Engine {
             let id = col.first(address.doc_id).ok_or("missing id")?;
             fusion.insert(id, 1.0 / (60 + rank) as f32);
         }
+        let evidence = evidence::Evidence::new(&tokens);
+        let expanded = evidence.expansion();
+        if !expanded.is_empty() {
+            let synonyms = self.parser.parse_query(&expanded)?;
+            for (rank, (_, address)) in searcher
+                .search(&synonyms, &TopDocs::with_limit(64).order_by_score())?
+                .iter()
+                .enumerate()
+            {
+                let id = searcher
+                    .segment_reader(address.segment_ord)
+                    .fast_fields()
+                    .u64("key")?
+                    .first(address.doc_id)
+                    .ok_or("missing id")?;
+                *fusion.entry(id).or_default() += 0.5 / (60 + rank) as f32;
+            }
+        }
         let dense = neighbors(&self.vectors, vector);
         for (rank, (_, id)) in dense.iter().enumerate() {
             *fusion.entry(*id).or_default() += 1.0 / (60 + rank) as f32;
@@ -239,6 +295,7 @@ impl Engine {
             .filter(|term| term.chars().count() >= 3)
             .collect();
         let normalized = query.to_lowercase();
+
         let mut ranked = Vec::new();
         for (id, score) in fusion {
             let row = docs.get(id)?.ok_or("missing document")?;
@@ -247,12 +304,19 @@ impl Engine {
             let coverage = unique.iter().filter(|word| words.contains(word)).count() as f32
                 / unique.len().max(1) as f32;
             let literal = body.to_lowercase().contains(&normalized);
-            let priority = score * (1.0 + coverage) * period(&tokens, &words)
-                + if literal { 1.0 } else { 0.0 };
-            ranked.push((priority, id, coverage, literal));
+            let temporal = period(&tokens, &words);
+            if temporal < 1.0 {
+                continue;
+            }
+            let (support, confident) = evidence.score(&words, temporal);
+            let priority =
+                support + score * (1.0 + coverage) * temporal + if literal { 1000.0 } else { 0.0 };
+            ranked.push((priority, id, confident));
         }
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-        let abstain = ranked.first().is_none_or(|lead| !lead.3 && lead.2 < 0.25);
+        let abstain = ranked.first().is_none_or(|lead| {
+            !lead.2 || ranked.get(1).is_some_and(|next| lead.0 - next.0 < 0.001)
+        });
         Ok((
             ranked.into_iter().take(5).map(|row| row.1).collect(),
             abstain,
@@ -341,6 +405,23 @@ mod tests {
             *value = (-(*value as i8)) as u8;
         }
         assert!(neighbors(&inverse, &sample)[0].0 < 0.0);
+    }
+    #[test]
+    fn parallel_matches_serial_across_uneven_shards() {
+        let query = encode("restoring network service");
+        let mut vectors = encode("restoring").repeat(100003);
+        for id in [0, 25001, 50002, 75003, 100002] {
+            vectors[id * SIZE..(id + 1) * SIZE].copy_from_slice(&query);
+        }
+        assert_eq!(neighbors(&vectors, &query), scan(&vectors, &query));
+    }
+    #[test]
+    fn month_boundaries_are_strict() {
+        let body = terms("January 2021");
+        assert_eq!(period(&terms("after January 2021"), &body), 0.);
+        assert_eq!(period(&terms("in December 2021"), &body), 0.);
+        assert_eq!(period(&terms("in January 2021"), &terms("unknown")), 0.);
+        assert!(period(&terms("depuis janvier 2021"), &body) > 1.);
     }
     #[test]
     fn intervals_have_opposite_evidence() {
