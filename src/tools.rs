@@ -476,7 +476,7 @@ fn bare_tool_definitions() -> Value {
         },
         {
             "name": "delete_memory",
-            "description": "Archive one memory for 90 days. Set archive=true for routine reversible removal under local rules. Protected memories require authentication. Credentials are permanently deleted only with authentication.",
+            "description": "Archive one memory. In reversible mode all memories except credentials are archived without prompts and retained while active. Under individual rules set archive=true for routine removal, with 90 days of retention. Credentials cannot be archived.",
             "inputSchema": { "type": "object", "properties": { "id": { "type": "string" }, "archive": {"type":"boolean"} }, "required": ["id"] }
         },
         {
@@ -905,11 +905,11 @@ fn bare_tool_definitions() -> Value {
         },
         {
             "name": "change_protection",
-            "description": "Change a protection rule after local authentication. Protection changes always require authentication.",
+            "description": "Change a rule with local authentication. For reversible mode use rule=reversible and mode=allow. Use mode=ask to restore individual rules and archive expiry.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "rule": { "type": "string", "enum": ["correction","replaced","duplicate","single","handoff","rating","replace","organize","unpin","critical","bulk","purge","settings"] },
+                    "rule": { "type": "string", "enum": ["reversible","correction","replaced","duplicate","single","handoff","rating","replace","organize","unpin","critical","bulk","purge","settings"] },
                     "enabled": { "type": "boolean" },
                     "mode": { "type":"string", "enum":["allow","ask","deny"] }
                 },
@@ -918,7 +918,7 @@ fn bare_tool_definitions() -> Value {
         },
         {
             "name": "bulk_delete",
-            "description": "Delete the memories matching filters, in two calls. Without `confirm`: returns how many match and a sample, deletes nothing. With `confirm` set to that count: deletes them, each kept 90 days in the archive (restore_memory). At least one of kind, project, tag, older_than_days is required; pinned memories are never deleted.",
+            "description": "Preview matching memories first, then confirm the exact count. Reversible mode archives the matches and excludes credentials. Individual rules retain ordinary archived memories for 90 days and may permanently remove credentials with approval. At least one of kind, project, tag, older_than_days is required; pinned memories are never deleted.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1307,6 +1307,25 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value, approve: Option<f
             Ok(()) => tool_result("Moved to the archive. Recover with restore_memory."),
             Err(error) => tool_error(&error),
         };
+    }
+    // Keep the policy check and every write in one snapshot, including admin calls.
+    if matches!(name, "update_memory" | "resolve_memory" | "delete_memory" | "bulk_delete"
+        | "pin_memory" | "unpin_memory" | "archive_transcripts" | "consolidate_memories" | "supersede_outdated"
+        | "cleanup_expired" | "run_gc" | "compact_memories") {
+        let writing = match protected_action(name, args) {
+            Ok(action) => action.is_some() || name == "pin_memory",
+            Err(error) => return tool_error(error),
+        };
+        match db.reversible_only() {
+            Err(error) => return tool_error(&error),
+            Ok(true) if writing => {
+                if approve.is_none() {
+                    return tool_error("A local connection is required.");
+                }
+                return reversible_change(db, name, args);
+            }
+            _ => {}
+        }
     }
     if name == "delete_memory" {
         return handle_delete(db, args, approve);
@@ -2296,6 +2315,55 @@ fn handle_update(db: &Database, args: &Value) -> Value {
     }
 }
 
+fn reversible_change(db: &Database, name: &str, args: &Value) -> Value {
+    let outcome = db.reversible_write(|| {
+        let reply = match name {
+            "run_gc" | "cleanup_expired" => return Err("Permanent deletion is disabled.".into()),
+            "bulk_delete" => handle_bulk_delete(db, args),
+            "archive_transcripts" => handle_archive_transcripts(db, args),
+            "consolidate_memories" => handle_consolidate_memories(db, args),
+            "supersede_outdated" => handle_supersede(db, args),
+            "compact_memories" => handle_compact(db, args),
+            _ => {
+                let id = args["id"].as_str().ok_or("Memory ID required.")?;
+                let before = db.get_memory(id)?.ok_or("Memory not found.")?;
+                if before.kind == "credential" || args["kind"] == "credential" {
+                    return Err("Credentials are outside reversible memory edits.".into());
+                }
+                match name {
+                    "delete_memory" => {
+                        let target = db.removal_target(id)?;
+                        db.remove_checked(id, &target, "allow", false)?;
+                        tool_result("Archived. Recover with restore_memory.")
+                    }
+                    "update_memory" => {
+                        if args["content"].as_str().is_some_and(|text| text.trim().is_empty()) {
+                            return Err("Memory text cannot be empty.".into());
+                        }
+                        // Switching to a transcript would erase the existing revision ledger.
+                        if args["kind"] == "transcript" && before.kind != "transcript" {
+                            return Err("Cannot erase history by converting to a transcript.".into());
+                        }
+                        let response = handle_update(db, args);
+                        if db.get_memory(id)?.ok_or("Memory not found.")?.kind == "credential" {
+                            return Err("Credential conversion is disabled.".into());
+                        }
+                        response
+                    }
+                    "resolve_memory" => handle_resolve_memory(db, args),
+                    "pin_memory" | "unpin_memory" => handle_pin(db, args, name == "pin_memory"),
+                    _ => return Err("Unsupported reversible action.".into()),
+                }
+            }
+        };
+        if reply["isError"] == true {
+            return Err(reply["content"][0]["text"].as_str().unwrap_or("Memory change failed.").to_owned());
+        }
+        Ok(reply)
+    });
+    outcome.unwrap_or_else(|error| tool_error(&error))
+}
+
 fn handle_delete(db: &Database, args: &Value, approve: Option<fn(&str) -> bool>) -> Value {
     let Some(verify) = approve else { return tool_error("Local authentication is required."); };
     let Some(id) = args["id"].as_str() else { return tool_error("id required"); };
@@ -2976,6 +3044,8 @@ fn handle_bulk_delete(db: &Database, args: &Value) -> Value {
         };
     };
     match db.bulk_delete(kind, project, tag, older_than_days, importance_max, expected) {
+        Ok(count) if db.reversible_only() == Ok(true) =>
+            tool_result(&format!("Archived {count} memories. Recover with restore_memory.")),
         Ok(count) => tool_result(&format!(
             "Deleted {} memories. They stay 90 days in the archive (list_archived, restore_memory), credentials aside: those are gone for good.",
             count

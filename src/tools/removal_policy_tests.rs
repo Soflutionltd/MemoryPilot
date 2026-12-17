@@ -151,3 +151,84 @@ fn replacement_is_bound_to_a_live_successor_and_original_importance() {
     drop(db);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn reversible_profile_allows_edits_without_permanent_removal() {
+    let dir = std::env::temp_dir().join(format!("mp-reversible-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let db = Database::open_at(&dir.join("memory.db")).unwrap();
+    let profile = json!({"rule":"reversible","mode":"allow"});
+    assert!(crate::protection::change(&db, &profile, |_| false).is_err());
+    assert!(!db.reversible_only().unwrap());
+    crate::protection::change(&db, &profile, |_| true).unwrap();
+    let silent = |name: &str, args: &Value| {
+        guarded_call(&db, name, args, Some(|_| panic!("unexpected prompt")))
+    };
+    let add = |content: &str| {
+        let reply = silent(
+            "add_memory",
+            &json!({"content":content,"kind":"fact","importance":5,"project":"sample"}),
+        );
+        let item: Value =
+            serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap();
+        item["id"].as_str().unwrap().to_owned()
+    };
+    let id = add("The project begins on Monday.");
+    assert_ne!(silent("pin_memory", &json!({"id":id}))["isError"], true);
+    let edit = json!({"id":id,"content":"Start on Friday.","kind":"decision","importance":5,"tags":["pinned","critical"],"expires_at":null,"project":"example"});
+    assert_eq!(
+        guarded_call(&db, "update_memory", &edit, None)["isError"],
+        true
+    );
+    assert_ne!(
+        silent(
+            "memory_admin",
+            &json!({"action":"update_memory","args":edit})
+        )["isError"],
+        true
+    );
+    let revised = db.get_memory(&id).unwrap().unwrap();
+    assert_eq!(revised.content, "Start on Friday.");
+    assert_eq!(revised.project.as_deref(), Some("example"));
+    assert_eq!(revised.kind, "decision");
+    assert_ne!(
+        silent(
+            "update_memory",
+            &json!({"id":id,"content":"Start on Tuesday."})
+        )["isError"],
+        true
+    );
+    assert_eq!(
+        silent("update_memory", &json!({"id":id,"kind":"transcript"}))["isError"],
+        true
+    );
+    assert_ne!(
+        silent("resolve_memory", &json!({"id":id,"status":"verified"}))["isError"],
+        true
+    );
+    assert_ne!(silent("delete_memory", &json!({"id":id}))["isError"], true);
+    assert!(db.get_memory(&id).unwrap().is_none());
+    for name in ["cleanup_expired", "run_gc"] {
+        assert_eq!(silent(name, &json!({"dry_run":false}))["isError"], true);
+    }
+    assert!(db.restore_archived(&id).unwrap().is_some());
+    assert_ne!(silent("unpin_memory", &json!({"id":id}))["isError"], true);
+    let other = add("The gate is on the west side.");
+    assert_eq!(
+        silent("bulk_delete", &json!({"project":"sample","confirm":2}))["isError"],
+        true
+    );
+    assert_ne!(
+        silent("bulk_delete", &json!({"project":"sample","confirm":1}))["isError"],
+        true
+    );
+    assert!(db.restore_archived(&other).unwrap().is_some());
+    crate::protection::change(&db, &json!({"rule":"reversible","mode":"ask"}), |_| true).unwrap();
+    assert!(db.reversible_write(|| Ok(())).is_err());
+    assert_eq!(
+        guarded_call(&db, "update_memory", &edit, Some(|_| false))["isError"],
+        true
+    );
+    drop(db);
+    std::fs::remove_dir_all(dir).unwrap();
+}

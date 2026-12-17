@@ -12,7 +12,9 @@
 <header><strong>MemoryPilot</strong><span> / </span>Protection</header>
 <h1>Memory protection</h1>
 <p id="status" role="status">Reading protection settings…</p>
-<p>Automatic removals are recoverable for 90 days. All agents share a limit of 3 in 10 minutes and 10 in 24 hours.</p>
+<div class="row"><label for="reversible">Memory rules<small>Reversible mode allows edits and archiving, even for pinned memories. It blocks permanent deletion and keeps archives while active.</small></label>
+<select id="reversible" disabled><option value="ask">Individual rules</option><option value="allow">Reversible mode</option></select></div>
+<p id="retention">Automatic removals are recoverable for 90 days. All agents share a limit of 3 in 10 minutes and 10 in 24 hours.</p>
 <section>
 <h2>Automatic maintenance</h2>
 <div class="row"><label for="correction">Undo a recent AI mistake<small>Only unchanged additions from the last 15 minutes.</small></label>

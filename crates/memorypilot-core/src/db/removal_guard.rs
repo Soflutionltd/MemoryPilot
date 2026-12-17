@@ -18,6 +18,23 @@ impl Memory {
 }
 
 impl Database {
+    pub fn reversible_only(&self) -> Result<bool, String> {
+        match self.protection_value("reversible")?.as_deref() {
+            None | Some("ask") => Ok(false),
+            Some("allow") => Ok(true),
+            _ => Err("Invalid memory protection profile.".into()),
+        }
+    }
+
+    pub fn reversible_write<T>(&self, write: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        self.atomically(|| {
+            if !self.reversible_only()? {
+                return Err("Memory protection changed. Try again.".into());
+            }
+            write()
+        })
+    }
+
     pub fn protection_value(&self, key: &str) -> Result<Option<String>, String> {
         self.conn
             .query_row(
@@ -100,6 +117,15 @@ impl Database {
             let current = self.removal_target(id)?;
             if &current != target {
                 return Err("Memory changed. Request a new decision.".into());
+            }
+            if self.reversible_only()? {
+                if self.get_memory(id)?.ok_or("Memory not found")?.kind == "credential" {
+                    return Err("Permanent deletion is disabled.".into());
+                }
+                if !self.archive_and_delete(id, "manual_delete", current.2.as_deref())? {
+                    return Err("Memory not found".into());
+                }
+                return Ok(());
             }
             let default = if current.0 == "critical" {
                 "ask"

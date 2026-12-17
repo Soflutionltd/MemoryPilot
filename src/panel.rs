@@ -59,6 +59,7 @@ fn route(request: &mut Request, host: &str) -> (u16, &'static str, String) {
         return refused;
     }
     match (request.method(), request.url()) {
+        (&Method::Get, "/favicon.ico") => (204, "image/x-icon", String::new()),
         (&Method::Get, "/") => (
             200,
             "text/html; charset=utf-8",

@@ -103,18 +103,22 @@ impl Database {
 
     fn maintain_after_add(&self) -> Result<usize, String> {
         if super::explicit_maintenance() {
-            // Expiring a temporary credential remains mandatory. Never purge the
-            // archive or other memories as a side effect of an unrelated add.
-            let mut query = self.conn.prepare(
-                "SELECT id FROM memories WHERE kind='credential' AND julianday(expires_at) < julianday('now')"
-            ).map_err(|error| error.to_string())?;
-            let ids = query.query_map([], |row| row.get::<_, String>(0))
-                .map_err(|error| error.to_string())?
-                .collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())?;
-            drop(query);
-            return if ids.is_empty() { Ok(0) } else { self.remove_memories(&ids) };
+            return self.atomically(|| self.expire_credentials());
         }
         self.cleanup_expired()
+    }
+
+    fn expire_credentials(&self) -> Result<usize, String> {
+        // Expiring a temporary credential remains mandatory. Never purge the
+        // archive or other memories as a side effect of an unrelated add.
+        let mut query = self.conn.prepare(
+            "SELECT id FROM memories WHERE kind='credential' AND julianday(expires_at) < julianday('now')"
+        ).map_err(|error| error.to_string())?;
+        let ids = query.query_map([], |row| row.get::<_, String>(0))
+            .map_err(|error| error.to_string())?
+            .collect::<Result<Vec<_>, _>>().map_err(|error| error.to_string())?;
+        drop(query);
+        if ids.is_empty() { Ok(0) } else { self.remove_memories(&ids) }
     }
 
     fn add_memory_in(&self, explicit_id: Option<&str>, memory: &NewMemory, mode: AddMode) -> Result<(Memory, bool), String> {
@@ -180,7 +184,16 @@ impl Database {
     }
 
     pub fn delete_memory(&self, id: &str) -> Result<bool, String> {
-        self.remove_memory(id)
+        self.atomically(|| {
+            if !self.reversible_only()? {
+                return self.remove_memory(id);
+            }
+            let Some(memory) = self.get_memory(id)? else { return Ok(false); };
+            if memory.kind == "credential" {
+                return Err("Permanent deletion is disabled.".into());
+            }
+            self.archive_and_delete(id, "manual_delete", None)
+        })
     }
 
     /// Re-read the preference and the row inside the write transaction.

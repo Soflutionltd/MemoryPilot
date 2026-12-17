@@ -1,4 +1,9 @@
 const french = {
+  "Merge projects": "Fusionner des projets",
+  "Memory rules": "Règles des souvenirs",
+  "Individual rules": "Règles individuelles",
+  "Reversible mode": "Mode réversible",
+  "Reversible mode allows edits and archiving, even for pinned memories. It blocks permanent deletion and keeps archives while active.": "Le mode réversible autorise les modifications et l’archivage, même pour les souvenirs épinglés. Il bloque la suppression définitive et conserve les archives tant qu’il est actif.",
   "Memory protection": "Protection de la mémoire",
   "Reading protection settings…": "Lecture des règles de protection…",
   "Automatic maintenance": "Entretien automatique",
@@ -48,8 +53,15 @@ const statusLine = document.querySelector('#status');
 const controls = [...document.querySelectorAll('select')];
 let current;
 
+const individualRules = new Set(['replace', 'single', 'duplicate', 'replaced', 'critical', 'bulk', 'purge', 'unpin']);
 function render(settings) {
+  const reversible = settings.reversible === 'allow';
+  document.querySelector('label[for="organize"]').textContent = translate(
+    reversible ? 'Merge projects' : 'Merge or archive in bulk'
+  );
+  document.querySelector('#retention').hidden = reversible;
   for (const select of controls) {
+    select.closest('.row').style.display = reversible && individualRules.has(select.id) ? 'none' : '';
     select.value = settings[select.id];
     if (!select.value) throw new Error('Invalid setting');
   }

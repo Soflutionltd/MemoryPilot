@@ -99,6 +99,10 @@ Keep the live databases local. Before upgrading or importing archives, create an
 
 ## Local memory protection
 
+**Reversible mode (opt-in).** In the local protection panel, choose **Memory rules** and **Reversible mode**, then authenticate once. This overrides individual memory editing and archiving rules while active. Local agents can edit text, tags, project, status and importance, including pinned and critical memories. They can unpin and archive without prompting. Bulk archiving still checks the preview count. Restore originals with `restore_memory`. The usual archive retention window resumes when you return to individual rules, so old items may then be purged.
+
+The profile blocks permanent removal through the memory tools and excludes credentials from bulk archives. Temporary credentials still expire on schedule. Protection settings, secret access, Notes and project administration retain their own checks. The rules below describe individual mode.
+
 The desktop MCP enforces the same rules in direct stdio sessions and in authenticated local HTTP requests, including calls from McpHub. Ask the agent to call `protection_panel` for a loopback link valid for ten minutes. No other application is required. `memory_admin` exposes `protection_status` and `change_protection`. Every settings change needs fresh OS verification. Protected operations fail closed when verification is unavailable.
 
 - macOS uses LocalAuthentication. Windows uses Windows Hello through the desktop interop API. Linux needs a local polkit agent and the action registered by the installer. Headless sessions cannot approve changes.

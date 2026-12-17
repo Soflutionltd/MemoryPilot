@@ -77,9 +77,12 @@ impl Database {
     /// without its once-a-minute throttle). An expired credential is
     /// removed for good: a temporary secret does not outlive its date.
     pub(super) fn remove_expired(&self) -> Result<usize, String> {
+        self.atomically(|| self.remove_expired_snapshot())
+    }
+
+    fn remove_expired_snapshot(&self) -> Result<usize, String> {
+        // Copy and remove exactly the same set, even if another client updates an expiry.
         let now = Utc::now().to_rfc3339();
-        // Archived before it is removed: a stop between the two leaves the
-        // memory in both places, and the next pass finishes the move.
         self.conn
             .execute(
                 "INSERT OR REPLACE INTO memories_archive
@@ -103,6 +106,9 @@ impl Database {
         // The same path as a deletion: index entries, vectors and the
         // episodes built on these memories go with them.
         let removed = self.remove_memories(&expired)?;
+        if self.reversible_only()? {
+            return Ok(removed);
+        }
         // An original archived by compaction goes at its own expiry; what
         // the lifecycle removed is kept for the retention period.
         self.conn
@@ -431,9 +437,11 @@ impl Database {
 
         // The tag is matched whole, in the parsed list.
         let mut candidates = Vec::new();
-        let exclude_critical = !matches!(self.protection_value("critical")?.as_deref(), None | Some("ask"));
+        let reversible = self.reversible_only()?;
+        let exclude_critical = !reversible && !matches!(self.protection_value("critical")?.as_deref(), None | Some("ask"));
         for id in ids {
             let Some(memory) = self.get_memory(&id)? else { continue };
+            if reversible && memory.kind == "credential" { continue; }
             if exclude_critical && memory.requires_strict_protection() { continue; }
             if tag.is_none_or(|wanted| memory.tags.iter().any(|t| t == wanted)) {
                 candidates.push(memory);
@@ -456,7 +464,7 @@ impl Database {
         expected: usize,
     ) -> Result<usize, String> {
         self.atomically(|| {
-            if !matches!(self.protection_value("bulk")?.as_deref(), None | Some("ask")) {
+            if !self.reversible_only()? && !matches!(self.protection_value("bulk")?.as_deref(), None | Some("ask")) {
                 return Err("Bulk deletion denied by protection policy.".into());
             }
             let candidates = self.bulk_delete_candidates(kind, project, tag, older_than_days, importance_max)?;
@@ -470,6 +478,9 @@ impl Database {
             let mut deleted = 0;
             for memory in &candidates {
                 let removed = if memory.kind == "credential" {
+                    if self.reversible_only()? {
+                        return Err("Permanent deletion is disabled.".into());
+                    }
                     self.delete_memory(&memory.id)?
                 } else {
                     self.archive_and_delete(&memory.id, "bulk_delete", None)?

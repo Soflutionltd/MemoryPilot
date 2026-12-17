@@ -471,6 +471,25 @@ fn an_archived_memory_keeps_its_expiry_and_a_temporary_one_is_not_compacted() {
 /// An expired memory was removed for good, whatever its importance: nothing
 /// was left to restore. It now goes to the archive, where it stays 90 days.
 #[test]
+fn reversible_mode_preserves_archives_past_the_normal_retention_window() {
+    let path = temp_db_path("archive-retained");
+    {
+        let db = Database::open_at(&path).unwrap();
+        db.set_config("protection.reversible", "allow").unwrap();
+        let (memory, _) = db.add_memory(&crate::db::NewMemory {
+            content: "Store the original shipping schedule", kind: "fact", project: Some("example"),
+            tags: &[], source: "test", importance: 5, expires_at: None, metadata: None,
+            scope: &MemoryScope::default(),
+        }).unwrap();
+        assert!(db.delete_memory(&memory.id).unwrap());
+        db.conn.execute("UPDATE memories_archive SET archived_at='2001-01-01T00:00:00Z' WHERE id=?1", [&memory.id]).unwrap();
+        db.remove_expired().unwrap();
+        assert_eq!(db.restore_archived(&memory.id).unwrap().unwrap().content, memory.content);
+    }
+    cleanup(&path);
+}
+
+#[test]
 fn an_expired_memory_is_archived_and_can_be_restored() {
     let path = temp_db_path("expired-archived");
     {

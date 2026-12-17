@@ -447,39 +447,38 @@ impl Database {
         }
         let reembed = CONTEXT_POOR_KINDS.contains(&memory.kind.as_str());
         let now = Utc::now().to_rfc3339();
-        let transaction = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
-            .map_err(|error| format!("Move memory begin: {}", error))?;
-        transaction
-            .execute(
-                "UPDATE memories_fts SET project = ?1 WHERE rowid = (SELECT rowid FROM memories WHERE id = ?2)",
-                params![target.as_deref().unwrap_or(""), id],
-            )
-            .map_err(|error| format!("Move memory (full-text index): {}", error))?;
-        transaction
-            .execute(
-                "UPDATE memories SET project = ?1, updated_at = ?2,
-                        embedding = CASE WHEN ?3 THEN NULL ELSE embedding END
-                 WHERE id = ?4",
-                params![target, now, reembed, id],
-            )
-            .map_err(|error| format!("Move memory: {}", error))?;
-        transaction
-            .execute(
-                "DELETE FROM memory_entities WHERE memory_id = ?1 AND entity_kind = 'project'",
-                params![id],
-            )
-            .map_err(|error| format!("Move memory (entities): {}", error))?;
-        if let Some(name) = target.as_deref() {
-            transaction
+        // A combined edit and move can already be inside the protection savepoint.
+        self.atomically(|| {
+            self.conn
                 .execute(
-                    "INSERT INTO memory_entities (memory_id, entity_kind, entity_value) VALUES (?1, 'project', ?2)",
-                    params![id, name],
+                    "UPDATE memories_fts SET project = ?1 WHERE rowid = (SELECT rowid FROM memories WHERE id = ?2)",
+                    params![target.as_deref().unwrap_or(""), id],
+                )
+                .map_err(|error| format!("Move memory (full-text index): {}", error))?;
+            self.conn
+                .execute(
+                    "UPDATE memories SET project = ?1, updated_at = ?2,
+                            embedding = CASE WHEN ?3 THEN NULL ELSE embedding END
+                     WHERE id = ?4",
+                    params![target, now, reembed, id],
+                )
+                .map_err(|error| format!("Move memory: {}", error))?;
+            self.conn
+                .execute(
+                    "DELETE FROM memory_entities WHERE memory_id = ?1 AND entity_kind = 'project'",
+                    params![id],
                 )
                 .map_err(|error| format!("Move memory (entities): {}", error))?;
-        }
-        transaction
-            .commit()
-            .map_err(|error| format!("Move memory commit: {}", error))?;
+            if let Some(name) = target.as_deref() {
+                self.conn
+                    .execute(
+                        "INSERT INTO memory_entities (memory_id, entity_kind, entity_value) VALUES (?1, 'project', ?2)",
+                        params![id, name],
+                    )
+                    .map_err(|error| format!("Move memory (entities): {}", error))?;
+            }
+            Ok(())
+        })?;
         memory.project = target;
         memory.updated_at = now;
         if memory.kind != "credential" {

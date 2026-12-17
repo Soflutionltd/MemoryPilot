@@ -10,6 +10,7 @@ const RULES: [(&str, &str); 3] = [
 ];
 
 const MODES: &[(&str, &str, &str)] = &[
+    ("reversible", "Allow memory edits and archiving, block permanent deletion", "ask"),
     ("correction", "Undo a recent AI mistake", "allow"),
     ("replaced", "Archive a replaced memory", "allow"),
     ("duplicate", "Archive an exact duplicate", "allow"),
@@ -128,6 +129,9 @@ pub fn change(db: &Database, args: &Value, approve: fn(&str) -> bool) -> Result<
     let Some(&(rule, label, _)) = MODES.iter().find(|entry| args["rule"] == entry.0) else {
         return Err("Unknown protection rule".into());
     };
+    if rule == "reversible" && !matches!(args["mode"].as_str(), Some("allow" | "ask")) {
+        return Err("Choose reversible edits or individual rules.".into());
+    }
     let legacy = RULES.iter().any(|entry| entry.0 == rule);
     let desired = match (args.get("mode"), args.get("enabled")) {
         (Some(Value::String(value)), None)
@@ -147,12 +151,12 @@ pub fn change(db: &Database, args: &Value, approve: fn(&str) -> bool) -> Result<
     if mandatory(rule) && desired == "allow" {
         return Err("Authentication is mandatory.".into());
     }
-    if !approve(&format!(
-        "MemoryPilot: {} · {} · {}",
-        local("Change a protection rule"),
-        local(label),
-        local(desired)
-    )) {
+    let reason = match (rule, desired) {
+        ("reversible", "ask") => local("Return to individual rules and resume archive expiry").to_owned(),
+        ("reversible", "allow") => local(label).to_owned(),
+        _ => format!("{} · {}", local(label), local(desired)),
+    };
+    if !approve(&format!("MemoryPilot: {} · {}", local("Change a protection rule"), reason)) {
         return Err("Protection unchanged. Local system authentication is required.".into());
     }
     let stored = match (legacy, desired) {

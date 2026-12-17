@@ -60,6 +60,8 @@ pub(crate) fn local(text: &str) -> &str {
         "Archive one ordinary memory" => "Archiver un souvenir ordinaire",
         "Publish a task handoff" => "Publier une passation entre agents",
         "Rate a memory" => "Évaluer un souvenir",
+        "Allow memory edits and archiving, block permanent deletion" => "Autoriser les modifications et l’archivage, bloquer la suppression définitive",
+        "Return to individual rules and resume archive expiry" => "Revenir aux règles individuelles et rétablir l’expiration des archives",
         "Replace a memory" => "Remplacer un souvenir",
         "Merge or archive in bulk" => "Fusionner ou archiver en masse",
         "Delete a protected memory" => "Supprimer un souvenir protégé",

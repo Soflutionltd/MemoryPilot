@@ -974,7 +974,7 @@ impl Database {
                 continue;
             }
             if apply {
-                let _ = self.delete_memory(id);
+                self.delete_memory(id)?;
             }
             removed += 1;
         }
