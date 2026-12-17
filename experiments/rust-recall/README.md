@@ -57,8 +57,11 @@ Only the fixture generator reads the labels. Compare both passes separately
 with the expected IDs and count abstentions as zero. Never serve a diagnostic
 top ID when abstain is true.
 
-The ranked mode keeps the leading candidate and diversifies the shortlist
-using repeated similarity scores as an approximate redundancy signal.
+The ranked mode expands the dense window to 512 candidates. It counts
+shared four-word spans within the candidate pool and limits repetition in
+the four pairs presented for scoring. Tied vector scores no longer imply
+equivalent texts. Attribute checks are bilingual heuristics with limited
+vocabularies. They cannot establish entailment or verify a generated answer.
 Four pairs at most are evaluated in parallel by a fixed 22-layer encoder
 with a 512-token pair limit. Long inputs may lose evidence. Logits are
 not calibrated probabilities. The experiment also changes the candidate
@@ -70,6 +73,50 @@ French or ISO day form. Early and late mean days 1 to 10 and 21 to month
 end respectively. Before and after exclude the boundary, since includes it.
 This is event filtering, not reconstruction of a version history. Ambiguous
 language, multiple events, missing attributes and paraphrases can still
-cause false answers or abstentions. Repeated topic vectors in the synthetic
-benchmark amplify the redundancy signal. Evaluate independently encoded
+cause false answers or abstentions. Repeated clauses in a synthetic benchmark can amplify the redundancy signal. Evaluate independently encoded
 documents before drawing conclusions about real recall.
+
+## Distinct-vector stress test
+
+Use an empty local scratch directory and the two control executables described
+above. Keep all generated inputs and indexes outside the checkout.
+
+1. Run `scenarios suite` to prepare 168 regression cases, then
+   `rust-recall-lab documents` to encode the 136 base documents.
+2. Run `scenarios parts`. In each generated `part-*` directory run
+   `rust-recall-lab documents` with the same absolute local model path.
+   This encodes 2,776 fields including dates, speakers, labels and follow-ups.
+3. Back in the scratch directory run `scenarios distinct` instead of
+   `scenarios generate`. The two modes share the deterministic text generator.
+   The distinct mode composes each document from the fields actually present
+   in that text. It preserves the relative topic weights and adds the speaker
+   (0.22), date (0.24), label (0.15) and follow-up (0.20) when present.
+   Each sum is normalized and quantized to 768 signed bytes plus a scale.
+   Generation fails on any repeated direction, checked with SHA-256 over
+   the 768 bytes alone. No document IDs, random jitter or labels enter the
+   vector. These are one million distinct vectors from reusable segments,
+   not one million independent transformer passes over complete documents.
+4. Run `rust-recall-lab neural-build 1000000` once. Run the neural and ranked
+   lanes sequentially on that same index. For a direct comparison, use
+   the ranked executable from commit 27944b9 on this index as well.
+5. Run `scenarios combined` in a fresh scratch directory to combine the
+   168 development cases with two subsequent evaluation rounds (40 cases
+   from `holdout` and 24 from `sealed`). Use the same synthetic index.
+   These questions were available before the final fixes. Treat this
+   entire set as a regression suite.
+6. Run `scenarios independent` in a fresh directory for the final 30
+   questions, written separately and revealed after freezing retrieval.
+   The topics and source passages are familiar. All cases are now public.
+   Future blind evaluations must use new questions.
+
+Compare abstention and the first returned ID separately. Report coverage,
+correct refusals and false positives alongside precision. Report both passes,
+startup and process peak resident memory. Never include these synthetic
+measurements in production quality guarantees.
+
+For the million-document workloads, build the separate `score` example.
+In the workload directory, pipe the complete two-pass search log to its
+standard input. It checks row order, completion and agreement between passes,
+counts each question once for quality, and uses both passes for latency.
+A run with no answers has undefined precision. Recheck one-based miss indices
+against the workload. Keep answer keys out of the retrieval process.
