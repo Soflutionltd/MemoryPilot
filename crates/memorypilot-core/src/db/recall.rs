@@ -519,9 +519,12 @@ impl Database {
         // Task-specific results take precedence over generic critical notes.
         let mut hint_results: Vec<SearchResult> = if let Some(h) = hints {
             if !h.trim().is_empty() {
-                crate::reranking::with_forced_rerank(|| self.search(h, 10, proj_ref, None, None, None))
-                    .unwrap_or_default()
-                    .into_iter()
+                let (hits, verdict) = crate::reranking::with_forced_rerank(|| {
+                    self.search_at(Utc::now(), h, 10, proj_ref, None, None, None)
+                })?;
+                let historical = crate::temporal::is_enabled() && crate::temporal::boundary::Boundary::parse(h).is_some();
+                hits.into_iter()
+                    .filter(|_| !historical || !verdict.abstain)
                     .filter(|hit| ordinary(&hit.memory) && fits(&hit.memory))
                     .collect()
             } else {

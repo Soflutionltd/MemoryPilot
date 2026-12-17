@@ -1195,3 +1195,37 @@ fn maintenance_reports_failing_rows_instead_of_skipping_them() {
     }
     cleanup(&path);
 }
+
+#[test]
+fn historical_retrieval_handles_late_entry_and_missing_vectors() {
+    let path = temp_db_path("historical-retrieval");
+    {
+        let _offline = crate::embedding::outage::start();
+        let db = Database::open_at(&path).unwrap();
+        let facts = [
+            "En février 2025 le rendez-vous du club de lecture était le mercredi.",
+            "Depuis avril 2025, le club de lecture se retrouve le vendredi.",
+            "In March 2024 the team met in the east atrium for planning.",
+            "In August 2024 the team moved planning meetings to the west terrace.",
+        ];
+        for fact in facts.iter().rev() {
+            add(&db, fact, "fact", "garden");
+        }
+        add(&db, "In February 2024 planning was in another project.", "fact", "other");
+        for (index, query) in [
+            "Quel jour le club de lecture se réunissait-il avant avril 2025 ?",
+            "Quel jour le club de lecture se réunit-il depuis avril 2025 ?",
+            "Where did planning meetings take place before August 2024?",
+            "Where did planning meetings take place after the August 2024 move?",
+        ].iter().enumerate() {
+            let (hits, verdict) = crate::reranking::without_cross_rerank(||
+                db.search_at(chrono::Utc::now(), query, 1, Some("garden"), None, None, None)
+            ).unwrap();
+            assert_eq!(hits.first().map(|hit|hit.memory.content.as_str()),Some(facts[index]),"{query}");
+            assert!(verdict.abstain && verdict.degraded.is_some());
+        }
+        let (_, missing) = db.search_at(chrono::Utc::now(), "planning before March 2020", 1, Some("garden"), None, None, None).unwrap();
+        assert!(missing.abstain);
+    }
+    cleanup(&path);
+}

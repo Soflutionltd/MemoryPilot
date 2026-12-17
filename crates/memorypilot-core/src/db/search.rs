@@ -282,7 +282,12 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
         None
     };
 
-    let fts_variants = crate::fts::fts5_query_variants(query);
+    use crate::temporal::boundary::{Boundary, Evidence};
+    let boundary = crate::temporal::is_enabled().then(|| Boundary::parse(query)).flatten();
+    let mut fts_variants = crate::fts::fts5_query_variants(query);
+    if let Some(subject) = boundary.as_ref().and_then(Boundary::subject_fts) {
+        fts_variants.push((subject, "fts_historical_subject"));
+    }
     if fts_variants.is_empty() {
         return Ok((Vec::new(), SearchConfidence::none()));
     }
@@ -349,7 +354,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
 
     for (variant_index, (fts_query, source)) in fts_variants.iter().enumerate() {
         let limit_rows = if variant_index == 0 { 150 } else { 75 };
-        let return_err_on_failure = variant_index == 0;
+        let return_err_on_failure = variant_index == 0 || *source == "fts_historical_subject";
         run_fts_variant(
             fts_query,
             source,
@@ -480,6 +485,25 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     // cleanup (a write, the GC) and is only left out here.
     all_memories.retain(|_, memory| !memories::is_expired(memory, now));
 
+    // Resolve explicit boundaries before the small finalist pool is cut.
+    // Unknown dates are context only, never proof of a historical answer.
+    let mut dated = std::collections::HashSet::new();
+    if let Some(bound) = &boundary {
+        all_memories.retain(|id, memory| {
+            if supersede::is_superseded(&memory.tags) {
+                return false;
+            }
+            match bound.evidence(&memory.content) {
+                Evidence::Supported => {
+                    dated.insert(id.clone());
+                    true
+                }
+                Evidence::Unknown => true,
+                Evidence::Outside => false,
+            }
+        });
+    }
+
     // 3. RRF Fusion
     let mut rrf_scores: Vec<(String, f64)> = Vec::new();
 
@@ -494,7 +518,7 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     // dates attached to the candidates once and let the window
     // factor re-weight them. `None` for non-temporal queries.
     let today = now.date_naive();
-    let query_window = if crate::temporal::is_enabled() {
+    let query_window = if boundary.is_none() && crate::temporal::is_enabled() {
         crate::temporal::parse_query_window(query, today)
     } else {
         None
@@ -643,6 +667,9 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
             .then_with(|| a.0.cmp(&b.0))
     });
 
+    if !dated.is_empty() {
+        rrf_scores.sort_by_key(|(id, _)| !dated.contains(id));
+    }
     let mut results: Vec<SearchResult> = Vec::new();
     // Session fusion needs a wider pool so it has something to
     // promote. MMR does *not* widen this pool: the graph, cluster and
@@ -722,6 +749,9 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
             // If it's not already in results, fetch it and add it
             if !results.iter().any(|r| r.memory.id == rel_id) {
                 if let Ok(Some(mem)) = store.fetch_memory(&rel_id) {
+                    if boundary.as_ref().is_some_and(|bound| bound.evidence(&mem.content) != Evidence::Supported) {
+                        continue;
+                    }
                     // A neighbour is held to the filters of the search, as
                     // the lexical and vector lanes are: a link may cross
                     // projects and kinds, the answer to a filtered search may not.
@@ -846,6 +876,16 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
     // An expired one may still come in through the graph lane.
     results.retain(|r| !supersede::is_superseded(&r.memory.tags) && !memories::is_expired(&r.memory, now));
 
+    // Retain ambiguous passages as context. Never transfer the cross-encoder
+    // confidence of a displaced hit to the dated source.
+    let mut cross_score = cross_score;
+    if !dated.is_empty() {
+        if results.first().is_some_and(|hit| !dated.contains(&hit.memory.id)) {
+            cross_score = None;
+        }
+        results.sort_by_key(|hit| !dated.contains(&hit.memory.id));
+    }
+
     // Finalist vectors: one small IN query (≤ ~34 ids). They feed the
     // MMR redundancy term and the confidence cosine.
     let finalist_ids: Vec<&String> = results.iter().map(|r| &r.memory.id).collect();
@@ -877,13 +917,20 @@ pub fn hybrid_search<S: MemoryStore + RecallStore + ?Sized>(
 
     results = final_order(query, results, &finalist_vectors, limit, wide);
 
-    let confidence = if query_emb.is_none() {
+    let mut confidence = if query_emb.is_none() {
         SearchConfidence::words_only(cross_score, margin)
     } else if results.is_empty() {
         SearchConfidence::none()
     } else {
         SearchConfidence::assess(top_cosine, peak, cross_score, margin)
     };
+
+    if boundary.is_some() && results.first().is_none_or(|hit| {
+        !dated.contains(&hit.memory.id) || unverified::is_unverified(&hit.memory)
+    }) {
+        confidence.abstain = true;
+        confidence.level = "none";
+    }
 
     crate::stages::note("memory ranking", fusion_start.elapsed());
     if let Some(mut t) = trace.take() {

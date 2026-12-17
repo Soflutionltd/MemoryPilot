@@ -16,6 +16,8 @@
 //! Both are deliberately conservative: a false window costs recall, a
 //! missed one only costs the boost.
 
+pub(crate) mod boundary;
+
 use chrono::{Datelike, Duration, NaiveDate, Weekday};
 
 /// `MEMORYPILOT_TEMPORAL=0` disables the query window (ablations).
