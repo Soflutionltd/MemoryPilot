@@ -286,6 +286,14 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
 }
+
+fn digest_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,11 +349,4 @@ mod tests {
         drop((active, index, restored));
         fs::remove_dir_all(dir).unwrap();
     }
-}
-
-fn digest_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }

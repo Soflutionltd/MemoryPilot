@@ -63,9 +63,7 @@ pub fn undo(db: &Database, args: &Value, approve: fn(&str) -> bool) -> Result<()
                 "MemoryPilot: {} ({id})",
                 crate::approval::local("Undo one recent addition")
             )) =>
-        {
-            ()
-        }
+        {}
         _ => return Err("Correction denied. No memory was changed.".into()),
     }
     let mut receipts = RECEIPTS.lock().map_err(|_| invalid)?;
