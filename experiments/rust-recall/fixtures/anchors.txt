@@ -1,0 +1,56 @@
+La clé de secours du cabanon est dans la boîte à graines, sous les sachets de basilic.
+For Pineglass backups the immutable retention window is forty-five days.
+Pour la poterie, Lucile utilise une terre chamottée rouge et un émail transparent.
+The Willowbank rehearsal starts at 18:40 in studio C, bring a music stand.
+Pour ouvrir les exports du logiciel Iriscope, choisir le séparateur point-virgule et UTF-8.
+Cedarwave accepts signed uploads up to 24 MiB. Larger files need multipart transfer.
+Notre adresse de livraison pour le mobilier de l’atelier Brumel est le 7 rue des Tisserands.
+The Amber Finch manuscript uses Chicago citations for historical sources.
+Pour économiser l’eau au jardin, j’ai relié la gouttière au récupérateur derrière la serre.
+Nora gets queasy on winding roads, so we always reserve the front passenger seat for her.
+Quand je voyage seul, je prends une cabine côté couloir, loin des moteurs du ferry pour mieux dormir.
+When the twins are asleep the doorbell flashes the hallway lamp instead of playing its chime.
+Le lavandin a remplacé les boules de naphtaline dans l’armoire en cèdre pour protéger les lainages.
+A folded towel under the piano pedals stops downstairs neighbours hearing the thump.
+Les colis fragiles pour Odile partent uniquement le lundi afin d’éviter un week-end en entrepôt.
+Drew stores the sourdough starter in the fridge to slow fermentation during long absences.
+En janvier 2024, les répétitions de la fanfare de Valserein avaient lieu au gymnase.
+Depuis septembre 2024, la fanfare de Valserein répète à la salle des fêtes.
+In February 2023 the Granite Hill shuttle stopped outside the old post office.
+In May 2023 the Granite Hill shuttle changed its stop to the north car park.
+Le 9 juin 2025, Aveline a réservé le salon bleu pour le séminaire de direction.
+Le 21 juin 2025, Aveline a déplacé le séminaire de direction dans le salon ocre.
+Until midwinter, the Kestrel maintenance shift started at dawn. The November 2022 rota lists 06:00.
+The Kestrel maintenance crew switched to a 10:00 start in January 2023.
+La panne du service Myrtille venait d’un verrou conservé pendant un appel réseau. Nous libérons désormais le mutex avant await.
+For Quillstream, acknowledging offsets only after the transaction commits fixed lost messages during restarts.
+Sur Églantier, les certificats doivent inclure le nom DNS interne dans les SAN pour les sondes de santé.
+On Reedbox we normalize Unicode to NFC before deriving cache keys to avoid duplicate entries for accented filenames.
+La restauration de la base Pervenche requiert d’abord le cliché complet puis les journaux dans l’ordre chronologique.
+The Ravenlock webhook signs the raw request body, not the reserialized JSON. Verify before parsing.
+Le retour arrière de Silex nécessite de remettre le drapeau lecture seule avant de rétablir l’ancien schéma.
+Harbourlight workers use exponential backoff with jitter so they do not reconnect simultaneously.
+Rectification définitive pour Soriane, le colis va au relais du port. Ignorer l’ancien relais de la gare.
+Correction for Westfell, the approved ceiling is now 8300 euros. The initial budget was rejected.
+La seule version validée de l’affiche Boréale est celle avec le fond crème. La version violette reste un essai.
+For Harlow, the tasting menu is now strictly vegan, replacing the vegetarian draft.
+Le devis du toit de la grange est accepté chez Ardoisine. Celui de la maison reste en attente.
+The Finch QA environment uses port 8451. Production is managed separately.
+C’est Maël, le violoncelliste, qui vient chercher le pupitre de Chloé. Le pianiste prend seulement les partitions.
+The blue binder with tax records belongs to Rowan. The other blue binder is for insurance.
+Le dossier des garanties du four à pizza est rangé au-dessus du congélateur.
+The photographer left a spare lens in the padded brown suitcase.
+Nous avons annulé la sortie en kayak parce que les courants étaient trop forts.
+The replacement filter for the aquarium must soak overnight before use.
+La greffe du poirier se fait avec un couteau désinfecté en fin d’hiver.
+We collect empty glass jars on Fridays for the community kitchen.
+La maquette du phare doit être transportée debout à cause des fenêtres en verre.
+The west staircase is closed while the oak handrail is being repaired.
+L’ébauche de livraison pour Soriane mentionnait un retrait au relais de la gare. Projet non confirmé.
+Westfell initial budget cap of 7500 euros submitted for approval. Draft only.
+L’affiche Boréale avec le fond violet est une piste de travail proposée hier.
+The Harlow tasting menu was originally planned as vegetarian, subject to change.
+Le chantier du toit de la maison est proposé à Tuilerie des Prés, sans validation.
+Finch production listens on port 8452 and rejects test credentials.
+Le pianiste de Chloé récupère les partitions dans le coffre de la camionnette.
+The insurance paperwork is in the second blue binder belonging to Harper.

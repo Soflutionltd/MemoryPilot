@@ -1,0 +1,322 @@
+[
+  [
+    "Où est la clé de secours du cabanon ?",
+    1
+  ],
+  [
+    "What is the immutable retention window for Pineglass backups?",
+    2
+  ],
+  [
+    "Quelle terre Lucile utilise-t-elle en poterie ?",
+    3
+  ],
+  [
+    "When does the Willowbank rehearsal start?",
+    4
+  ],
+  [
+    "Quel séparateur pour les exports Iriscope ?",
+    5
+  ],
+  [
+    "What is the signed upload limit for Cedarwave?",
+    6
+  ],
+  [
+    "Quelle est l’adresse de livraison du mobilier Brumel ?",
+    7
+  ],
+  [
+    "Which citations does the Amber Finch manuscript use?",
+    8
+  ],
+  [
+    "Comment est-ce que je récupère la pluie pour arroser mes légumes ?",
+    9
+  ],
+  [
+    "Why does Nora sit next to the driver on mountain trips?",
+    10
+  ],
+  [
+    "Comment éviter le bruit pendant mes traversées nocturnes en bateau ?",
+    11
+  ],
+  [
+    "How do I know somebody is at the door without waking the babies?",
+    12
+  ],
+  [
+    "Qu’est-ce qui éloigne les mites de mes pulls ?",
+    13
+  ],
+  [
+    "How did I reduce complaints about practising my instrument at home?",
+    14
+  ],
+  [
+    "Pourquoi attend-on le début de semaine pour expédier les objets cassants à Odile ?",
+    15
+  ],
+  [
+    "What keeps Drew’s bread culture alive while away on holiday?",
+    16
+  ],
+  [
+    "Où répétait la fanfare de Valserein avant septembre 2024 ?",
+    17
+  ],
+  [
+    "Où répète la fanfare de Valserein depuis septembre 2024 ?",
+    18
+  ],
+  [
+    "Where did the Granite Hill shuttle stop before May 2023?",
+    19
+  ],
+  [
+    "Where was the Granite Hill shuttle stop in May 2023?",
+    20
+  ],
+  [
+    "Quelle salle Aveline avait-elle réservée le 9 juin 2025 ?",
+    21
+  ],
+  [
+    "Dans quel salon Aveline a-t-elle déplacé le séminaire le 21 juin 2025 ?",
+    22
+  ],
+  [
+    "When did the Kestrel maintenance shift start in November 2022?",
+    23
+  ],
+  [
+    "What time did Kestrel maintenance begin in January 2023?",
+    24
+  ],
+  [
+    "Pourquoi Myrtille se bloquait-il lors des requêtes asynchrones ?",
+    25
+  ],
+  [
+    "How did Quillstream prevent events disappearing after a crash?",
+    26
+  ],
+  [
+    "Comment corriger l’erreur TLS des contrôles de disponibilité Églantier ?",
+    27
+  ],
+  [
+    "What fixed Reedbox cache misses with decomposed accents?",
+    28
+  ],
+  [
+    "Dans quel ordre rejouer la sauvegarde et les journaux de Pervenche ?",
+    29
+  ],
+  [
+    "Why do Ravenlock signatures fail after formatting the payload?",
+    30
+  ],
+  [
+    "Que doit-on faire avant de restaurer le schéma Silex ?",
+    31
+  ],
+  [
+    "What stops the Harbourlight reconnect storm?",
+    32
+  ],
+  [
+    "Quel point relais est finalement retenu pour Soriane ?",
+    33
+  ],
+  [
+    "What is the revised Westfell budget cap?",
+    34
+  ],
+  [
+    "Quelle couleur de fond est validée pour l’affiche Boréale ?",
+    35
+  ],
+  [
+    "What is the final dietary requirement for the Harlow tasting menu?",
+    36
+  ],
+  [
+    "Quel artisan a obtenu le chantier du toit de la grange ?",
+    37
+  ],
+  [
+    "Which port should I use for Finch QA?",
+    38
+  ],
+  [
+    "Qui récupère le pupitre de Chloé ?",
+    39
+  ],
+  [
+    "Whose tax paperwork is in the blue binder?",
+    40
+  ],
+  [
+    "Where are the warranty papers for the pizza oven kept?",
+    41
+  ],
+  [
+    "Où le photographe a-t-il laissé son objectif de rechange ?",
+    42
+  ],
+  [
+    "Why was the kayaking trip called off?",
+    43
+  ],
+  [
+    "Combien de temps faut-il tremper le nouveau filtre de l’aquarium ?",
+    44
+  ],
+  [
+    "When should we graft the pear tree?",
+    45
+  ],
+  [
+    "Quand ramasse-t-on les bocaux vides pour la cuisine solidaire ?",
+    46
+  ],
+  [
+    "Why does the lighthouse model have to travel upright?",
+    47
+  ],
+  [
+    "Quel escalier est fermé pendant les travaux de la rampe en chêne ?",
+    48
+  ],
+  [
+    "Combien coûte la terre chamottée de Lucile ?",
+    0
+  ],
+  [
+    "What is the street address of the Willowbank rehearsal studio?",
+    0
+  ],
+  [
+    "Quel est le numéro de téléphone d’Odile ?",
+    0
+  ],
+  [
+    "Who manufactured the piano pedals?",
+    0
+  ],
+  [
+    "Qui a commandé le mobilier de l’atelier Brumel ?",
+    0
+  ],
+  [
+    "Who wrote the Amber Finch manuscript?",
+    0
+  ],
+  [
+    "Où répétait la fanfare de Valserein en août 2021 ?",
+    0
+  ],
+  [
+    "What was the 2018 Westfell budget cap?",
+    0
+  ],
+  [
+    "Combien de personnes étaient au séminaire d’Aveline ?",
+    0
+  ],
+  [
+    "How many messages were lost on Quillstream?",
+    0
+  ],
+  [
+    "Quel est le mot de passe du réseau du chalet des Cormorans ?",
+    0
+  ],
+  [
+    "What is the latitude of Lake Starling?",
+    0
+  ],
+  [
+    "Dans quoi dois-je fouiller si j’ai égaré la clé habituelle de mon abri de jardin ?",
+    1
+  ],
+  [
+    "How do visitors announce themselves without waking the sleeping twins?",
+    12
+  ],
+  [
+    "Qu’est-ce qu’on a mis à la place de l’ancien antimite pour les pulls en laine ?",
+    13
+  ],
+  [
+    "What does Drew do to keep the bread culture from developing too fast while away?",
+    16
+  ],
+  [
+    "Quel était le premier lieu retenu par Aveline pour réunir la direction début juin 2025 ?",
+    21
+  ],
+  [
+    "How did Reedbox keep different spellings of the same accented file name from filling the cache twice?",
+    28
+  ],
+  [
+    "Pour Silex, quelle précaution prendre juste avant de revenir à la structure précédente de la base ?",
+    31
+  ],
+  [
+    "Whose financial paperwork is in one of the two folders of the same color?",
+    40
+  ],
+  [
+    "Which delimiter and character encoding do I need to read files exported by Iriscope?",
+    5
+  ],
+  [
+    "Pourquoi doit-on décaler aléatoirement les tentatives de reconnexion des processus Harbourlight ?",
+    32
+  ],
+  [
+    "What shade did we finally approve for the background of the Boréale poster?",
+    35
+  ],
+  [
+    "Quel régime alimentaire doit désormais respecter le menu dégustation de Harlow ?",
+    36
+  ],
+  [
+    "Why does the miniature lighthouse have to stay upright in transit?",
+    47
+  ],
+  [
+    "Quelle réparation empêche actuellement d’emprunter les marches du côté ouest ?",
+    48
+  ],
+  [
+    "Quel est le volume en litres de la cuve de récupération derrière la serre ?",
+    0
+  ],
+  [
+    "What is the monthly storage bill for the Pineglass backups?",
+    0
+  ],
+  [
+    "Quel transporteur prend en charge les envois fragiles du lundi pour Odile ?",
+    0
+  ],
+  [
+    "How often did the Granite Hill shuttle run in May 2023?",
+    0
+  ],
+  [
+    "Combien coûte la réfection de la toiture de la grange chez Ardoisine ?",
+    0
+  ],
+  [
+    "What focal length is the backup lens in the brown suitcase?",
+    0
+  ]
+]

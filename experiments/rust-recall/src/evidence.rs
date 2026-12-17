@@ -103,7 +103,18 @@ impl<'a> Evidence<'a> {
         let coverage = common as f32 / self.keys.len().max(1) as f32;
         let dated = self.date.is_some() && self.date == month(words);
         let weight = if dated && period == 1.0 { 1.6 } else { period };
+        let supported = self.permits(words) && period >= 1.0 && common >= 2 && coverage >= 0.25;
+        (weight * (common as f32 + coverage), supported)
+    }
+    pub fn permits(&self, words: &[String]) -> bool {
+        let body = concepts(words);
         let quantity = !self.count
+            || words.iter().any(|w| {
+                matches!(
+                    w.as_str(),
+                    "overnight" | "night" | "nuit" | "hour" | "heure" | "day" | "jour"
+                )
+            }) && self.keys.contains("temps")
             || words.iter().any(|word| {
                 word.parse::<u64>().is_ok()
                     || matches!(
@@ -151,14 +162,59 @@ impl<'a> Evidence<'a> {
                         && (minute.is_empty() || minute.parse::<u8>().is_ok_and(|m| m < 60))
                 })
             });
-        let supported = has_time
-            && has_identifier
-            && quantity
-            && self.required.iter().all(|key| body.contains(key))
-            && period >= 1.0
-            && common >= 2
-            && coverage >= 0.25;
-        (weight * (common as f32 + coverage), supported)
+        has_time && has_identifier && quantity && self.required.iter().all(|key| body.contains(key))
+    }
+}
+
+/// Extra safeguards for semantic matches, which can have no shared words.
+pub fn semantic_guard(query: &[String], body: &[String]) -> bool {
+    let has = |words: &[String], keys: &[&str]| words.iter().any(|w| keys.contains(&w.as_str()));
+    if month(query).is_none()
+        && query
+            .iter()
+            .any(|q| matches!(q.parse::<u16>(), Ok(1900..=2100)) && !body.contains(q))
+    {
+        return false;
+    }
+    if has(query, &["téléphone", "phone", "mobile"])
+        && has(query, &["number", "numéro"])
+        && !body
+            .iter()
+            .any(|w| w.bytes().filter(u8::is_ascii_digit).count() >= 2)
+    {
+        return false;
+    }
+    true
+}
+
+pub fn tentative_penalty(query: &[String], words: &[String]) -> f32 {
+    let tentative = [
+        "draft",
+        "provisional",
+        "tentative",
+        "brouillon",
+        "provisoire",
+        "ébauche",
+        "unconfirmed",
+    ];
+    let confirmed = [
+        "approved",
+        "confirmed",
+        "replacing",
+        "final",
+        "validé",
+        "validée",
+        "confirmé",
+        "confirmée",
+        "retenu",
+        "retenue",
+    ];
+    let has =
+        |input: &[String], keys: &[&str]| input.iter().any(|word| keys.contains(&word.as_str()));
+    if !has(query, &tentative) && has(words, &tentative) && !has(words, &confirmed) {
+        0.12
+    } else {
+        0.
     }
 }
 

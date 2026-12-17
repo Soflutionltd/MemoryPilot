@@ -1,0 +1,96 @@
+//! Exact scores for externally supplied, normalized neural vectors. Keep the
+//! score array in memory but stream the matrix in bounded independent ranges.
+use super::{scale, Result, SIZE};
+use std::{
+    fs::File,
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+    sync::Mutex,
+};
+pub struct Matrix {
+    parts: Mutex<Vec<File>>,
+    count: usize,
+}
+impl Matrix {
+    pub fn open(path: &Path, count: usize) -> Result<Self> {
+        let mut parts = Vec::new();
+        for _ in 0..4 {
+            let file = File::open(path)?;
+            if file.metadata()?.len() != (count * SIZE) as u64 {
+                return Err("Neural index size mismatch".into());
+            }
+            parts.push(file);
+        }
+        Ok(Self {
+            parts: Mutex::new(parts),
+            count,
+        })
+    }
+    pub fn scores(&self, query: &[u8]) -> Result<Vec<f32>> {
+        let mut scores = vec![0.0; self.count];
+        let files = self.parts.lock().map_err(|_| "Neural index unavailable")?;
+        let stride = self.count.div_ceil(files.len());
+        std::thread::scope(|scope| -> std::io::Result<()> {
+            let jobs: Vec<_> = scores
+                .chunks_mut(stride)
+                .zip(files.iter())
+                .enumerate()
+                .map(|(i, (segment, mut file))| {
+                    scope.spawn(move || -> std::io::Result<()> {
+                        file.seek(SeekFrom::Start((i * stride * SIZE) as u64))?;
+                        let mut buf = vec![0; SIZE * 2048];
+                        let qscale = scale(query);
+                        for block in segment.chunks_mut(2048) {
+                            let input = &mut buf[..block.len() * SIZE];
+                            file.read_exact(input)?;
+                            for (out, row) in block.iter_mut().zip(input.as_chunks::<SIZE>().0) {
+                                let dot: i32 = row[4..]
+                                    .iter()
+                                    .zip(&query[4..])
+                                    .map(|(&a, &b)| a as i8 as i32 * b as i8 as i32)
+                                    .sum();
+                                *out = dot as f32 * scale(row) * qscale;
+                            }
+                        }
+                        Ok(())
+                    })
+                })
+                .collect();
+            for job in jobs {
+                job.join().expect("scoped neural scan failed")?;
+            }
+            Ok(())
+        })?;
+        if scores.iter().any(|v| !v.is_finite()) {
+            return Err("Invalid neural scores".into());
+        }
+        Ok(scores)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_streaming_across_boundaries() {
+        let path = std::env::temp_dir().join(format!("recall-matrix-{}", std::process::id()));
+        let mut row = [0; SIZE];
+        row[..4].copy_from_slice(&0.5f32.to_le_bytes());
+        row[4] = 2;
+        let mut bytes = row.repeat(8211);
+        for id in [0, 2048, 4106, 8210] {
+            bytes[id * SIZE + 4] = (-2i8) as u8;
+        }
+        use std::io::Write;
+        File::create_new(&path).unwrap().write_all(&bytes).unwrap();
+        assert!(Matrix::open(&path, 10).is_err());
+        let index = Matrix::open(&path, 8211).unwrap();
+        let scores = index.scores(&row).unwrap();
+        assert_eq!(scores, index.scores(&row).unwrap());
+        assert_eq!(scores.iter().filter(|v| **v == -1.).count(), 4);
+        assert_eq!(scores[8210], -1.);
+        assert_eq!(scores[4105], 1.);
+        drop(index);
+        std::fs::remove_file(path).unwrap();
+    }
+}

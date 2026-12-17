@@ -1,8 +1,12 @@
-//! Isolated retrieval experiment. No MemoryPilot, SQLite, ONNX or network dependency.
+//! Isolated retrieval experiment. No MemoryPilot, SQLite, ONNX Runtime or network dependency.
+mod bpe;
+mod calendar;
 mod encoder;
 mod evidence;
 #[path = "../fixture.rs"]
 mod fixture;
+mod neural;
+mod semantic;
 mod sparse;
 use redb::{Database, ReadableDatabase, TableDefinition};
 use serde_json::json;
@@ -238,6 +242,7 @@ fn period(query: &[String], body: &[String]) -> f32 {
 
 enum Vectors {
     Dense(Vec<u8>),
+    Neural(semantic::Matrix),
     Sparse(sparse::Sparse, usize),
 }
 struct Engine {
@@ -255,7 +260,12 @@ impl Engine {
         let reader = index.reader()?;
         let parser = QueryParser::for_index(&index, vec![index.schema().get_field("body")?]);
         let db = Database::open(dir.join("texts.redb"))?;
-        let vectors = if mode == "native" {
+        let vectors = if mode == "neural" {
+            if fs::read_to_string(dir.join("neural"))? != "jina-v5-nano-int8" {
+                return Err("Wrong embedding space".into());
+            }
+            Vectors::Neural(semantic::Matrix::open(&dir.join("shared.bin"), count)?)
+        } else if mode == "native" {
             Vectors::Sparse(
                 sparse::Sparse::parse(fs::read(dir.join("native.sparse"))?, count)?,
                 count,
@@ -294,6 +304,29 @@ impl Engine {
             let id = col.first(address.doc_id).ok_or("missing id")?;
             fusion.insert(id, 1.0 / (60 + rank) as f32);
         }
+        let day = if matches!(self.vectors, Vectors::Neural(_)) {
+            calendar::exact_day(query, &tokens)
+        } else {
+            None
+        };
+        if let Some(date) = day {
+            let constrained = self
+                .parser
+                .parse_query(&format!(r#"+"{date}" ({})"#, tokens.join(" ")))?;
+            for (rank, (_, address)) in searcher
+                .search(&constrained, &TopDocs::with_limit(64).order_by_score())?
+                .iter()
+                .enumerate()
+            {
+                let id = searcher
+                    .segment_reader(address.segment_ord)
+                    .fast_fields()
+                    .u64("key")?
+                    .first(address.doc_id)
+                    .ok_or("missing id")?;
+                *fusion.entry(id).or_default() += 1. / (60 + rank) as f32;
+            }
+        }
         let evidence = evidence::Evidence::new(&tokens);
         let expanded = evidence.expansion();
         if !expanded.is_empty() {
@@ -312,8 +345,15 @@ impl Engine {
                 *fusion.entry(id).or_default() += 0.5 / (60 + rank) as f32;
             }
         }
+        let mut neural_scores = None;
         let dense = match &self.vectors {
             Vectors::Dense(bytes) => neighbors(bytes, vector),
+            Vectors::Neural(matrix) => {
+                let scores = matrix.scores(vector)?;
+                let best = best_scores(scores.iter().copied());
+                neural_scores = Some(scores);
+                best
+            }
             Vectors::Sparse(index, count) => parallel(*count, |start, end| {
                 best_scores((start..end).map(|i| index.similarity(i, vector)))
             }),
@@ -333,6 +373,9 @@ impl Engine {
         for (id, score) in fusion {
             let row = docs.get(id)?.ok_or("missing document")?;
             let body = row.value();
+            if day.is_some_and(|date| !body.contains(date)) {
+                continue;
+            }
             let words = terms(body);
             let coverage = unique.iter().filter(|word| words.contains(word)).count() as f32
                 / unique.len().max(1) as f32;
@@ -344,6 +387,25 @@ impl Engine {
             let (support, confident) = evidence.score(&words, temporal);
             let priority =
                 support + score * (1.0 + coverage) * temporal + if literal { 1000.0 } else { 0.0 };
+            let (priority, confident) = if let Some(scores) = &neural_scores {
+                let similarity = scores[id as usize - 1];
+                let score = similarity
+                    + if day.is_some() {
+                        0.15 * support
+                    } else {
+                        0.035 * support.min(6.)
+                    }
+                    + score
+                    - evidence::tentative_penalty(&tokens, &words)
+                    + if literal { 1. } else { 0. };
+                (
+                    score,
+                    evidence::semantic_guard(&tokens, &words)
+                        && (confident || (similarity >= 0.38 && evidence.permits(&words))),
+                )
+            } else {
+                (priority, confident)
+            };
             ranked.push((priority, id, confident));
         }
         ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -360,7 +422,10 @@ fn run() -> Result<()> {
     let mut args = std::env::args().skip(1);
     let mode = args
         .next()
-        .ok_or("expected fixture, teacher, build, native, trained or shared")?;
+        .ok_or("expected documents, fixture, teacher, build, neural-build, native, trained, shared or neural")?;
+    if mode == "documents" {
+        return neural::documents();
+    }
     let count = args.next().ok_or("missing corpus size")?.parse::<usize>()?;
     if !matches!(count, 100000 | 1000000) {
         return Err("unsupported corpus size".into());
@@ -370,10 +435,16 @@ fn run() -> Result<()> {
     }
     let path = format!("lab-{count}");
     let dir = Path::new(&path);
+    if mode == "neural-build" {
+        neural::check_header()?;
+        build(dir, count)?;
+        fs::write(dir.join("neural"), "jina-v5-nano-int8")?;
+        return Ok(());
+    }
     if mode == "build" {
         return build(dir, count);
     }
-    if !matches!(mode.as_str(), "native" | "trained" | "shared") {
+    if !matches!(mode.as_str(), "native" | "trained" | "shared" | "neural") {
         return Err("unknown mode".into());
     }
     // Fit before reading even the first query. Account for fitting separately.
@@ -397,6 +468,11 @@ fn run() -> Result<()> {
         return Err("invalid query vectors".into());
     }
     let start = Instant::now();
+    let neural = if mode == "neural" {
+        Some(neural::local()?)
+    } else {
+        None
+    };
     let engine = Engine::open(dir, if model.is_some() { "shared" } else { &mode }, count)?;
     println!(
         "{}",
@@ -405,9 +481,12 @@ fn run() -> Result<()> {
     for pass in 0..2 {
         for (index, query) in queries.iter().enumerate() {
             let start = Instant::now();
-            let vector = match &encoded {
-                Some(bytes) => bytes[index * SIZE..(index + 1) * SIZE].try_into()?,
-                None => model
+            let vector = match (&encoded, &neural) {
+                (_, Some(network)) => {
+                    neural::quantize(&network.encode(&format!("Query: {query}"))?)?
+                }
+                (Some(bytes), None) => bytes[index * SIZE..(index + 1) * SIZE].try_into()?,
+                (None, None) => model
                     .as_ref()
                     .map_or_else(|| encode(query), |encoder| encoder.encode(query)),
             };

@@ -1,0 +1,80 @@
+La répétition de jazz a été décalée au mercredi pour libérer la grande salle.
+Les gouttières ont besoin d’un nettoyage avant les fortes pluies.
+La comptable attend le devis signé pour clôturer le trimestre.
+Le déploiement des correctifs a été reporté après une alerte réseau.
+On a doublé la durée de conservation des journaux de diagnostic.
+Le pilote de sauvegarde chiffrée exige une vérification manuelle de la restauration.
+Les tests asynchrones révèlent un blocage intermittent dans le chargement du cache.
+Le nouveau locataire doit récupérer le badge et deux clés de secours.
+La livraison des classeurs est suspendue faute d’adresse complète.
+Les horaires du bus changent pour les vacances scolaires.
+Le concert de fin d’année aura lieu dans la cour de l’école.
+Le médecin a déplacé le rendez-vous de contrôle au lendemain.
+La réservation du gîte familial inclut le linge et le petit déjeuner.
+Le potager partagé manque de compost et de paillage pour les tomates.
+La facture du plombier doit être rapprochée du relevé bancaire.
+J’ai laissé mon sac de randonnée au vestiaire près de la sortie.
+Le dossier de candidature a été refusé pour absence de justificatif.
+Le festival recherche des bénévoles pour le montage des stands.
+L’abonnement au journal sera renouvelé uniquement en version numérique.
+La nouvelle affiche du spectacle doit être relue avant l’impression.
+On désactive les notifications pendant les prises de son.
+Le four chauffe mal depuis le dernier remplacement de la résistance.
+Je préfère une place près de la fenêtre pour les trajets de jour.
+Le chien ne mange plus les croquettes habituelles depuis le voyage.
+Le chantier du garage est bloqué par une fuite dans les canalisations.
+Le contrat de maintenance des panneaux solaires arrive à échéance.
+La formation aux premiers secours se termine par un exercice pratique.
+Les billets pour la visite guidée seront disponibles à l’accueil.
+Le vélo électrique doit passer à l’atelier pour le réglage des freins.
+La médiathèque propose un atelier de reliure pour les adolescents.
+Les présentations de la réunion ont été archivées avec les comptes rendus.
+Un nouvel export CSV contient des lignes en double après synchronisation.
+Le stock de pièces de rechange est rangé sur la mezzanine.
+Le responsable du bowling doit confirmer la taille des équipes.
+Une erreur de fuseau horaire décale les rappels sur les appareils mobiles.
+Le parcours de la course traverse le bois et longe le canal.
+Le fichier audio est saturé à cause du gain du micro.
+La boutique accepte les retours uniquement avec le reçu original.
+La demande de permis attend une attestation du propriétaire.
+Le nouveau filtre à eau laisse un goût métallique.
+The weekly rehearsal moved to the annex because the stage is being painted.
+An unsigned driver broke the scanner after the operating system update.
+The delivery address needs a separate field for the building access code.
+The rental agreement includes a refundable deposit for the key.
+We had to rotate the signing certificate before restarting the gateway.
+The import worker now waits for the database connection pool to recover.
+A new branch was created to investigate intermittent test failures.
+The migration failed when the secondary index ran out of disk space.
+We booked the overnight train to avoid driving through the mountains.
+The editors want smaller margins on the printed catalogue.
+The committee approved a lower budget for catering this season.
+The theatre box office will exchange unused tickets until noon.
+We renewed the kitchen equipment warranty for another year.
+The backup job skips temporary files and compresses the remaining folders.
+Our supplier changed the minimum quantity for insulated containers.
+The neighbour will water the plants while we are camping.
+The coastal road remains closed following the storm.
+The school choir is collecting used instruments for a charity concert.
+The customer requested a copy of the signed invoice for accounting.
+The design team chose softer lighting for the portrait session.
+The bakery wants a colder room for the slow fermentation trial.
+A new menu is required for visitors with nut allergies.
+The apartment inspection identified damage to the staircase railing.
+The driver reported a strange noise coming from the rear wheels.
+Yesterday I returned the spare camera battery to the equipment desk.
+The hospital changed the visiting hours for the surgical ward.
+The campsite has no power outlets near the shower block.
+We store archived contracts in a locked cabinet under the stairs.
+The meeting room projector stopped responding after the power outage.
+The marina office needs the boat registration number for renewal.
+The monthly bird count was postponed because of heavy fog.
+The password reset email was blocked by the mail filter.
+We removed tracking codes from shared links before publication.
+The parser incorrectly interprets dates in the exported spreadsheet.
+A team member needs access to the staging dashboard to verify the patch.
+We agreed to keep the workshop small to allow more practice time.
+The running group will meet outside the sports centre for an easy session.
+The annual inspection of the roof found broken tiles near the chimney.
+I switched to a quieter alarm to avoid waking the children.
+The sewing machine needs a new needle for thick fabric.
