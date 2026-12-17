@@ -1,4 +1,58 @@
 SOFLUTION SOURCE AVAILABLE LICENSE
+Version 1.1, 2026
+
+Copyright (c) 2026 SOFLUTION LTD. All rights reserved except as granted below.
+
+1. Scope and existing rights
+These terms cover original material made available under this version by
+SOFLUTION LTD ("Soflution"). In existing projects, they apply prospectively
+to new Soflution material from the commit introducing this license, including
+new portions of existing files. They do not relicense previous versions,
+pre-existing code, third-party material, models or dependencies. Separate
+notices and prior grants continue to apply to their respective portions.
+Nothing limits mandatory rights under law or rights granted by the hosting
+platform's terms, including GitHub's on-platform viewing and forking rights.
+This is a source-available license.
+
+2. Reading, inspiration and use
+Subject to these terms, you may worldwide, royalty-free, read and study
+covered material, learn from its ideas, independently implement those ideas
+without copying protected expression, download, install, build and run the
+software on your own systems for personal or internal business use, and
+make necessary working and backup copies. Preserve notices. Share links to
+official releases. Only Soflution or parties separately authorized by it may
+distribute the covered material outside the contribution exception below.
+
+3. Contributions
+You may make a working copy or contribution fork, modify and test it solely
+to propose improvements to the official project, and share the necessary
+changes via that project's contribution process. You may report issues.
+Submit only work you are entitled to submit. You retain ownership of your
+contributions and grant Soflution a perpetual, worldwide, non-exclusive,
+royalty-free, irrevocable, sublicensable license to use, reproduce, modify,
+publish, distribute and license them under any terms. Acceptance is optional.
+
+4. Restrictions
+Except as expressly permitted, you may not copy, adapt, extract or reuse
+covered code in another product or service, maintain an independent derivative,
+redistribute sources or binaries, sell, sublicense, rent or host the software
+as a service for others, or remove or alter notices. No trademark rights are
+granted. Contact Soflution for separate permission. Rights under this license
+end on breach. Sections 1, 3 (contribution grant), 4 and 5 survive termination.
+
+5. Disclaimer
+To the maximum extent permitted by law the software is supplied "as is",
+without warranties including merchantability, fitness for a particular purpose
+and non-infringement. Soflution and contributors disclaim liability for claims,
+loss or damages arising from or related to the software or its use.
+
+Earlier and third-party rights
+See LICENSE-v1.0.txt for the previous terms, which remain in force for
+the material they cover. Keep the accompanying notices.
+
+----- Previous license for earlier material -----
+
+SOFLUTION SOURCE AVAILABLE LICENSE
 Version 1.0, 2026
 
 Copyright (c) 2026 SOFLUTION LTD. All rights reserved.

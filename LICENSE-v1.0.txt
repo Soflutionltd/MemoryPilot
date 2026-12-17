@@ -1,0 +1,89 @@
+SOFLUTION SOURCE AVAILABLE LICENSE
+Version 1.0, 2026
+
+Copyright (c) 2026 SOFLUTION LTD. All rights reserved.
+
+TERMS AND CONDITIONS
+
+1. DEFINITIONS
+
+   "Software" means the MemoryPilot source code, binaries, documentation,
+   and all associated files in this repository.
+
+   "You" means the individual or entity exercising the rights granted
+   under this License.
+
+   "Use" means to download, install, run, and operate the Software for
+   any purpose, including commercial use, on your own systems.
+
+   "Modify" means to alter, adapt, translate, or create derivative works
+   based on the Software's source code.
+
+   "Distribute" means to share, publish, sublicense, sell, or otherwise
+   make available copies of the Software or derivative works to third
+   parties.
+
+   "Fork" means to create a copy of the Software's source code repository
+   for the purpose of independent development, modification, or
+   redistribution.
+
+2. GRANT OF RIGHTS
+
+   Subject to the terms of this License, SOFLUTION LTD grants You a
+   worldwide, non-exclusive, non-transferable, royalty-free right to:
+
+   a) View and read the source code of the Software.
+   b) Download and install the Software.
+   c) Use the Software for any purpose, including personal and commercial
+      use, without restriction.
+   d) Report issues and contribute patches back to the official
+      repository, subject to acceptance by SOFLUTION LTD.
+
+3. RESTRICTIONS
+
+   You may NOT:
+
+   a) Modify the Software or create derivative works based on it.
+   b) Fork the Software's repository for independent development.
+   c) Redistribute the Software, in whole or in part, in source code
+      or binary form.
+   d) Sublicense, sell, resell, or lease the Software or any portion
+      of it.
+   e) Use the Software's source code, in whole or in part, to build a
+      competing product or service.
+   f) Remove, alter, or obscure any copyright notices, license text,
+      or attribution contained in the Software.
+
+4. CONTRIBUTIONS
+
+   If You submit a patch, pull request, or other contribution to the
+   official repository, You grant SOFLUTION LTD a perpetual, worldwide,
+   non-exclusive, royalty-free, irrevocable license to use, reproduce,
+   modify, and distribute your contribution as part of the Software under
+   any license SOFLUTION LTD chooses.
+
+5. NO WARRANTY
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, AND
+   NONINFRINGEMENT. IN NO EVENT SHALL SOFLUTION LTD BE LIABLE FOR ANY
+   CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+   TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN CONNECTION WITH THE
+   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+6. TERMINATION
+
+   This License is effective until terminated. Your rights under this
+   License will terminate automatically without notice if You fail to
+   comply with any of its terms. Upon termination, You must cease all
+   use and destroy all copies of the Software in your possession.
+
+7. GOVERNING LAW
+
+   This License shall be governed by and construed in accordance with
+   the laws of England and Wales, without regard to its conflict of
+   law provisions.
+
+For licensing inquiries, commercial partnerships, or redistribution
+requests, contact: hello@soflution.com

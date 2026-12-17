@@ -56,7 +56,7 @@ AI coding assistants forget everything between sessions. MemoryPilot gives them 
 
 ## Before you install
 
-- **License.** MemoryPilot is source-available, not open source: free to use, including at work, but not to fork, modify or redistribute, nor to build a competing product from it ([LICENSE](LICENSE)).
+- **License.** MemoryPilot is source-available, not open source: free to use, including at work, with a contribution exception for forks and changes, no general right to redistribute, nor to build a competing product from it ([LICENSE](LICENSE)).
 - **The embedding model is for non-commercial use.** [jina-embeddings-v5-text-nano-retrieval](https://huggingface.co/jinaai/jina-embeddings-v5-text-nano-retrieval) is licensed CC-BY-NC-4.0 by Jina AI. Personal use is fine; using MemoryPilot in a company or a paid product needs a commercial license from Jina ([Models](#models-the-embedder-is-for-non-commercial-use-only)).
 - **Size.** A 44 MB binary (macOS, Apple Silicon), and about 530 MB of models downloaded on first use.
 - **It updates itself** from signed releases, unless you start it with `MEMORYPILOT_AUTO_UPDATE=0` ([Automatic updates](#automatic-updates)).
@@ -883,3 +883,7 @@ MemoryPilot runs two models:
 The opt-in answer reader (`answer: true`) uses [deepset/roberta-base-squad2](https://huggingface.co/deepset/roberta-base-squad2), CC-BY-4.0.
 
 Built by [Soflution](https://soflution.com)
+
+## License and contributions
+
+New Soflution work is [source-available](LICENSE). You may read it, learn from it, run it and propose changes here. Reusing the covered code in another project or redistributing it requires permission. The [previous terms](LICENSE-v1.0.txt) remain in effect for earlier material. Third-party rights are unchanged.
