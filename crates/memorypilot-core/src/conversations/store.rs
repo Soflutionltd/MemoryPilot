@@ -212,11 +212,48 @@ impl ConversationStore {
             ..source.clone()
         };
         let source = &redacted;
-        let tx = self.conn.transaction().map_err(|error| format!("Sync transaction: {}", error))?;
-        if source.version.starts_with("codex-archive-v1:") &&
-            tx.query_row("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1 UNION ALL SELECT 1 FROM origins WHERE id=?1)",
+        let archive = source.version.starts_with("codex-archive-v2:");
+        let tx = if archive {
+            self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        } else {
+            self.conn.transaction()
+        }.map_err(|error| format!("Sync transaction: {}", error))?;
+        if archive {
+            let previous = format!("codex-archive-v1:{}", source.root_id);
+            let supplemental = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM origins o JOIN conversations c ON c.id=o.id
+                 WHERE c.id=?1 AND o.conversation_id=c.id AND o.version=?2 AND c.tool='codex'
+                 AND o.is_main=1 AND c.source_path=?3)",
+                params![source.root_id,previous,source.source_path], |row| row.get::<_,bool>(0)
+            ).map_err(|error| error.to_string())?;
+            if supplemental {
+                // Add only short turns omitted by v1. Never rewrite a segment or prune.
+                let mut added = 0;
+                for message in messages {
+                    let (role, body, threshold) = match message.role {
+                        Role::User => ("user", text::typed_text(&message.text), MIN_USER_CHARS),
+                        Role::Assistant => ("assistant", message.text.trim().to_owned(), MIN_ASSISTANT_CHARS),
+                    };
+                    if body.is_empty() || body.chars().count() >= threshold { continue; }
+                    let key = format!("codex:{}:{}#short", source.origin_id, message.key);
+                    if !segment_exists(&tx, &key)? {
+                        added += upsert_segment(&tx, source, role, &key, message.at.as_deref(), &body)?;
+                    }
+                }
+                if !tx.query_row("SELECT EXISTS(SELECT 1 FROM segments WHERE origin_id=?1)",
+                    [&source.origin_id], |row| row.get::<_,bool>(0)).map_err(|error|error.to_string())? {
+                    return Err("Empty archive".into());
+                }
+                tx.execute("UPDATE origins SET version=?1 WHERE id=?2 AND version=?3",
+                    params![source.version,source.origin_id,previous]).map_err(|error|error.to_string())?;
+                refresh_totals(&tx, &source.root_id)?;
+                tx.commit().map_err(|error| error.to_string())?;
+                return Ok(added);
+            }
+            if tx.query_row("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1 UNION ALL SELECT 1 FROM origins WHERE id=?1)",
                 [&source.root_id], |row|row.get::<_,bool>(0)).map_err(|error| error.to_string())? {
-            return Err("Archived conversation already exists".into());
+                return Err("Archived conversation already exists".into());
+            }
         }
         if is_main {
             tx.execute(
@@ -310,7 +347,7 @@ impl ConversationStore {
             let Some(message) = answer else { return Ok(0) };
             let body = message.text.trim();
             let key = format!("{}#answer", turn_key(turn));
-            if body.chars().count() < MIN_ASSISTANT_CHARS {
+            if !archive && body.chars().count() < MIN_ASSISTANT_CHARS {
                 // "Done." ends the turn: what stood as its answer was just
                 // kept as a step, and must not stay as the answer too.
                 if !body.is_empty() && previous_kept {
@@ -361,7 +398,7 @@ impl ConversationStore {
                     written += upsert_actions(&tx, source, &turn_key(&current_turn), actions_at.take(), &std::mem::take(&mut actions), whole.is_some())?;
                     let key = format!("{}:{}:{}", source.tool, source.origin_id, message.key);
                     let body = text::typed_text(&message.text);
-                    if body.chars().count() >= MIN_USER_CHARS {
+                    if (archive && !body.is_empty()) || body.chars().count() >= MIN_USER_CHARS {
                         written += upsert_parts(&tx, source, "user", &key, message.at.as_deref(), &body, text::MAX_USER_CHARS)?;
                     }
                     current_turn = Some(key);
@@ -371,6 +408,7 @@ impl ConversationStore {
         written += flush(&tx, &current_turn, answer.take(), previous_kept)?;
         written += upsert_actions(&tx, source, &turn_key(&current_turn), actions_at, &actions, whole.is_some())?;
 
+        if archive && written == 0 { return Err("Empty archive".into()); }
         let mut blob = Vec::with_capacity(seen.len() * 8);
         for hash in seen {
             blob.extend_from_slice(&hash.to_le_bytes());

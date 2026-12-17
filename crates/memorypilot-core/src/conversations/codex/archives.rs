@@ -12,6 +12,8 @@ pub struct Inventory {
     pub excluded: usize,
     pub invalid: usize,
     pub failed: usize,
+    pub busy: usize,
+    pub empty: usize,
 }
 
 fn identity(path: &Path) -> Result<Option<String>, String> {
@@ -79,12 +81,23 @@ fn scan(
         counts.candidates += 1;
         if let Some(store) = writer.as_deref_mut() {
             let mut sync = SyncReport::default();
-            let version = format!("codex-archive-v1:{id}");
-            if index(store, &paths[0], &version, &mut sync).is_ok() && sync.origins_updated == 1 {
-                counts.imported += 1;
-                known.insert(id);
-            } else {
-                counts.failed += 1;
+            let version = format!("codex-archive-v2:{id}");
+            match index(store, &paths[0], &version, &mut sync) {
+                Ok(()) if sync.origins_updated == 1 => {
+                    counts.imported += 1;
+                    known.insert(id);
+                }
+                outcome => {
+                    counts.failed += 1;
+                    let message = outcome.err().unwrap_or_default();
+                    if message.contains("database is locked")
+                        || message.contains("database is busy")
+                    {
+                        counts.busy += 1;
+                    } else if message == "Empty archive" {
+                        counts.empty += 1;
+                    }
+                }
             }
         }
     }
@@ -103,7 +116,12 @@ pub fn catch_up(apply: bool) -> Result<Inventory, String> {
     let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| e.to_string())?;
     let mut known = reader
-        .prepare("SELECT id FROM origins UNION SELECT id FROM conversations")
+        .prepare(
+            "SELECT id FROM origins UNION SELECT id FROM conversations
+                  EXCEPT SELECT o.id FROM origins o JOIN conversations c ON o.id=c.id
+                  WHERE o.version='codex-archive-v1:'||o.id AND o.conversation_id=o.id
+                  AND c.tool='codex' AND o.is_main=1",
+        )
         .and_then(|mut statement| {
             statement
                 .query_map([], |row| row.get::<_, String>(0))?
@@ -165,6 +183,57 @@ mod tests {
             )
             .unwrap();
         assert_eq!(matches, 1);
+        drop(store);
+        fs::remove_dir_all(folder).unwrap();
+    }
+    #[test]
+    fn short_archived_turns_are_searchable_and_v1_repairs_are_additive() {
+        let folder = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&folder).unwrap();
+        let mut store = ConversationStore::open(&folder.join("index.db")).unwrap();
+        let mut known = HashSet::new();
+        for legacy in [false, true] {
+            let id = uuid::Uuid::new_v4().to_string();
+            let path = folder.join(format!("rollout-{id}.jsonl"));
+            let header = serde_json::json!({"type":"session_meta","payload":{"id":id}});
+            let event = serde_json::json!({"type":"event_msg","payload":{"type":"user_message","message":"amber"}});
+            fs::write(&path, format!("{header}\n{event}\n")).unwrap();
+            if legacy {
+                index(
+                    &mut store,
+                    &path,
+                    &format!("codex-archive-v1:{id}"),
+                    &mut SyncReport::default(),
+                )
+                .unwrap();
+            }
+            assert_eq!(
+                scan(&folder, &mut known, Some(&mut store))
+                    .unwrap()
+                    .imported,
+                1
+            );
+            let found:i64=store.conn.query_row("SELECT count(*) FROM segments s JOIN segments_fts f ON f.rowid=s.id WHERE origin_id=?1 AND segments_fts MATCH 'amber'",[&id],|row|row.get(0)).unwrap();
+            assert_eq!(found, 1);
+            assert!(index(
+                &mut store,
+                &path,
+                &format!("codex-archive-v2:{id}"),
+                &mut SyncReport::default()
+            )
+            .is_err());
+        }
+        let empty = uuid::Uuid::new_v4().to_string();
+        fs::write(
+            folder.join(format!("rollout-{empty}.jsonl")),
+            serde_json::json!({"type":"session_meta","payload":{"id":empty}}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            scan(&folder, &mut known, Some(&mut store)).unwrap().empty,
+            1
+        );
+        assert!(store.origin_version(&empty).unwrap().is_none());
         drop(store);
         fs::remove_dir_all(folder).unwrap();
     }

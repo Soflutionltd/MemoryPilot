@@ -127,8 +127,10 @@ fn index(
     {
         return Err("Codex session identity mismatch".into());
     }
-    if let Some(expected)=version.strip_prefix("codex-archive-v1:") {
-        if expected != id || store.origin_version(id)?.is_some() {return Err("Archive identity changed or was already imported".into());}
+    if let Some(expected) = version.strip_prefix("codex-archive-v2:") {
+        if expected != id || store.origin_version(id)?.is_some_and(|old| old != format!("codex-archive-v1:{id}")) {
+            return Err("Archive identity changed or was already imported".into());
+        }
     }
     report.origins_checked += 1;
     if store.origin_version(id)?.as_deref() == Some(version) {
