@@ -3,6 +3,7 @@ mod encoder;
 mod evidence;
 #[path = "../fixture.rs"]
 mod fixture;
+mod sparse;
 use redb::{Database, ReadableDatabase, TableDefinition};
 use serde_json::json;
 use std::{
@@ -64,7 +65,7 @@ fn scale(blob: &[u8]) -> f32 {
 fn build(dir: &Path, count: usize) -> Result<()> {
     fs::create_dir(dir)?;
     let mut source = BufReader::new(File::open("head.bin")?.chain(File::open("synthetic.bin")?));
-    let mut native = BufWriter::new(File::create_new(dir.join("native.bin"))?);
+    let mut native = BufWriter::new(File::create_new(dir.join("native.sparse"))?);
     let mut shared = BufWriter::new(File::create_new(dir.join("shared.bin"))?);
     let mut schema = Schema::builder();
     let body = schema.add_text_field("body", TEXT);
@@ -95,7 +96,7 @@ fn build(dir: &Path, count: usize) -> Result<()> {
                 }
                 docs.insert(current, text)?;
                 writer.add_document(doc!(body=>text,key=>current))?;
-                native.write_all(&encode(text))?;
+                sparse::write(&mut native, &encode(text))?;
                 shared.write_all(&vector)?;
                 current += 1;
             }
@@ -111,19 +112,27 @@ fn build(dir: &Path, count: usize) -> Result<()> {
 }
 
 fn neighbors(vectors: &[u8], query: &[u8]) -> Vec<(f32, u64)> {
-    if vectors.len() < 100_000 * SIZE {
-        return scan(vectors, query);
+    parallel(vectors.len() / SIZE, |start, end| {
+        scan(&vectors[start * SIZE..end * SIZE], query)
+    })
+}
+fn parallel(
+    count: usize,
+    scan_part: impl Fn(usize, usize) -> Vec<(f32, u64)> + Sync,
+) -> Vec<(f32, u64)> {
+    if count < 100_000 {
+        return scan_part(0, count);
     }
-    let stride = (vectors.len() / SIZE).div_ceil(4) * SIZE;
+    let stride = count.div_ceil(4);
+    let scan_part = &scan_part;
     std::thread::scope(|scope| {
-        let workers: Vec<_> = vectors
-            .chunks(stride)
-            .enumerate()
-            .map(|(index, part)| {
+        let workers: Vec<_> = (0..count)
+            .step_by(stride)
+            .map(|start| {
                 scope.spawn(move || {
-                    let mut local = scan(part, query);
+                    let mut local = scan_part(start, (start + stride).min(count));
                     for (_, id) in &mut local {
-                        *id += (index * (stride / SIZE)) as u64;
+                        *id += start as u64;
                     }
                     local
                 })
@@ -139,16 +148,20 @@ fn neighbors(vectors: &[u8], query: &[u8]) -> Vec<(f32, u64)> {
     })
 }
 fn scan(vectors: &[u8], query: &[u8]) -> Vec<(f32, u64)> {
-    let mut best = Vec::with_capacity(128);
-    let mut floor = f32::NEG_INFINITY;
     let qscale = scale(query);
-    for (index, vector) in vectors.as_chunks::<SIZE>().0.iter().enumerate() {
+    best_scores(vectors.as_chunks::<SIZE>().0.iter().map(|vector| {
         let dot: i32 = vector[4..]
             .iter()
             .zip(&query[4..])
             .map(|(&left, &right)| left as i8 as i32 * right as i8 as i32)
             .sum();
-        let similarity = dot as f32 * scale(vector) * qscale;
+        dot as f32 * scale(vector) * qscale
+    }))
+}
+fn best_scores(scores: impl Iterator<Item = f32>) -> Vec<(f32, u64)> {
+    let mut best = Vec::with_capacity(128);
+    let mut floor = f32::NEG_INFINITY;
+    for (index, similarity) in scores.enumerate() {
         if similarity <= floor {
             continue;
         }
@@ -223,11 +236,15 @@ fn period(query: &[String], body: &[String]) -> f32 {
     }
 }
 
+enum Vectors {
+    Dense(Vec<u8>),
+    Sparse(sparse::Sparse, usize),
+}
 struct Engine {
     reader: tantivy::IndexReader,
     parser: QueryParser,
     db: Database,
-    vectors: Vec<u8>,
+    vectors: Vectors,
 }
 impl Engine {
     fn open(dir: &Path, mode: &str, count: usize) -> Result<Self> {
@@ -238,8 +255,19 @@ impl Engine {
         let reader = index.reader()?;
         let parser = QueryParser::for_index(&index, vec![index.schema().get_field("body")?]);
         let db = Database::open(dir.join("texts.redb"))?;
-        let vectors = fs::read(dir.join(format!("{mode}.bin")))?;
-        if vectors.len() != count * SIZE || reader.searcher().num_docs() != count as u64 {
+        let vectors = if mode == "native" {
+            Vectors::Sparse(
+                sparse::Sparse::parse(fs::read(dir.join("native.sparse"))?, count)?,
+                count,
+            )
+        } else {
+            let bytes = fs::read(dir.join(format!("{mode}.bin")))?;
+            if bytes.len() != count * SIZE {
+                return Err("index mismatch".into());
+            }
+            Vectors::Dense(bytes)
+        };
+        if reader.searcher().num_docs() != count as u64 {
             return Err("index mismatch".into());
         }
         Ok(Self {
@@ -284,7 +312,12 @@ impl Engine {
                 *fusion.entry(id).or_default() += 0.5 / (60 + rank) as f32;
             }
         }
-        let dense = neighbors(&self.vectors, vector);
+        let dense = match &self.vectors {
+            Vectors::Dense(bytes) => neighbors(bytes, vector),
+            Vectors::Sparse(index, count) => parallel(*count, |start, end| {
+                best_scores((start..end).map(|i| index.similarity(i, vector)))
+            }),
+        };
         for (rank, (_, id)) in dense.iter().enumerate() {
             *fusion.entry(*id).or_default() += 1.0 / (60 + rank) as f32;
         }
