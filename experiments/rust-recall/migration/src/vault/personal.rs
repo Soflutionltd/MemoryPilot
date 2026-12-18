@@ -343,8 +343,8 @@ fn schedule(
     Ok(vault)
 }
 /// Only a purpose-built copy can have this authenticated owner.
-pub fn verify_startup(folder: &Path, restore_day: Option<String>) -> Fallible<Value> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+fn open_trial(folder: &Path) -> Fallible<(&str, Vault)> {
+    use std::os::unix::fs::MetadataExt;
     let label = folder
         .file_name()
         .and_then(|s| s.to_str())
@@ -373,6 +373,12 @@ pub fn verify_startup(folder: &Path, restore_day: Option<String>) -> Fallible<Va
         label,
         head,
     )?;
+    Ok((label, vault))
+}
+
+pub fn verify_startup(folder: &Path, restore_day: Option<String>) -> Fallible<Value> {
+    use std::os::unix::fs::DirBuilderExt;
+    let (label, vault) = open_trial(folder)?;
     let manifest = vault.base.manifest()?;
     let root = cloud_root()?.join(label);
     let (active, day, created) = if let Some(date) = restore_day {
@@ -444,6 +450,59 @@ pub fn verify_startup(folder: &Path, restore_day: Option<String>) -> Fallible<Va
     }
     Ok(json!({"mcp":true,"created":created,"verified":verified,"tables":manifest.len(),"day":day}))
 }
+/// Native stdio on an authenticated disposable copy only. Never publish its
+/// test writes to iCloud or attach the installed server's profile.
+pub fn serve_trial(folder: &Path) -> Fallible<()> {
+    use rust_recall_lab::VerifiedEngine;
+    use std::os::unix::fs::OpenOptionsExt;
+    let (label, mut vault, model) = std::thread::scope(|scope| -> Fallible<_> {
+        let loading = std::thread::Builder::new()
+            .name("trial-models".into())
+            .spawn_scoped(scope, || -> std::result::Result<_, String> {
+                (|| -> Fallible<_> {
+                    VerifiedEngine::open(
+                        Path::new(&std::env::var("RECALL_JINA_DIR")?),
+                        Path::new(&std::env::var("RECALL_RANK_TOKENIZER")?),
+                        Path::new(&std::env::var("RECALL_RANK_WEIGHTS")?),
+                    )
+                })()
+                .map_err(|error| error.to_string())
+            })?;
+        let (label, vault) = open_trial(folder)?;
+        Ok((
+            label,
+            vault,
+            loading.join().map_err(|_| "Model loader panicked")??,
+        ))
+    })?;
+    if !vault.full_default() {
+        return Err("Expected full trial access".into());
+    }
+    let directory = folder.to_owned();
+    vault.checkpoint_writer = Some(Box::new(move |head| {
+        let pending = directory.join("trial.head.pending");
+        let mut stamp = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&pending)?;
+        stamp.write_all(&head)?;
+        stamp.sync_all()?;
+        std::fs::rename(pending, directory.join("trial.head"))?;
+        File::open(&directory)?.sync_all()?;
+        Ok(())
+    }));
+    let mut peer = super::mcp::Peer::new(label, "trial-host", vault.connect("trial-host")?);
+    let active = std::sync::Arc::new(std::sync::Mutex::new(vault));
+    attach(&active)?;
+    peer.serve(
+        &active,
+        Some(&model),
+        std::io::stdin().lock(),
+        std::io::stdout().lock(),
+    )
+}
+
 fn approve(app: &str, rule: &str, mode: &str) -> bool {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let Ok(_lock) = LOCK.try_lock() else {
