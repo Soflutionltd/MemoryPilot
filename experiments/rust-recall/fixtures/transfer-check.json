@@ -1,0 +1,146 @@
+[
+  [
+    "Chez Montalys, le service de prêt ouvre à 8h45 le mercredi et ferme à midi.",
+    "À quelle heure ouvre le service de prêt de Montalys le mercredi ?",
+    "Combien de livres peut-on emprunter à Montalys ?",
+    "8h45"
+  ],
+  [
+    "Les colis de Rivargent partent du hangar vert près du pont. Les retours vont au bureau central.",
+    "D’où partent les colis de Rivargent ?",
+    "Qui transporte les colis de Rivargent ?",
+    "hangar vert"
+  ],
+  [
+    "La nouvelle version de Sylvane a été reportée parce que le contrôle des sauvegardes a échoué.",
+    "Pourquoi a-t-on repoussé la sortie de Sylvane ?",
+    "Quelle est la prochaine date de sortie de Sylvane ?",
+    "contrôle des sauvegardes"
+  ],
+  [
+    "L’expédition de Crêtebleue utilise douze sacs étanches et trois cordes.",
+    "Combien de cordes sont utilisées pour Crêtebleue ?",
+    "Quelle est la longueur des cordes de Crêtebleue ?",
+    "trois cordes"
+  ],
+  [
+    "Le rapport des ventes de Montazur est publié le 5 janvier 2026. La synthèse paraît une semaine plus tard.",
+    "À quelle date est publié le rapport des ventes de Montazur ?",
+    "Qui a rédigé le rapport des ventes de Montazur ?",
+    "5 janvier 2026"
+  ],
+  [
+    "Le restaurant de Clairbois propose un menu à 24 euros le soir. Le café est inclus.",
+    "Combien coûte le menu du soir à Clairbois ?",
+    "Quel est le prix du café seul à Clairbois ?",
+    "24 euros"
+  ],
+  [
+    "Le logiciel Pagebrune lit les archives ZIP et exporte les tableaux en CSV.",
+    "Dans quel format Pagebrune exporte-t-il les tableaux ?",
+    "Quelle est la taille maximale des archives ZIP pour Pagebrune ?",
+    "CSV"
+  ],
+  [
+    "Le dépôt Valdor était installé à Brest avant son transfert à Caen en avril 2025.",
+    "Où se trouvait le dépôt Valdor avant son transfert ?",
+    "Quel est le numéro de téléphone du dépôt Valdor ?",
+    "Brest"
+  ],
+  [
+    "Fatima coordonne les répétitions de Chantebrise. Malik accueille les visiteurs.",
+    "Qui accueille les visiteurs de Chantebrise ?",
+    "Qui finance les répétitions de Chantebrise ?",
+    "Malik"
+  ],
+  [
+    "Le laboratoire Ormeline conserve ses échantillons pendant huit semaines au réfrigérateur.",
+    "Pendant combien de temps Ormeline garde-t-il ses échantillons ?",
+    "À quelle température Ormeline conserve-t-il ses échantillons ?",
+    "huit semaines"
+  ],
+  [
+    "La réunion de Solemne se tient désormais en salle 304 au troisième étage. La salle 202 est en travaux.",
+    "Dans quelle salle se tient désormais la réunion de Solemne ?",
+    "À quelle heure finit la réunion de Solemne ?",
+    "304"
+  ],
+  [
+    "Les bénévoles de Villedune déposent les clés dans une boîte rouge derrière la réception.",
+    "Où les bénévoles de Villedune déposent-ils les clés ?",
+    "Quel est le code de la boîte de Villedune ?",
+    "boîte rouge"
+  ],
+  [
+    "The Frostmere cache expires after 90 minutes. Rebuilding it takes five minutes.",
+    "How long does it take to rebuild the Frostmere cache?",
+    "What is the maximum capacity of the Frostmere cache?",
+    "five minutes"
+  ],
+  [
+    "The Rosemill gallery moved the workshop inside because a storm flooded the terrace.",
+    "Why was the Rosemill workshop moved indoors?",
+    "Who taught the Rosemill workshop?",
+    "storm flooded"
+  ],
+  [
+    "The Norvale delivery driver leaves parcels at the side entrance after 17:00.",
+    "Where are Norvale parcels left after 17:00?",
+    "Who signed for the Norvale parcels?",
+    "side entrance"
+  ],
+  [
+    "The first Oakpine concert took place on 22 May 2024 in the village square.",
+    "When was the first Oakpine concert?",
+    "How many tickets were sold for the first Oakpine concert?",
+    "22 May 2024"
+  ],
+  [
+    "The Sandmere farm sends milk to the cooperative by train. It ships eggs by truck.",
+    "How does Sandmere transport milk to the cooperative?",
+    "What is the price of Sandmere milk?",
+    "train"
+  ],
+  [
+    "The Brindlewick team meets at 14:15 on Tuesdays. Thursday is reserved for individual work.",
+    "What time is the Tuesday meeting at Brindlewick?",
+    "Where does the Brindlewick team meet on Tuesdays?",
+    "14:15"
+  ],
+  [
+    "Annual access to the Greyfold service costs 60 dollars. A trial lasts seven days.",
+    "What is the annual price of the Greyfold service?",
+    "What does a monthly subscription to Greyfold cost?",
+    "60 dollars"
+  ],
+  [
+    "The Alderfield orchestra hired Amira as its conductor. Leon manages ticket sales.",
+    "Who manages Alderfield ticket sales?",
+    "Who founded the Alderfield orchestra?",
+    "Leon"
+  ],
+  [
+    "The Windcross queue accepts up to 48 jobs at once. Additional requests must wait.",
+    "How many jobs can Windcross accept at once?",
+    "How long must an additional Windcross request wait?",
+    "48 jobs"
+  ],
+  [
+    "The Birchcrest application stores its settings in a TOML file in the home directory.",
+    "What file format does Birchcrest use for settings?",
+    "What is the exact filename of the Birchcrest settings file?",
+    "TOML"
+  ],
+  [
+    "The Seaford team switched from paper to glass packaging in November 2025.",
+    "Which packaging material did Seaford use before the switch?",
+    "Which supplier sells glass to Seaford?",
+    "paper"
+  ],
+  [
+    "The Riverfern library keeps rare books in a locked room below the reading hall.",
+    "Where does Riverfern store its rare books?",
+    "How old is the oldest book at Riverfern?",
+    "locked room"
+  ]
+]

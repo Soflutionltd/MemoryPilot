@@ -797,6 +797,7 @@ fn probe_search(
         include_str!("../../fixtures/relations.json"),
         include_str!("../../fixtures/field-check.json"),
         include_str!("../../fixtures/blind-next.json"),
+        include_str!("../../fixtures/transfer-check.json"),
     ] {
         let extra: Vec<[String; 4]> = serde_json::from_str(fixture)?;
         let ids = insert(vault, &mut inserter, &extra)?;
@@ -881,7 +882,7 @@ fn probe_search(
         return Err("Archived source entered episodes".into());
     }
     Ok(
-        serde_json::json!({"load_ms":load_ms,"documents":count,"write_ms":write_ms,"held_out":held_out,"reader":suites[0],"fresh":suites[1],"relations":suites[2],"field":suites[3],"next":suites[4],"unrelated_ms":unrelated_ms,"cold_warm_ms":times,"repeat_ms":preparation,"sorted_ms":latency,"evidence":evidence,"exact":exact}),
+        serde_json::json!({"load_ms":load_ms,"documents":count,"write_ms":write_ms,"held_out":held_out,"reader":suites[0],"fresh":suites[1],"relations":suites[2],"field":suites[3],"next":suites[4],"transfer":suites[5],"unrelated_ms":unrelated_ms,"cold_warm_ms":times,"repeat_ms":preparation,"sorted_ms":latency,"evidence":evidence,"exact":exact}),
     )
 }
 #[cfg(test)]
