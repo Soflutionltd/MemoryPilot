@@ -133,6 +133,38 @@ pub fn supported(q: &[String], body: &str, words: &[String]) -> bool {
     let ask = |values: &[&str]| any(q, values);
     let mentions = |values: &[&str]| any(words, values);
     let pair = |a, b| phrase(q, [a, b]);
+    if ask(&["étage", "floor", "storey"])
+        && !mentions(&[
+            "étage",
+            "floor",
+            "storey",
+            "mezzanine",
+            "ground",
+            "basement",
+            "rez",
+        ])
+    {
+        return false;
+    }
+    // A base price cannot establish a different product or a special rate.
+    if ask(&["prix", "tarif", "cost", "price", "fare", "fee"]) || pair("how", "much") {
+        for qualifiers in [
+            &["lost", "replacement", "perte", "remplacement", "perdu"][..],
+            &["return", "roundtrip", "retour"][..],
+            &["enfant", "enfants", "child", "children", "kids"][..],
+            &["student", "étudiant", "étudiante"][..],
+        ] {
+            if ask(qualifiers) && !mentions(qualifiers) {
+                return false;
+            }
+        }
+        if pair("petit", "déjeuner")
+            && !phrase(words, ["petit", "déjeuner"])
+            && !mentions(&["breakfast"])
+        {
+            return false;
+        }
+    }
     if (q.windows(3).any(|p| p == ["combien", "de", "temps"])
         || pair("combien", "temps")
         || pair("how", "long")
@@ -318,6 +350,31 @@ pub fn supported(q: &[String], body: &str, words: &[String]) -> bool {
     {
         return false;
     }
+    // A transfer, purchase or mention of a work is not evidence of its creator.
+    if ask(&["painted", "peint", "peinte", "painter", "peintre"])
+        && !mentions(&[
+            "painted", "peint", "peinte", "painter", "peintre", "artist", "artiste",
+        ])
+    {
+        return false;
+    }
+    if q.first()
+        .is_some_and(|s| matches!(s.as_str(), "who" | "qui"))
+        && ask(&["autorisé", "autorisée", "authorized", "authorised"])
+        && !mentions(&[
+            "autorisé",
+            "autorisée",
+            "approved",
+            "approuvé",
+            "validé",
+            "authorized",
+            "authorised",
+            "permission",
+            "accord",
+        ])
+    {
+        return false;
+    }
     let question = q.iter().position(|w| {
         matches!(
             w.as_str(),
@@ -409,7 +466,20 @@ pub fn supported(q: &[String], body: &str, words: &[String]) -> bool {
                             !matches!(w.as_str(), "de" | "of" | "des" | "la" | "le" | "the")
                         })
                     });
-                    substance.is_some_and(|w| words.contains(w))
+                    let storage = substance.is_some_and(|w| {
+                        matches!(w.as_str(), "données" | "data" | "mémoire" | "memory")
+                    }) && words.windows(2).any(|p| {
+                        p[0].parse::<usize>().is_ok()
+                            && any(
+                                &p[1..],
+                                &[
+                                    "octets", "bytes", "kio", "mio", "gio", "kb", "ko", "mb", "mo",
+                                    "gb", "go", "kib", "mib", "gib",
+                                ],
+                            )
+                    });
+                    storage
+                        || substance.is_some_and(|w| words.contains(w))
                         || mentions(&[
                             "ml", "cl", "litres", "liters", "liter", "litre", "cup", "cups",
                             "grammes", "grams", "kg", "gallons",
@@ -499,6 +569,21 @@ mod tests {
     use crate::terms;
     fn ok(q: &str, d: &str) -> bool {
         super::supported(&terms(q), d, &terms(d))
+    }
+    #[test]
+    fn requires_the_requested_rate_and_location_detail() {
+        assert!(!ok(
+            "What is the student price?",
+            "A ticket costs 20 dollars."
+        ));
+        assert!(!ok(
+            "À quel étage se trouve le bureau ?",
+            "Le bureau est à Lyon."
+        ));
+        assert!(ok(
+            "What is the student price?",
+            "The student price is 10 dollars."
+        ));
     }
     #[test]
     fn rejects_missing_values_without_rejecting_specific_answers() {

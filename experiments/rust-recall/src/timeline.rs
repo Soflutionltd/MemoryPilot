@@ -101,6 +101,12 @@ pub fn transition(query: &[String], body: &[String]) -> bool {
         {
             return false;
         }
+        if has(query, "why pourquoi") {
+            return has(query, "back returned retour revenu")
+                && has(after, "because puisque car")
+                && parse(after).is_some_and(|right| right.0 >= target.0 && right.1 <= target.1)
+                && matches!((parse(before),parse(after)),(Some(left),Some(right)) if left.1<right.0);
+        }
         return matches!((parse(before),parse(after)),(Some(left),Some(right)) if left.0==left.1 && right.0==right.1 && left.1<target.0 && target.1<right.0);
     }
     let Some(event) = parse(body) else {
@@ -108,6 +114,34 @@ pub fn transition(query: &[String], body: &[String]) -> bool {
     };
     let has =
         |words: &[String], lex: &str| words.iter().any(|w| lex.split_whitespace().any(|k| w == k));
+    if has(query, "before avant")
+        && target.0 == event.0
+        && event.0 == event.1
+        && has(body, "depuis since")
+        && has(body, "quitté left formerly auparavant")
+    {
+        return true;
+    }
+    // An effective day without a repeated year inherits it only at an
+    // unambiguous consecutive month boundary within the same year.
+    if target.0 > event.1
+        && target.0 .0 == event.1 .0
+        && has(query, "new nouvelle nouveau nouveaux nouvelles")
+        && has(body, "until jusqu")
+        && event.0 == event.1
+        && span(event.1 .0, event.1 .1, None).is_some_and(|s| s.1 == event.1)
+    {
+        let next = body.windows(4).any(|p| {
+            p[..2] == ["compter", "du"]
+                && matches!(p[2].as_str(), "1" | "1er")
+                && crate::MONTHS
+                    .get(event.1 .1 as usize)
+                    .is_some_and(|(en, fr)| p[3] == *fr || p[3] == *en)
+        });
+        if next && has(body, "nouveaux nouvelles nouvelle nouveau new") {
+            return true;
+        }
+    }
     if has(query, "before avant")
         && has(query, "change changement transition switch")
         && has(body, "switched changed remplacé passé")

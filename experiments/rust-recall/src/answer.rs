@@ -202,7 +202,12 @@ pub fn supported(query: &str, q: &[String], body: &str, words: &[String]) -> boo
     {
         return false;
     }
-    if asks(&["date", "dated", "daté", "datée"]) && !crate::timeline::dated(words) {
+    if asks(&["date", "dated", "daté", "datée"])
+        && !crate::timeline::dated(words)
+        && !body
+            .split(['.', '!', '?'])
+            .any(|s| crate::timeline::dated(&crate::terms(s)))
+    {
         return false;
     }
     for attribute in [

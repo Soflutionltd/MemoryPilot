@@ -172,6 +172,12 @@ fn named_participant(q: &[String], s: &str, recipient: bool) -> bool {
         && has(&p[2..],"will must shall handles manages takes doit gère prend assure")) {
         return true;
     }
+    if s.split(" et ").flat_map(|part|part.split(" and ")).skip(1).any(|clause| {
+        let tokens=terms(clause);
+        clause.starts_with(char::is_uppercase) && tokens.len()>=3 && !q.contains(&tokens[0])
+            && q.contains(&tokens[1]) && has(&tokens[1..2],"réserve vérifie valide signe prépare organise books signs checks approves prepares")
+            && tokens[2..].iter().any(|w|w.chars().count()>3 && q.contains(w))
+    }) {return true;}
     let normalized = s.to_lowercase();
     let mut previous = "";
     for (count, word) in s
@@ -433,7 +439,7 @@ pub fn linked(q: &[String], body: &str) -> Option<Support> {
     if has(&words, "not never jamais aucun aucune unknown inconnu")
         || has(
             q,
-            "why pourquoi cost price prix montant number numéro percentage pourcentage",
+            "cost price prix montant number numéro percentage pourcentage",
         )
     {
         return None;
@@ -451,6 +457,26 @@ pub fn linked(q: &[String], body: &str) -> Option<Support> {
         return None;
     }
     let person = begins("who") || begins("qui");
+    if asks("why pourquoi") {
+        return (common >= 3
+            && begins("why")
+            && asks("back returned")
+            && words
+                .iter()
+                .filter(|w| matches!(w.parse::<u16>(), Ok(1000..=2999)))
+                .count()
+                == 2
+            && body.split(['.', '!', '?']).any(|s| {
+                let sentence = terms(s);
+                has(&sentence, "returned reverted restored") && has(&sentence, "because")
+            })
+            && timeline::transition(q, &words))
+        .then_some(Support {
+            start: 0,
+            end: body.len(),
+            kind: Kind::Passage,
+        });
+    }
     let returned = asks("retour return pickup")
         && says("ramène ramènent récupère reconduit raccompagne collects drives brings")
         && common >= 2;
@@ -520,10 +546,57 @@ pub fn linked(q: &[String], body: &str) -> Option<Support> {
                     "bleu vert noir violet gris blue green black red white yellow",
                 )
         });
+    let zone_scope = asks("fuseau timezone")
+        && (asks("uniquement only seulement") || begins("quel moment"))
+        && (phrase("ne sert qu") || phrase("used only") || phrase("only used"))
+        && common >= 2;
+    let role = asks("fonction rôle role position")
+        && asks("avant before previously")
+        && (phrase("repris cette fonction") || phrase("took over"))
+        && body.split(',').collect::<Vec<_>>().windows(3).any(|parts| {
+            let entity = parts[1].trim();
+            entity.starts_with(char::is_uppercase)
+                && q.contains(&entity.to_lowercase())
+                && has(&terms(parts[0]), "son sa his her their")
+        });
+    let booking = person
+        && asks("booked arranged reserved réservé organisé réserve books")
+        && common >= 2
+        && body
+            .split(['.', ',', ';'])
+            .flat_map(|s| s.split(" while "))
+            .flat_map(|s| s.split(" et "))
+            .flat_map(|s| s.split(" and "))
+            .any(|s| {
+                let clause = terms(s);
+                let Some((actor, rest)) = clause.split_first() else {
+                    return false;
+                };
+                !q.contains(actor)
+                    && s.trim_start().starts_with(char::is_uppercase)
+                    && rest.first().is_some_and(|w| {
+                        matches!(
+                            w.as_str(),
+                            "booked" | "reserved" | "réservé" | "réserve" | "books"
+                        )
+                    })
+                    && rest.iter().any(|w| {
+                        w.len() > 3
+                            && q.contains(w)
+                            && !has(std::slice::from_ref(w), "from with pour dans that this")
+                    })
+            });
     let event = timeline::transition(q, &words)
         && common >= 2
-        && ((begins("où") || begins("where") || begins("dans quelle région"))
-            && says("dans vers moved beside at near région située situé")
+        && ((asks("before avant")
+            && asks("place where où")
+            && says("quitté left formerly auparavant"))
+            || (asks("new nouvelle nouveau nouveaux nouvelles")
+                && asks("région region")
+                && says("région region")
+                && says("vers to"))
+            || (begins("où") || begins("where") || begins("dans quelle région"))
+                && says("dans vers moved beside at near région située situé")
             || asks("comportement behavior behaviour") && says("auparavant previously formerly")
             || person
                 && says("fonction poste position role")
@@ -580,7 +653,17 @@ pub fn linked(q: &[String], body: &str) -> Option<Support> {
             .split(['.', '!', '?'])
             .any(|s| clock(s) && has(&terms(s), "succeeded réussi"))
         && common >= 2;
-    (actor || duration || event || substitution || ownership || success || handover || linked_place)
+    (role
+        || zone_scope
+        || booking
+        || actor
+        || duration
+        || event
+        || substitution
+        || ownership
+        || success
+        || handover
+        || linked_place)
         .then_some(Support {
             start: 0,
             end: body.len(),
@@ -740,6 +823,24 @@ fn locate_kind(kind: Kind, q: &[String], body: &str) -> Option<Support> {
 mod tests {
     use super::*;
     #[test]
+    fn scoped_values_need_a_matching_action() {
+        assert!(super::linked(
+            &terms("Who booked the flight for our retreat?"),
+            "Alice reserved the train while Jon bought coffee for the retreat."
+        )
+        .is_none());
+        assert!(!crate::attributes::supported(
+            &terms("Who painted the canvas?"),
+            "Alice bought it.",
+            &terms("Alice bought it.")
+        ));
+        assert!(!crate::attributes::supported(
+            &terms("Qui a autorisé les transferts ?"),
+            "Les transferts ont commencé.",
+            &terms("Les transferts ont commencé.")
+        ));
+    }
+    #[test]
     fn timezone_is_not_a_clock_or_a_french_verb() {
         let q = "What time will the server restart in my time zone?";
         assert!(
@@ -898,6 +999,14 @@ mod tests {
             "Le prix est à confirmer, estimation 18 euros."
         )
         .is_none());
+    }
+    #[test]
+    fn requires_a_dated_explanation_for_a_return() {
+        let text="The spring recital moved to Bristol on 4 May 2023. On 6 June 2023 it returned to Leeds because the hall reopened.";
+        let query = "Why did the spring recital move back to Leeds in June 2023?";
+        assert!(linked(&terms(query), text).is_some());
+        assert!(linked(&terms(&query.replace("June", "May")), text).is_none());
+        assert!(linked(&terms(query), &text.replace("because", "and")).is_none());
     }
     #[test]
     fn keeps_an_email_intact() {

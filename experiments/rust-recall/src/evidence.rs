@@ -72,10 +72,13 @@ impl<'a> Evidence<'a> {
             })
             .collect();
         Self {
-            asks_time: (keys.contains("clock")
-                || tokens
-                    .windows(2)
-                    .any(|p| matches!(p[0].as_str(), "what" | "which") && p[1] == "time"))
+            asks_time: (tokens.iter().enumerate().any(|(i, w)| {
+                matches!(w.as_str(), "heure" | "heures" | "horaires")
+                    || w == "horaire"
+                        && (i == 0 || !matches!(tokens[i - 1].as_str(), "fuseau" | "repère"))
+            }) || tokens
+                .windows(2)
+                .any(|p| matches!(p[0].as_str(), "what" | "which") && p[1] == "time"))
                 && !tokens.windows(3).take(2).any(|p| {
                     matches!(p[0].as_str(), "which" | "what" | "quel" | "quelle")
                         && (p[1..] == ["time", "zone"]
@@ -169,7 +172,20 @@ impl<'a> Evidence<'a> {
                         && (minute.is_empty() || minute.parse::<u8>().is_ok_and(|m| m < 60))
                 })
             });
-        has_time && has_identifier && quantity && self.required.iter().all(|key| body.contains(key))
+        has_time
+            && has_identifier
+            && quantity
+            && self.required.iter().all(|key| {
+                body.contains(key)
+                    || *key == "price"
+                        && words.windows(2).any(|pair| {
+                            pair[0].parse::<u64>().is_ok()
+                                && matches!(
+                                    pair[1].as_str(),
+                                    "euros" | "euro" | "eur" | "usd" | "dollars" | "pounds" | "gbp"
+                                )
+                        })
+            })
     }
 }
 

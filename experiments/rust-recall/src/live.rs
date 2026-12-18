@@ -229,11 +229,22 @@ fn has_time_anchor(query: &str, passage: &str) -> bool {
         return true;
     }
     let words = terms(passage);
-    let anchor="today tomorrow yesterday hier aujourd demain midi minuit noon midnight morning evening matin soir lundi mardi mercredi jeudi vendredi samedi dimanche monday tuesday wednesday thursday friday saturday sunday before after avant après dès until during pendant lorsque whenever";
-    words.iter().any(|word| {
+    let anchor="today tomorrow yesterday hier aujourd demain midi minuit noon midnight morning evening matin soir lundi mardi mercredi jeudi vendredi samedi dimanche monday tuesday wednesday thursday friday saturday sunday dès until during pendant lorsque whenever";
+    words.windows(2).any(|pair| {
+        matches!(pair[0].as_str(), "before" | "after" | "avant" | "après")
+            && !matches!(
+                pair[1].as_str(),
+                "il" | "elle" | "it" | "he" | "she" | "they" | "nous" | "on"
+            )
+    }) || words.iter().enumerate().any(|(i, word)| {
         MONTHS.iter().any(|(en, fr)| word == en || word == fr)
             || anchor.split_whitespace().any(|w| w == word)
-            || matches!(word.parse::<u16>(), Ok(1000..=9999))
+            || matches!(word.parse::<u16>(), Ok(1000..=2999))
+                && (i == 0
+                    || !matches!(
+                        words[i - 1].as_str(),
+                        "port" | "code" | "pin" | "id" | "numéro" | "number"
+                    ))
             || word
                 .split_once('h')
                 .is_some_and(|(hour, minute)| valid_clock(hour, minute))
@@ -258,6 +269,17 @@ fn valid_clock(hour: &str, minute: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn identifiers_do_not_date_an_event() {
+        assert!(!has_time_anchor(
+            "Quand a eu lieu le transfert ?",
+            "Avant, il utilisait le port 2024."
+        ));
+        assert!(has_time_anchor(
+            "Quand a eu lieu le transfert ?",
+            "En 2024 sur le port 8080."
+        ));
+    }
     #[test]
     fn time_questions_need_a_temporal_reference() {
         assert!(!has_time_anchor(
