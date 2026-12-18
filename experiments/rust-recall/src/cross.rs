@@ -148,18 +148,27 @@ impl Cross {
         )
     }
     pub fn open(tokenizer_path: &Path, weights_path: &Path) -> Result<Self> {
-        let tokens = verified(
-            tokenizer_path,
-            34363439,
-            "7925f638b5444897efe3b4608eed56c1652f0ed39c2662c8302de1bc264c6088",
-        )?;
-        let tokenizer = SentencePieceBpe::from_bytes(&tokens)?;
-        drop(tokens);
-        let (weights, table) = load_weights(weights_path)?;
-        Ok(Self {
-            tokenizer,
-            weights,
-            table,
+        std::thread::scope(|scope| {
+            let tensors = std::thread::Builder::new()
+                .name("recall-rank-weights".into())
+                .spawn_scoped(scope, || {
+                    load_weights(weights_path).map_err(|error| error.to_string())
+                })?;
+            let tokens = verified(
+                tokenizer_path,
+                34363439,
+                "7925f638b5444897efe3b4608eed56c1652f0ed39c2662c8302de1bc264c6088",
+            )?;
+            let tokenizer = SentencePieceBpe::from_bytes(&tokens)?;
+            drop(tokens);
+            let (weights, table) = tensors
+                .join()
+                .map_err(|_| "Rank weights initialization panicked")??;
+            Ok(Self {
+                tokenizer,
+                weights,
+                table,
+            })
         })
     }
     pub fn score(&self, query: &str, document: &str) -> Result<f32> {

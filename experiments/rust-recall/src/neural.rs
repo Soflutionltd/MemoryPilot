@@ -132,14 +132,24 @@ pub struct Model {
 }
 impl Model {
     pub fn open(root: &Path) -> Result<Self> {
-        let bytes = verified(
-            &root.join("onnx/model_quantized.onnx_data"),
-            247_006_208,
-            WEIGHT_HASH,
-        )?;
-        let tokens = verified(&root.join("tokenizer.json"), 17_210_235, TOKEN_HASH)?;
-        let tokenizer = ByteLevelBpe::from_bytes(&tokens)?;
-        Ok(Self { bytes, tokenizer })
+        std::thread::scope(|scope| {
+            let tensors = std::thread::Builder::new()
+                .name("recall-encoder-weights".into())
+                .spawn_scoped(scope, || {
+                    verified(
+                        &root.join("onnx/model_quantized.onnx_data"),
+                        247_006_208,
+                        WEIGHT_HASH,
+                    )
+                    .map_err(|error| error.to_string())
+                })?;
+            let tokens = verified(&root.join("tokenizer.json"), 17_210_235, TOKEN_HASH)?;
+            let tokenizer = ByteLevelBpe::from_bytes(&tokens)?;
+            let bytes = tensors
+                .join()
+                .map_err(|_| "Encoder weights initialization panicked")??;
+            Ok(Self { bytes, tokenizer })
+        })
     }
     pub fn encode(&self, text: &str) -> Result<Vec<f32>> {
         let ids = self.tokenizer.encode(text, 512);

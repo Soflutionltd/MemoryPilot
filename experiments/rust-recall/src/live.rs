@@ -37,10 +37,21 @@ pub struct EvidenceHit {
 
 impl VerifiedEngine {
     pub fn open(encoder: &Path, tokenizer: &Path, weights: &Path) -> Result<Self> {
-        Ok(Self {
-            identity: std::sync::Arc::new(()),
-            encoder: neural::Model::open(encoder)?,
-            ranker: cross::Cross::open(tokenizer, weights)?,
+        std::thread::scope(|scope| {
+            let model = std::thread::Builder::new()
+                .name("recall-encoder".into())
+                .spawn_scoped(scope, || {
+                    neural::Model::open(encoder).map_err(|error| error.to_string())
+                })?;
+            let ranker = cross::Cross::open(tokenizer, weights);
+            let encoder = model
+                .join()
+                .map_err(|_| "Encoder initialization panicked")??;
+            Ok(Self {
+                identity: std::sync::Arc::new(()),
+                encoder,
+                ranker: ranker?,
+            })
         })
     }
 
