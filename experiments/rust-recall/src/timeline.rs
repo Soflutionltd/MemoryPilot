@@ -2,7 +2,7 @@
 //! implies the first day of a month. Only unambiguous date forms are used.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Day(u16, u8, u8);
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Span(Day, Day);
 fn span(year: u16, month: u8, day: Option<u8>) -> Option<Span> {
     let end = match month {
@@ -70,6 +70,84 @@ fn parse_checked(words: &[String]) -> Result<Option<Span>, ()> {
         }
     }
     Ok(found)
+}
+/// Resolve a strictly earlier location or an explicitly dated prior schedule.
+/// Never treat a transition month as a precise effective date.
+pub(super) fn historical(query: &[String], text: &str) -> Option<usize> {
+    if text.len() > 640 || text.contains([';', '\n']) {
+        return None;
+    }
+    let has = |words: &[String], choices: &str| {
+        words
+            .iter()
+            .any(|w| choices.split_whitespace().any(|c| c == w))
+    };
+    let target = parse(query)?;
+    if has(
+        query,
+        "before after since avant après depuis combien many hour heure time",
+    ) {
+        return None;
+    }
+    let location = has(query, "where où");
+    let weekday = has(query, "day jour weekday");
+    if !location && !weekday {
+        return None;
+    }
+    let mut parts = text.split_terminator(['.', '!', '?']);
+    let first = parts.next()?;
+    let second = parts.next();
+    if parts.next().is_some() {
+        return None;
+    }
+    let head = crate::terms(first);
+    let cutoff = parse(&head)?;
+    if target.1>=cutoff.0 || has(&crate::terms(text),"not never jamais pas sans inconnu unknown proposed planned prévu envisagé might possibly"){return None;}
+    let shared = head
+        .iter()
+        .filter(|w| {
+            w.chars().count() > 3
+                && w.chars().any(char::is_alphabetic)
+                && !crate::MONTHS
+                    .iter()
+                    .any(|&(en, fr)| w.as_str() == en || w.as_str() == fr)
+                && query.contains(w)
+                && !has(
+                    std::slice::from_ref(*w),
+                    "where which what since depuis avant before dans pour when quel quelle",
+                )
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    if shared.len() < 2 || !crate::entities::names(first).any(|name| shared.contains(&name)) {
+        return None;
+    }
+    if location {
+        let named = |s: &str| s.trim().starts_with(char::is_uppercase) && !s.trim().is_empty();
+        let prior = first
+            .split_once(" à ")
+            .is_some_and(|(_, place)| named(place))
+            && has(&head, "avant jusqu")
+            && has(&head, "lieu situé située tenaient trouvait");
+        let moved = first
+            .split_once(" moved from ")
+            .and_then(|(_, s)| s.split_once(" to "))
+            .is_some_and(|(from, to)| named(from) && named(to));
+        if (prior || moved)
+            && second
+                .is_none_or(|s| has(&crate::terms(s), "depuis since") && !dated(&crate::terms(s)))
+        {
+            return Some(first.len());
+        }
+    }
+    if weekday && has(&head, "depuis since") {
+        let rest = second?.trim();
+        let tail = crate::terms(rest);
+        if parse(&tail)?!=target || !has(&tail,"elle il they it") || !has(&tail,"lieu held met took déroulait tenait") || rest.split_whitespace().skip(1).any(|s|s.starts_with(char::is_uppercase) && !has(&crate::terms(s),"monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december")){return None;}
+        if tail.iter().filter(|w|has(std::slice::from_ref(*w),"lundi mardi mercredi jeudi vendredi samedi dimanche monday tuesday wednesday thursday friday saturday sunday")).count()==1{
+            return Some(text.len());
+        }
+    }
+    None
 }
 pub fn exact(words: &[String]) -> bool {
     parse(words).is_some_and(|span| span.0 == span.1)
@@ -313,6 +391,36 @@ pub fn revision_adjustment(query: &[String], words: &[String]) -> f32 {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn prior_location_and_schedule_need_unambiguous_dates() {
+        let proof = |query: &str, note: &str| super::historical(&crate::terms(query), note);
+        let move_note = "In May 2025 the Aurora office moved from Leeds to York.";
+        assert!(proof("Where was the Aurora office in April 2025?", move_note).is_some());
+        for q in [
+            "Where was the Aurora office in May 2025?",
+            "Where was the Aurora office in June 2025?",
+            "How many desks did the Aurora office have in April 2025?",
+            "Where was the Venus office in April 2025?",
+        ] {
+            assert!(proof(q, move_note).is_none());
+        }
+        let note="Depuis août 2024, la réunion de Neptune a lieu le lundi. Elle avait lieu le mardi en mars 2024.";
+        assert!(proof(
+            "Quel jour avait lieu la réunion de Neptune en mars 2024 ?",
+            note
+        )
+        .is_some());
+        assert!(proof(
+            "Quel jour avait lieu la réunion de Neptune en avril 2024 ?",
+            note
+        )
+        .is_none());
+        assert!(proof(
+            "À quelle heure avait lieu la réunion de Neptune en mars 2024 ?",
+            note
+        )
+        .is_none());
+    }
     #[test]
     fn bounded_state_requires_a_real_transition_and_strict_dates() {
         let note = crate::terms(

@@ -522,7 +522,9 @@ impl Engine {
             let literal = body.to_lowercase().contains(&normalized);
             let temporal = if reranker.is_some() {
                 if !(timeline::compatible(&tokens, &words)
-                    || (verify && timeline::transition(&tokens, &words)))
+                    || (verify
+                        && (timeline::transition(&tokens, &words)
+                            || timeline::historical(&tokens, body).is_some())))
                     || !relations::compatible(&tokens, body)
                 {
                     continue;

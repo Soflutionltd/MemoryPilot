@@ -533,6 +533,13 @@ pub fn linked(q: &[String], body: &str) -> Option<Support> {
             }
         }
     }
+    if let Some(end) = timeline::historical(q, body) {
+        return Some(Support {
+            start: 0,
+            end,
+            kind: Kind::Passage,
+        });
+    }
     let person = begins("who") || begins("qui");
     if asks("why pourquoi") {
         return (common >= 3
