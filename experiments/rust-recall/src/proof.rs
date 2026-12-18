@@ -315,7 +315,7 @@ fn supports(kind: Kind, q: &[String], text: &str, words: &[String]) -> bool {
         Kind::Price=> {
             let currency=|w:&str| matches!(w,"eur"|"usd"|"gbp"|"dollars"|"dollar"|"euros"|"euro"|"pounds"|"livres"|"chf");
             mentions("free gratuit gratuite offert") || words.iter().enumerate().any(|(i,w)|{
-                number(w) && novel(w) && !matches!(w.parse::<u16>(),Ok(1900..=2100))
+                number(w) && novel(w) && (!matches!(w.parse::<u16>(),Ok(1900..=2100)) || words.get(i+1).is_some_and(|unit|currency(unit)))
                 && (words[i.saturating_sub(2)..(i+3).min(words.len())].iter().any(|t|currency(t)) ||
                 ['€','$','£'].iter().any(|unit|lower.contains(&format!("{unit}{w}"))||lower.contains(&format!("{w}{unit}"))||lower.contains(&format!("{w} {unit}"))||lower.contains(&format!("{unit} {w}"))))
             })
@@ -341,7 +341,7 @@ fn supports(kind: Kind, q: &[String], text: &str, words: &[String]) -> bool {
         },
         Kind::Person=>named_actor(q,text),
         Kind::Recipient=>named_participant(q,text,true),
-        Kind::Reason=>novel_text && (mentions("because parce due therefore since avoid prevent causing caused cause venant venait car puisque afin pour éviter empêchait donc faute grâce raison")||lower.contains(" to ") && !asks("cause caused conduit triggered")||lower.contains(" so ") || mentions("fail fails instead rather than not")),
+        Kind::Reason=>novel_text && (lower.contains("en hommage ") || mentions("because parce due therefore since avoid prevent causing caused cause venant venait car puisque afin pour éviter empêchait donc faute grâce raison")||lower.contains(" to ") && !asks("cause caused conduit triggered")||lower.contains(" so ") || mentions("fail fails instead rather than not")),
         Kind::Place=>novel_text&&mentions("in on at by behind beside underneath near inside outside under above with from within between left right next top dans sur sous près côté entre derrière devant dessus dessous au chez vers salle salon étage rue") ,
         Kind::Decision=>mentions("approved rejected declined accepted final confirmed agreed cancelled validé validée retenu retenue refusé rejeté approuvé accepté annulé décision"),
         Kind::Identifier if asks("port")=>words.windows(2).any(|p|p[0]=="port"&&p[1].parse::<u16>().is_ok()),
@@ -456,6 +456,83 @@ pub fn linked(q: &[String], body: &str) -> Option<Support> {
     if common == 0 {
         return None;
     }
+    if timeline::compatible(q, &words) && !says("pas sans without except sauf neither ni") {
+        let span = |clause: &str, kind| {
+            let start = body.find(clause)?;
+            Some(Support {
+                start,
+                end: start + clause.len(),
+                kind,
+            })
+        };
+        if requested(q) == Kind::Price
+            && asks("déjeuner lunch")
+            && !asks("petit breakfast")
+            && body.split_terminator(['.', '!', '?']).count() == 1
+            && words
+                .iter()
+                .filter(|w| matches!(w.as_str(), "chez" | "at"))
+                .count()
+                <= 1
+        {
+            let mut prices = body.split([',', '.', '!', '?']).filter(|clause| {
+                let part = terms(clause);
+                has(&part, "déjeuner midi lunch")
+                    && !has(&part, "petit breakfast soir dinner")
+                    && has(&part, "coûte costs cost tarif prix price")
+                    && part
+                        .windows(2)
+                        .filter(|pair| {
+                            number(&pair[0])
+                                && has(&pair[1..], "eur euro euros dollars dollar usd gbp pounds")
+                        })
+                        .count()
+                        == 1
+            });
+            if let Some(price) = prices.next() {
+                if prices.next().is_none() {
+                    return span(price, Kind::Price);
+                }
+            }
+        }
+        if (begins("qui") || begins("who")) && asks("reçu received") && common >= 2 {
+            let mut transfers =
+                body.split(['.', '!', '?', ',']).filter(|clause| {
+                    let Some((before, after)) = [
+                        " transférés à ",
+                        " transférées à ",
+                        " went to ",
+                        " transferred to ",
+                    ]
+                    .into_iter()
+                    .find_map(|pattern| clause.split_once(pattern)) else {
+                        return false;
+                    };
+                    let subject = terms(before);
+                    after.starts_with(char::is_uppercase)
+                    && !after.contains(" and ")
+                    && !after.contains(" et ")
+                    && !has(
+                        &terms(after),
+                        "headquarters office archive archives storage warehouse siège bureau dépôt",
+                    )
+                    && subject.iter().filter(|w|w.chars().count()>3 && q.contains(w)).count()>=2
+                    && subject.iter().any(|w| {
+                        q.contains(w)
+                            && has(
+                                std::slice::from_ref(w),
+                                "files documents dossiers records colis packages",
+                            )
+                    })
+                    && timeline::compatible(q, &terms(clause))
+                });
+            if let Some(transfer) = transfers.next() {
+                if transfers.next().is_none() {
+                    return span(transfer, Kind::Recipient);
+                }
+            }
+        }
+    }
     let person = begins("who") || begins("qui");
     if asks("why pourquoi") {
         return (common >= 3
@@ -480,11 +557,22 @@ pub fn linked(q: &[String], body: &str) -> Option<Support> {
     // Keep an explicit actor and verb together. A nearby approval does not
     // identify who performed a different action in the next sentence.
     if person && common >= 2 && !says("pas sans without") {
-        let actions="signé signed construit built approved approuvé vérifié checked rédigé drafted commissioned commandé";
+        let actions="signé signed construit built approved approuvé vérifié checked rédigé drafted commissioned commandé préparé prepared wrote";
         if let Some(verb) = q
             .iter()
             .find(|word| has(std::slice::from_ref(*word), actions))
         {
+            if matches!(verb.as_str(), "prepared" | "préparé" | "wrote")
+                && (body.split_terminator(['.', '!', '?']).count() != 1
+                    || !timeline::compatible(q, &words)
+                    || words
+                        .iter()
+                        .filter(|w| matches!(w.as_str(), "for" | "pour"))
+                        .count()
+                        > 1)
+            {
+                return None;
+            }
             let count = body
                 .split(['.', ',', '!', '?'])
                 .flat_map(|s| s.split(" et "))
@@ -495,7 +583,7 @@ pub fn linked(q: &[String], body: &str) -> Option<Support> {
                         && tokens.len() >= 3
                         && !q.contains(&tokens[0])
                         && !has(&tokens[..1], "the le la les des on for pour son his her it")
-                        && &tokens[1] == verb
+                        && (&tokens[1] == verb || (verb == "wrote" && tokens[1] == "drafted"))
                         && tokens[2..]
                             .iter()
                             .any(|w| w.chars().count() > 3 && q.contains(w))
@@ -857,11 +945,21 @@ fn locate_kind(kind: Kind, q: &[String], body: &str) -> Option<Support> {
             continue;
         }
         let words = terms(text);
+        let final_price = kind == Kind::Price && has(q, "final finale définitif définitive");
+        if final_price && !has(&words, "final finale définitif définitive") {
+            continue;
+        }
+        if kind == Kind::Price
+            && has(q, "initial initiale original")
+            && !has(&words, "initial initiale original")
+        {
+            continue;
+        }
         if anchors.iter().any(|anchor| !words.contains(anchor)) {
             // A dated continuation can resolve the subject of the preceding sentence.
-            if kind != Kind::Time
-                || !timeline::dated(q)
-                || !timeline::dated(&words)
+            let dated_time = kind == Kind::Time && timeline::dated(q) && timeline::dated(&words);
+            if !(dated_time
+                || (final_price && has(&words, "bill price cost amount montant coût facture prix")))
                 || !timeline::compatible(q, &words)
                 || text.split_whitespace().skip(1).any(|word| {
                     word.starts_with(char::is_uppercase) && !q.contains(&word.to_lowercase())
@@ -875,6 +973,14 @@ fn locate_kind(kind: Kind, q: &[String], body: &str) -> Option<Support> {
                 .next()?
                 .trim_start();
             if previous.is_empty() || anchors.iter().any(|a| !terms(previous).contains(a)) {
+                continue;
+            }
+            if final_price
+                && !has(
+                    &terms(previous),
+                    "initial initiale estimate estimation devis original",
+                )
+            {
                 continue;
             }
             start = context.len() - previous.len();
@@ -901,6 +1007,60 @@ fn locate_kind(kind: Kind, q: &[String], body: &str) -> Option<Support> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn final_amount_must_be_present_in_the_selected_span() {
+        let query = "What was the final cost for Orion?";
+        let q = terms(query);
+        let note = "The initial Orion estimate was 1900 dollars. The final bill was 1950 dollars.";
+        let proof = locate_query(query, &q, note).unwrap();
+        assert!(note[proof.start..proof.end].contains("1950 dollars"));
+        assert!(locate_query(query, &q, "The initial Orion estimate was 1900 dollars.").is_none());
+        assert!(locate_query(query,&q,"The initial Orion estimate was 1900 dollars. The final bill for Vega was 1950 dollars.").is_none());
+    }
+    #[test]
+    fn scoped_values_do_not_cross_subjects() {
+        let price = terms("Quel est le prix du déjeuner chez Orion ?");
+        let tariff = terms("Quel est le tarif du déjeuner chez Orion ?");
+        let body =
+            "Chez Orion, le déjeuner est proposé. Chez Vega, le buffet du midi coûte 12 euros.";
+        assert!(linked(&price, body).is_none());
+        assert!(linked(&tariff, body).is_none());
+        let lunch = "Chez Orion, le buffet du midi coûte 12 euros, contre 40 euros le soir.";
+        let proof = linked(&tariff, lunch).unwrap();
+        assert_eq!(
+            &lunch[proof.start..proof.end],
+            " le buffet du midi coûte 12 euros"
+        );
+        assert!(linked(&tariff, "Chez Orion, le petit déjeuner coûte 8 euros.").is_none());
+        let author = terms("Who wrote the proposal for Orion?");
+        assert!(linked(
+            &author,
+            "For Orion, Eli checked the budget. For Vega, Ada drafted the proposal."
+        )
+        .is_none());
+        assert!(linked(
+            &author,
+            "For Orion, Ada drafted the proposal and Eli checked the budget."
+        )
+        .is_some());
+        assert!(linked(
+            &terms("Who wrote the proposal for Orion in March 2025?"),
+            "For Orion, Ada drafted the proposal in April 2025."
+        )
+        .is_none());
+        let recipient = terms("Who received the Orion documents in May 2025?");
+        assert!(linked(&recipient, "The Orion documents went to Ada on 5 May 2025.").is_some());
+        assert!(linked(
+            &recipient,
+            "The Orion documents never went to Ada on 5 May 2025."
+        )
+        .is_none());
+        assert!(linked(
+            &recipient,
+            "The Orion documents went to Ada on 5 June 2025."
+        )
+        .is_none());
+    }
     #[test]
     fn scoped_values_need_a_matching_action() {
         assert!(super::linked(

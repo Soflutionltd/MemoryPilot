@@ -324,6 +324,55 @@ impl Engine {
         reranker: Option<&cross::Cross>,
         verify: bool,
     ) -> Result<SearchOutcome> {
+        self.search_prepared(query, vector, reranker, verify, &BTreeMap::new())
+    }
+    // Dictation may omit capitalization. Infer a name only from consistent
+    // mid-sentence capitalization in multiple documents of this snapshot.
+    fn verified_anchors(&self, query: &str, searcher: &tantivy::Searcher) -> Result<Vec<String>> {
+        let explicit = entities::anchors(query, searcher)?;
+        if !explicit.is_empty()
+            || !matches!(&self.vectors,Vectors::Neural(matrix) if matrix.can_focus())
+        {
+            return Ok(explicit);
+        }
+        let field = searcher.schema().get_field("body")?;
+        let tx = self.db.begin_read()?;
+        let docs = tx.open_table(TEXTS)?;
+        let mut keys = Vec::new();
+        for word in terms(query).into_iter().skip(1).take(48) {
+            if word.chars().count() < 4
+                || !word.chars().all(char::is_alphabetic)
+                || keys.contains(&word)
+            {
+                continue;
+            }
+            let count = searcher.doc_freq(&tantivy::Term::from_field_text(field, &word))?;
+            if !(2..=64).contains(&count) {
+                continue;
+            }
+            let ids = entities::focused_ids(std::slice::from_ref(&word), searcher)?;
+            let mut consistent = ids.len() as u64 == count;
+            for id in ids {
+                let row = docs.get(id)?.ok_or("Missing document")?;
+                if !entities::names(row.value()).any(|name| name == word) {
+                    consistent = false;
+                    break;
+                }
+            }
+            if consistent {
+                keys.push(word);
+            }
+        }
+        Ok(keys)
+    }
+    fn search_prepared(
+        &self,
+        query: &str,
+        vector: &[u8],
+        reranker: Option<&cross::Cross>,
+        verify: bool,
+        precomputed: &BTreeMap<(u64, usize, usize), f32>,
+    ) -> Result<SearchOutcome> {
         let tokens = terms(query);
         if tokens.is_empty() {
             return Ok(SearchOutcome {
@@ -334,45 +383,18 @@ impl Engine {
             });
         }
         let searcher = self.reader.searcher();
-        let anchors = if reranker.is_some() && (verify || timeline::dated(&tokens)) {
+        let anchors = if reranker.is_some() && verify {
+            self.verified_anchors(query, &searcher)?
+        } else if reranker.is_some() && timeline::dated(&tokens) {
             entities::anchors(query, &searcher)?
         } else {
             Vec::new()
         };
-        let input = self.parser.parse_query(&tokens.join(" "))?;
-        let lexical = searcher.search(&input, &TopDocs::with_limit(64).order_by_score())?;
-        let mut fusion = BTreeMap::<u64, f32>::new();
-        for (rank, (_, address)) in lexical.iter().enumerate() {
-            let col = searcher
-                .segment_reader(address.segment_ord)
-                .fast_fields()
-                .u64("key")?;
-            let id = col.first(address.doc_id).ok_or("missing id")?;
-            fusion.insert(id, 1.0 / (60 + rank) as f32);
-        }
         let day = if matches!(self.vectors, Vectors::Neural(_)) {
             calendar::exact_day(query, &tokens)
         } else {
             None
         };
-        if let Some(date) = day {
-            let constrained = self
-                .parser
-                .parse_query(&format!(r#"+"{date}" ({})"#, tokens.join(" ")))?;
-            for (rank, (_, address)) in searcher
-                .search(&constrained, &TopDocs::with_limit(64).order_by_score())?
-                .iter()
-                .enumerate()
-            {
-                let id = searcher
-                    .segment_reader(address.segment_ord)
-                    .fast_fields()
-                    .u64("key")?
-                    .first(address.doc_id)
-                    .ok_or("missing id")?;
-                *fusion.entry(id).or_default() += 1. / (60 + rank) as f32;
-            }
-        }
         let evidence = evidence::Evidence::new(&tokens);
         let constraints = if reranker.is_some() {
             answer::constraints(&tokens)
@@ -380,62 +402,103 @@ impl Engine {
             tokens.clone()
         };
         let required = evidence::Evidence::new(&constraints);
-        let expanded = evidence.expansion();
-        if !expanded.is_empty() {
-            let synonyms = self.parser.parse_query(&expanded)?;
-            for (rank, (_, address)) in searcher
-                .search(&synonyms, &TopDocs::with_limit(64).order_by_score())?
-                .iter()
-                .enumerate()
-            {
-                let id = searcher
-                    .segment_reader(address.segment_ord)
-                    .fast_fields()
-                    .u64("key")?
-                    .first(address.doc_id)
-                    .ok_or("missing id")?;
-                *fusion.entry(id).or_default() += 0.5 / (60 + rank) as f32;
+        let mut fusion = BTreeMap::<u64, f32>::new();
+        let mut neural_scores = None;
+        let mut focused_scores = BTreeMap::new();
+        if let Vectors::Neural(matrix) = &self.vectors {
+            if verify && !anchors.is_empty() && matrix.can_focus() {
+                for id in entities::focused_ids(&anchors, &searcher)? {
+                    focused_scores.insert(id, matrix.focused(id, vector)?);
+                    fusion.insert(id, 1. / 60.);
+                }
             }
         }
-        let mut neural_scores = None;
-        let dense = match &self.vectors {
-            Vectors::Dense(bytes) => neighbors(bytes, vector),
-            Vectors::Neural(matrix) => {
-                let scores = matrix.scores(vector)?;
-                let mut best = best_window(
-                    scores.iter().copied(),
-                    if reranker.is_some() { 512 } else { 64 },
-                );
-                if reranker.is_some() {
-                    // A repeated vector can otherwise occupy the entire shortlist.
-                    let mut bins = vec![None; 20001];
-                    for (i, &sim) in scores.iter().enumerate() {
-                        if sim == f32::NEG_INFINITY {
-                            continue;
-                        }
-                        let slot = &mut bins[((sim.clamp(-1., 1.) + 1.) * 10000.).round() as usize];
-                        if slot.is_none_or(|(prev, _)| sim > prev) {
-                            *slot = Some((sim, i as u64 + 1));
-                        }
-                    }
-                    let mut seen: HashSet<_> = best.iter().map(|&(_, id)| id).collect();
-                    best.extend(
-                        bins.into_iter()
-                            .rev()
-                            .flatten()
-                            .filter(|(_, id)| seen.insert(*id))
-                            .take(64),
-                    );
-                }
-                neural_scores = Some(scores);
-                best
+        if focused_scores.is_empty() {
+            let input = self.parser.parse_query(&tokens.join(" "))?;
+            let lexical = searcher.search(&input, &TopDocs::with_limit(64).order_by_score())?;
+            for (rank, (_, address)) in lexical.iter().enumerate() {
+                let col = searcher
+                    .segment_reader(address.segment_ord)
+                    .fast_fields()
+                    .u64("key")?;
+                let id = col.first(address.doc_id).ok_or("missing id")?;
+                fusion.insert(id, 1.0 / (60 + rank) as f32);
             }
-            Vectors::Sparse(index, count) => parallel(*count, |start, end| {
-                best_scores((start..end).map(|i| index.similarity(i, vector)))
-            }),
-        };
-        for (rank, (_, id)) in dense.iter().enumerate() {
-            *fusion.entry(*id).or_default() += 1.0 / (60 + rank) as f32;
+            if let Some(date) = day {
+                let constrained = self
+                    .parser
+                    .parse_query(&format!(r#"+"{date}" ({})"#, tokens.join(" ")))?;
+                for (rank, (_, address)) in searcher
+                    .search(&constrained, &TopDocs::with_limit(64).order_by_score())?
+                    .iter()
+                    .enumerate()
+                {
+                    let id = searcher
+                        .segment_reader(address.segment_ord)
+                        .fast_fields()
+                        .u64("key")?
+                        .first(address.doc_id)
+                        .ok_or("missing id")?;
+                    *fusion.entry(id).or_default() += 1. / (60 + rank) as f32;
+                }
+            }
+            let expanded = evidence.expansion();
+            if !expanded.is_empty() {
+                let synonyms = self.parser.parse_query(&expanded)?;
+                for (rank, (_, address)) in searcher
+                    .search(&synonyms, &TopDocs::with_limit(64).order_by_score())?
+                    .iter()
+                    .enumerate()
+                {
+                    let id = searcher
+                        .segment_reader(address.segment_ord)
+                        .fast_fields()
+                        .u64("key")?
+                        .first(address.doc_id)
+                        .ok_or("missing id")?;
+                    *fusion.entry(id).or_default() += 0.5 / (60 + rank) as f32;
+                }
+            }
+            let dense = match &self.vectors {
+                Vectors::Dense(bytes) => neighbors(bytes, vector),
+                Vectors::Neural(matrix) => {
+                    let scores = matrix.scores(vector)?;
+                    let mut best = best_window(
+                        scores.iter().copied(),
+                        if reranker.is_some() { 512 } else { 64 },
+                    );
+                    if reranker.is_some() {
+                        // A repeated vector can otherwise occupy the entire shortlist.
+                        let mut bins = vec![None; 20001];
+                        for (i, &sim) in scores.iter().enumerate() {
+                            if sim == f32::NEG_INFINITY {
+                                continue;
+                            }
+                            let slot =
+                                &mut bins[((sim.clamp(-1., 1.) + 1.) * 10000.).round() as usize];
+                            if slot.is_none_or(|(prev, _)| sim > prev) {
+                                *slot = Some((sim, i as u64 + 1));
+                            }
+                        }
+                        let mut seen: HashSet<_> = best.iter().map(|&(_, id)| id).collect();
+                        best.extend(
+                            bins.into_iter()
+                                .rev()
+                                .flatten()
+                                .filter(|(_, id)| seen.insert(*id))
+                                .take(64),
+                        );
+                    }
+                    neural_scores = Some(scores);
+                    best
+                }
+                Vectors::Sparse(index, count) => parallel(*count, |start, end| {
+                    best_scores((start..end).map(|i| index.similarity(i, vector)))
+                }),
+            };
+            for (rank, (_, id)) in dense.iter().enumerate() {
+                *fusion.entry(*id).or_default() += 1.0 / (60 + rank) as f32;
+            }
         }
         let read = self.db.begin_read()?;
         let docs = read.open_table(TEXTS)?;
@@ -475,8 +538,11 @@ impl Engine {
             let (support, confident) = evidence.score(&words, temporal);
             let priority =
                 support + score * (1.0 + coverage) * temporal + if literal { 1000.0 } else { 0.0 };
-            let (priority, confident) = if let Some(scores) = &neural_scores {
-                let similarity = scores[id as usize - 1];
+            let (priority, confident) = if let Some(similarity) = focused_scores
+                .get(&id)
+                .copied()
+                .or_else(|| neural_scores.as_ref().map(|scores| scores[id as usize - 1]))
+            {
                 let score = similarity
                     + if day.is_some() {
                         0.15 * support
@@ -516,7 +582,19 @@ impl Engine {
                 }
                 candidates.push((prior, id, trusted, document));
             }
-            let logits = model.batch(query, &candidates)?;
+            let logits = if precomputed.is_empty() {
+                model.batch(query, &candidates)?
+            } else {
+                candidates
+                    .iter()
+                    .map(|row| {
+                        precomputed
+                            .get(&(row.1, 0, row.3.len()))
+                            .copied()
+                            .ok_or("Missing pair score")
+                    })
+                    .collect::<std::result::Result<Vec<_>, _>>()?
+            };
             let reliable_prior = |id: u64, trusted: bool, logit: f32| {
                 let repeated = overlap.crowd(id) > 4;
                 trusted && (!repeated || day.is_some()) && logit >= -6.
@@ -592,7 +670,8 @@ impl Engine {
                 let cached = pair_scores
                     .iter()
                     .find(|row| row.0 == top[0] && passage == body)
-                    .map(|row| row.1);
+                    .map(|row| row.1)
+                    .or_else(|| precomputed.get(&(top[0], span.start, span.end)).copied());
                 let check = contrast::check(model, query, passage, cached)?;
                 if !check.accepts() {
                     support = None;

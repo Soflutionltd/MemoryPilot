@@ -26,13 +26,13 @@ fn projection(input: &Array2<f32>, weights: &mut &[f32], width: usize) -> Array2
     *weights = tail;
     let weights =
         ArrayView2::from_shape((input.ncols(), width), mat).expect("fixed projection layout");
-    if input.nrows() < 96 || width < 64 {
+    if input.nrows() < 24 || width < 64 {
         return input.dot(&weights);
     }
     // Distribute independent token rows without changing reduction order.
     use rayon::prelude::*;
     let mut out = Array2::zeros((input.nrows(), width));
-    let chunk = 64;
+    let chunk = if input.nrows() < 96 { 16 } else { 64 };
     out.as_slice_mut()
         .expect("contiguous projection")
         .par_chunks_mut(chunk * width)
@@ -250,6 +250,12 @@ mod tests {
         let mut packed = weights.as_slice().unwrap();
         assert_eq!(projection(&input, &mut packed, 128), expected);
         assert!(packed.is_empty());
+        for len in [23, 24, 31, 32, 63, 95, 96] {
+            let short = input.slice(s![..len, ..]).to_owned();
+            let mut view = weights.as_slice().unwrap();
+            assert_eq!(projection(&short, &mut view, 128), short.dot(&weights));
+            assert!(view.is_empty());
+        }
     }
     #[test]
     fn bounded_correction() {

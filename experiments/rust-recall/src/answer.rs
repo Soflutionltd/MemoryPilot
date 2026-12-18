@@ -244,11 +244,19 @@ pub fn supported(query: &str, q: &[String], body: &str, words: &[String]) -> boo
         "chargeable",
         "montant",
     ];
+    let monetary_amount = words.windows(2).any(|p| {
+        matches!(p[0].parse::<u16>(), Ok(1900..=2100))
+            && matches!(
+                p[1].as_str(),
+                "dollars" | "dollar" | "euros" | "euro" | "usd" | "eur" | "gbp" | "pounds"
+            )
+    });
     if asks(&cost)
-        && !(number
-            && (body.contains(['€', '$', '£'])
-                || mentions(&cost)
-                || mentions(&["dollars", "euros", "euro", "usd", "eur"]))
+        && !(monetary_amount
+            || number
+                && (body.contains(['€', '$', '£'])
+                    || mentions(&cost)
+                    || mentions(&["dollars", "euros", "euro", "usd", "eur"]))
             || mentions(&["free", "gratuit", "gratuite"]))
     {
         return false;

@@ -22,39 +22,39 @@ fn main() -> Check {
         Path::new(&std::env::var("RECALL_RANK_WEIGHTS")?),
     )?;
     let source = fs::read_to_string("texts")?;
-    let packed = fs::read("vectors")?;
+    use std::io::{BufReader, Read, Seek};
+    let mut vectors = fs::File::open("vectors")?;
+    assert_eq!(vectors.metadata()?.len(), 772_000_000);
     assert_eq!(source.lines().count(), 1_000_000);
-    assert_eq!(packed.len(), 772_000_000);
-    let index = engine.index_quantized(
-        source
-            .lines()
-            .zip(
-                packed
-                    .as_chunks::<772>()
-                    .0
-                    .iter()
-                    .map(|bytes| bytes.as_slice()),
-            )
-            .map(|(body, vector)| (body, Some(vector))),
-    )?;
-    for (id, row) in packed
-        .as_chunks::<772>()
-        .0
-        .iter()
-        .map(|bytes| bytes.as_slice())
-        .enumerate()
-    {
-        if index.quantized_row(id) != Some(row) {
+    let mut packed = vec![[0u8; 772]; 1_000_000];
+    vectors.read_exact(packed.as_flattened_mut())?;
+    let index = engine.index_owned_quantized(&source, packed)?;
+    drop(source);
+    vectors.rewind()?;
+    let mut reader = BufReader::with_capacity(1024 * 1024, vectors);
+    let mut row = [0; 772];
+    for id in 0..1_000_000 {
+        reader.read_exact(&mut row)?;
+        if index.quantized_row(id) != Some(row.as_slice()) {
             return Err("Native row mismatch".into());
         }
     }
-    drop(source);
-    drop(packed);
+    drop(reader);
+    let mut spans = Vec::with_capacity(2000);
     run(start, questions, |question| {
         let reply = engine.search_index(&index, question)?;
+        spans.push(
+            reply
+                .passage
+                .as_ref()
+                .map(|hit| (hit.index + 1, hit.start, hit.end)),
+        );
         Ok((
             reply.positions.into_iter().map(|pos| pos + 1).collect(),
             reply.passage.is_none(),
         ))
-    })
+    })?;
+    let output = fs::File::create_new("spans.json")?;
+    serde_json::to_writer(output, &spans)?;
+    Ok(())
 }

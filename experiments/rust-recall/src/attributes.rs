@@ -133,6 +133,35 @@ pub fn supported(q: &[String], body: &str, words: &[String]) -> bool {
     let ask = |values: &[&str]| any(q, values);
     let mentions = |values: &[&str]| any(words, values);
     let pair = |a, b| phrase(q, [a, b]);
+    if (pair("la", "banque")
+        && !mentions(&["banque", "bank"])
+        && mentions(&["virement"])
+        && !mentions(&["via", "auprès", "chez"]))
+        || (pair("how", "heavy")
+            && !mentions(&[
+                "kg",
+                "g",
+                "grams",
+                "kilograms",
+                "pounds",
+                "lbs",
+                "tons",
+                "ounces",
+                "tonnes",
+                "light",
+                "heavy",
+            ]))
+        || ((pair("tax", "rate") || (ask(&["taux"]) && ask(&["tva"])))
+            && !(body.contains('%') || mentions(&["percent", "pourcent", "exempt", "exonéré"])))
+        || (pair("which", "bank")
+            && phrase(words, ["bank", "transfer"])
+            && words.iter().filter(|w| *w == "bank").count() == 1
+            && !mentions(&["via", "through", "with", "from"]))
+        || (pair("quel", "architecte")
+            && !mentions(&["architecte", "conçu", "dessiné", "conçue", "dessinée"]))
+    {
+        return false;
+    }
     if (pair("code", "postal") || pair("postal", "code") || pair("zip", "code"))
         && !words
             .iter()
@@ -180,7 +209,9 @@ pub fn supported(q: &[String], body: &str, words: &[String]) -> bool {
         return false;
     }
     if pair("how", "large")
-        && ask(&["archive", "backup", "file", "database", "download"])
+        && ask(&[
+            "archive", "backup", "file", "database", "download", "log", "logs",
+        ])
         && !mentions(&[
             "bytes",
             "kb",
@@ -478,6 +509,10 @@ pub fn supported(q: &[String], body: &str, words: &[String]) -> bool {
                         .any(|w| w.bytes().any(|c| c.is_ascii_digit()) && !q.contains(w))
                         || mentions(&["hd", "uhd", "vga", "qhd"])
                 }
+                "file" | "fichier" if ask(&["format"]) => mentions(&[
+                    "json", "csv", "xml", "yaml", "xlsx", "tsv", "pdf", "parquet", "html", "zip",
+                    "txt", "png", "jpeg", "svg", "format",
+                ]),
                 "file" | "fichier" => {
                     mentions(&[
                         "file",

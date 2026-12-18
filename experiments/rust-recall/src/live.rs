@@ -94,13 +94,7 @@ impl VerifiedEngine {
             (
                 body,
                 vector.map(|bytes| {
-                    if bytes.len() != SIZE
-                        || !scale(bytes).is_finite()
-                        || scale(bytes) <= 0.
-                        || !bytes[4..].iter().any(|b| *b != 0)
-                    {
-                        return Err("Invalid stored embedding".into());
-                    }
+                    Self::validate_embedding(bytes)?;
                     Ok(bytes.try_into()?)
                 }),
             )
@@ -125,6 +119,42 @@ impl VerifiedEngine {
                 rows.push([0; SIZE]);
             }
         }
+        Self::assemble(self, bodies, rows, missing)
+    }
+    fn validate_embedding(bytes: &[u8]) -> Result<()> {
+        if bytes.len() != SIZE
+            || !scale(bytes).is_finite()
+            || scale(bytes) <= 0.
+            || !bytes[4..].iter().any(|b| *b != 0)
+        {
+            return Err("Invalid stored embedding".into());
+        }
+        Ok(())
+    }
+    /// Take ownership of a single authorized snapshot without duplicating its vectors.
+    pub fn index_owned_quantized(
+        &self,
+        documents: &str,
+        rows: Vec<[u8; SIZE]>,
+    ) -> Result<SearchIndex> {
+        let bodies: Vec<_> = documents.lines().collect();
+        if bodies.len() != rows.len() {
+            return Err("Document count mismatch".into());
+        }
+        for (text, row) in bodies.iter().zip(&rows) {
+            if text.trim().is_empty() || text.len() > 65536 {
+                return Err("Unsupported verified document length".into());
+            }
+            Self::validate_embedding(row)?;
+        }
+        self.assemble(bodies, rows, Vec::new())
+    }
+    fn assemble(
+        &self,
+        bodies: Vec<&str>,
+        mut rows: Vec<[u8; SIZE]>,
+        missing: Vec<(usize, &str)>,
+    ) -> Result<SearchIndex> {
         let workers = std::thread::available_parallelism()?.get().min(3);
         std::thread::scope(|scope| -> Result<SearchIndex> {
             let jobs = missing
@@ -148,21 +178,33 @@ impl VerifiedEngine {
             let body = schema.add_text_field("body", TEXT);
             let key = schema.add_u64_field("key", FAST);
             let index = Index::create_in_ram(schema.build());
-            let mut writer = index.writer_with_num_threads(1, 16_000_000)?;
-            let db = Database::builder()
-                .set_cache_size(1024 * 1024)
-                .create_with_backend(redb::backends::InMemoryBackend::new())?;
-            let tx = db.begin_write()?;
-            {
-                let mut docs = tx.open_table(TEXTS)?;
-                for (position, text) in bodies.into_iter().enumerate() {
-                    let id = position as u64 + 1;
-                    docs.insert(id, text)?;
-                    writer.add_document(doc!(body=>text,key=>id))?;
+            let threads = if bodies.len() >= 4096 { workers } else { 1 };
+            let mut writer = index.writer_with_num_threads(threads, threads * 16_000_000)?;
+            let build_db = || -> Result<Database> {
+                let db = Database::builder()
+                    .set_cache_size(1024 * 1024)
+                    .create_with_backend(redb::backends::InMemoryBackend::new())?;
+                let tx = db.begin_write()?;
+                {
+                    let mut docs = tx.open_table(TEXTS)?;
+                    for (position, &text) in bodies.iter().enumerate() {
+                        let id = position as u64 + 1;
+                        docs.insert(id, text)?;
+                    }
                 }
+                tx.commit()?;
+                Ok(db)
+            };
+            let database = (threads > 1)
+                .then(|| scope.spawn(move || build_db().map_err(|error| error.to_string())));
+            for (position, &text) in bodies.iter().enumerate() {
+                writer.add_document(doc!(body=>text,key=>position as u64+1))?;
             }
-            tx.commit()?;
             writer.commit()?;
+            let db = match database {
+                Some(job) => job.join().map_err(|_| "Document storage stopped")??,
+                None => build_db()?,
+            };
             writer.wait_merging_threads()?;
             for job in jobs {
                 for (i, v) in job.join().map_err(|_| "Document encoder stopped")?? {
@@ -189,8 +231,58 @@ impl VerifiedEngine {
             return Err("Index belongs to another model instance".into());
         }
         let engine = &index.engine;
-        let vector = neural::quantize(&self.encoder.encode(&format!("Query: {query}"))?)?;
-        let outcome = engine.search(query, &vector, Some(&self.ranker), true)?;
+        let encode = || neural::quantize(&self.encoder.encode(&format!("Query: {query}"))?);
+        // Only overlap independent inference on an immutable authorized snapshot.
+        let mut candidates = Vec::new();
+        if matches!(&engine.vectors,Vectors::Neural(matrix) if matrix.can_focus()) {
+            let searcher = engine.reader.searcher();
+            let keys = engine.verified_anchors(query, &searcher)?;
+            let ids = entities::focused_ids(&keys, &searcher)?;
+            if !ids.is_empty() && ids.len() <= 4 {
+                let tx = engine.db.begin_read()?;
+                let table = tx.open_table(TEXTS)?;
+                for id in ids {
+                    let text = table
+                        .get(id)?
+                        .ok_or("Missing candidate")?
+                        .value()
+                        .to_owned();
+                    candidates.push((0., id, false, text));
+                }
+            }
+        }
+        let mut scores = BTreeMap::new();
+        let vector = if candidates.is_empty() {
+            encode()?
+        } else {
+            std::thread::scope(|scope| -> Result<_> {
+                let embedding = scope.spawn(|| encode().map_err(|error| error.to_string()));
+                let mut keys: Vec<_> = candidates
+                    .iter()
+                    .map(|row| (row.1, 0, row.3.len()))
+                    .collect();
+                // Reuse a passage score only for the exact byte range later selected.
+                if candidates.len() <= 2 {
+                    let tokens = terms(query);
+                    for i in 0..candidates.len() {
+                        let (_, id, _, text) = &candidates[i];
+                        if let Some(span) = proof::locate_query(query, &tokens, text)
+                            .filter(|s| s.needs_contrast() && (s.start != 0 || s.end != text.len()))
+                        {
+                            let part = text
+                                .get(span.start..span.end)
+                                .ok_or("Invalid partial evidence")?;
+                            keys.push((*id, span.start, span.end));
+                            candidates.push((0., *id, false, part.to_owned()));
+                        }
+                    }
+                }
+                let logits = self.ranker.batch(query, &candidates)?;
+                scores.extend(keys.into_iter().zip(logits));
+                Ok(embedding.join().map_err(|_| "Query encoder stopped")??)
+            })?
+        };
+        let outcome = engine.search_prepared(query, &vector, Some(&self.ranker), true, &scores)?;
         let positions = outcome
             .top
             .iter()

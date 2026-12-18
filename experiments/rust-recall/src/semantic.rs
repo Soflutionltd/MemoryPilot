@@ -14,6 +14,25 @@ pub struct Matrix {
     #[cfg(feature = "native-store")]
     pub(super) hidden: std::collections::BTreeSet<usize>,
 }
+impl Matrix {
+    pub(super) fn focused(&self, id: u64, query: &[u8]) -> Result<f32> {
+        let row = self.resident_row(id as usize - 1).ok_or("Missing vector")?;
+        let score = similarity(row, query, scale(query));
+        if !score.is_finite() {
+            return Err("Invalid neural scores".into());
+        }
+        Ok(score)
+    }
+    pub(super) fn can_focus(&self) -> bool {
+        #[cfg(feature = "native-store")]
+        if !self.hidden.is_empty() {
+            return false;
+        }
+        self.resident
+            .as_ref()
+            .is_some_and(|rows| rows.len() >= 4096)
+    }
+}
 fn similarity(row: &[u8], query: &[u8], qscale: f32) -> f32 {
     let dot: i32 = row[4..]
         .iter()
