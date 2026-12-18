@@ -285,16 +285,32 @@ fn today() -> String {
         .format("%Y-%m-%d")
         .to_string()
 }
-fn daily(vault: &std::sync::Mutex<Vault>, day: &str) -> Fallible<bool> {
+fn cloud_root() -> Fallible<std::path::PathBuf> {
     let cloud = dirs::home_dir()
         .ok_or("Missing home")?
         .join("Library/Mobile Documents/com~apple~CloudDocs/MemoryPilot");
+    if cloud.canonicalize()? != cloud {
+        return Err("Invalid cloud directory".into());
+    }
+    Ok(cloud)
+}
+fn daily(vault: &std::sync::Mutex<Vault>, day: &str, cloud: &Path) -> Fallible<bool> {
     let snapshot = vault.lock().map_err(|_| "Vault lock")?.snapshot()?;
     let key = key_for(&snapshot.owner, true)?;
-    publish(&cloud, day, &snapshot, &key)
+    publish(cloud, day, &snapshot, &key)
 }
-/// Start only for a live owner session. A rehearsal must never write to iCloud.
+/// The live service and the isolated launch test use distinct destinations.
 pub(super) fn start(vault: Vault) -> Fallible<std::sync::Arc<std::sync::Mutex<Vault>>> {
+    schedule(vault, None)
+}
+type Trial = (
+    std::path::PathBuf,
+    std::sync::mpsc::SyncSender<Option<(String, bool)>>,
+);
+fn schedule(
+    vault: Vault,
+    trial: Option<Trial>,
+) -> Fallible<std::sync::Arc<std::sync::Mutex<Vault>>> {
     let vault = std::sync::Arc::new(std::sync::Mutex::new(vault));
     attach(&vault)?;
     let handle = std::sync::Arc::downgrade(&vault);
@@ -305,7 +321,15 @@ pub(super) fn start(vault: Vault) -> Fallible<std::sync::Arc<std::sync::Mutex<Va
             while let Some(active) = handle.upgrade() {
                 let day = today();
                 if verified.as_ref() != Some(&day) {
-                    match daily(&active, &day) {
+                    let attempt = trial
+                        .as_ref()
+                        .map_or_else(cloud_root, |t| Ok(t.0.clone()))
+                        .and_then(|root| daily(&active, &day, &root));
+                    if let Some((_, notify)) = &trial {
+                        let _ = notify.send(attempt.ok().map(|created| (day, created)));
+                        break;
+                    }
+                    match attempt {
                         Ok(_) => verified = Some(day),
                         Err(_) => eprintln!(
                             "MemoryPilot daily backup unavailable. Check iCloud and LocalVault."
@@ -317,6 +341,108 @@ pub(super) fn start(vault: Vault) -> Fallible<std::sync::Arc<std::sync::Mutex<Va
             }
         })?;
     Ok(vault)
+}
+/// Only a purpose-built copy can have this authenticated owner.
+pub fn verify_startup(folder: &Path, restore_day: Option<String>) -> Fallible<Value> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let label = folder
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("Missing trial label")?;
+    if !label.starts_with("mp-trial-")
+        || !label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        || folder.canonicalize()? != folder
+        || folder.metadata()?.mode() & 0o077 != 0
+    {
+        return Err("Not a private trial".into());
+    }
+    let path = folder.join("trial.redb");
+    if path.canonicalize()? != path || path.metadata()?.nlink() != 1 {
+        return Err("Invalid trial path".into());
+    }
+    let head: [u8; 32] = std::fs::read(folder.join("trial.head"))?
+        .try_into()
+        .map_err(|_| "Invalid checkpoint")?;
+    let vault = reopen(
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)?,
+        label,
+        head,
+    )?;
+    let manifest = vault.base.manifest()?;
+    let root = cloud_root()?.join(label);
+    let (active, day, created) = if let Some(date) = restore_day {
+        let day = chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d")?.to_string();
+        (
+            std::sync::Arc::new(std::sync::Mutex::new(vault)),
+            day,
+            false,
+        )
+    } else {
+        if !root.try_exists()? {
+            std::fs::DirBuilder::new().mode(0o700).create(&root)?;
+        }
+        let (send, recv) = std::sync::mpsc::sync_channel(1);
+        let active = schedule(vault, Some((root.clone(), send)))?;
+        let (day, created) = recv
+            .recv_timeout(std::time::Duration::from_secs(600))?
+            .ok_or("Daily task failed")?;
+        (active, day, created)
+    };
+    let prefix = format!("native-{day}-");
+    let mut verified = 0;
+    for row in std::fs::read_dir(root)? {
+        let row = row?;
+        if row.file_name().to_string_lossy().starts_with(&prefix)
+            && row.path().join("verified").is_file()
+        {
+            let mut recovered = recover_daily(&row.path(), &day, label)?;
+            let original = active.lock().map_err(|_| "Vault lock")?;
+            if recovered.base.manifest()? != manifest
+                || recovered.head.0 != original.head.0
+                || recovered.full_default() != original.full_default()
+                || recovered.head.1 == original.head.1
+            {
+                return Err("Rehearsal mismatch".into());
+            }
+            drop(original);
+            let mut peer = super::mcp::Peer::new(label, "trial", recovered.connect("trial")?);
+            let input=br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"protection_status","arguments":{}}}
+"#;
+            let mut output = Vec::new();
+            peer.serve(
+                &std::sync::Mutex::new(recovered),
+                None,
+                &input[..],
+                &mut output,
+            )?;
+            let replies = serde_json::Deserializer::from_slice(&output)
+                .into_iter::<Value>()
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            if replies.len() != 2
+                || replies[0]["result"]["protocolVersion"] != "2025-06-18"
+                || replies[1]["id"] != 2
+                || serde_json::from_str::<Value>(
+                    replies[1]["result"]["content"][0]["text"]
+                        .as_str()
+                        .ok_or("No policy")?,
+                )? != json!({"reversible":true,"permanent_deletion":false})
+            {
+                return Err("Restored MCP policy mismatch".into());
+            }
+            verified += 1;
+        }
+    }
+    if verified != 1 {
+        return Err("Expected one daily version".into());
+    }
+    Ok(json!({"mcp":true,"created":created,"verified":verified,"tables":manifest.len(),"day":day}))
 }
 fn approve(app: &str, rule: &str, mode: &str) -> bool {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

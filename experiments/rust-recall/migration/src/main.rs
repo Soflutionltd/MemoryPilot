@@ -138,6 +138,36 @@ fn run() -> Result<()> {
         }
         counts[entry.name] = serde_json::json!(entry.rows);
     }
+    #[cfg(all(feature = "verified-search", target_os = "macos"))]
+    if std::env::var_os("MP_PREPARE_STARTUP_COPY").is_some() {
+        use memorypilot_transfer::vault::{personal, Vault};
+        let folder = Path::new(&args[1]);
+        let label = folder
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or("Missing rehearsal label")?;
+        if !label.starts_with("mp-trial-")
+            || !label
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        {
+            return Err("Invalid rehearsal label".into());
+        }
+        let mut vault = Vault::provision(store, label)?;
+        vault.set_full_default(true)?;
+        let dest = options.open(folder.join("trial.redb"))?;
+        let active = personal::provision_copy(dest.try_clone()?, label)?;
+        let checkpoint = vault.rekey_into(active, &dest)?;
+        use std::io::Write;
+        let mut stamp = options.open(folder.join("trial.head"))?;
+        stamp.write_all(&checkpoint)?;
+        stamp.sync_all()?;
+        println!(
+            "{}",
+            serde_json::json!({"memories":counts["0.memories"],"conversations":counts["1.conversations"]})
+        );
+        return Ok(());
+    }
     let mut lookups = serde_json::json!({});
     for (name, field) in [
         ("0.memories", "id"),
@@ -369,7 +399,7 @@ fn verify_access(
         let active = personal::provision_copy(live.try_clone()?, "owner")?;
         let active_head = copy.rekey_into(active, &live)?;
         drop(copy);
-        let mut reopened = personal::reopen(live, "owner", active_head)?;
+        let mut reopened = personal::reopen(live.try_clone()?, "owner", active_head)?;
         let identity = reopened.session("owner", "all-projects", &full_key)?;
         if identity.get(&id).is_none_or(|m| m.content != "confirmed")
             || identity.conversation_ids()?.len() != thread_count
@@ -397,6 +427,19 @@ fn verify_access(
             .is_ok()
         {
             return Err("Purge was permitted".into());
+        }
+        let edited_head = guard.checkpoint();
+        drop(guard);
+        drop(host);
+        let mut resumed = personal::reopen(live, "owner", edited_head)?;
+        let identity = resumed.session("owner", "all-projects", &full_key)?;
+        if identity
+            .get(&id)
+            .is_none_or(|m| m.content != "isolated edit" || m.archived)
+            || identity.revisions(&id).map(|items| items.len()) != Some(6)
+            || identity.conversation_ids()?.len() != thread_count
+        {
+            return Err("Personal edit lost after reopening".into());
         }
     }
     let checkpoint = vault.backup(&backup)?;
@@ -752,6 +795,8 @@ fn probe_search(
         include_str!("../../fixtures/reader.json"),
         include_str!("../../fixtures/fresh.json"),
         include_str!("../../fixtures/relations.json"),
+        include_str!("../../fixtures/field-check.json"),
+        include_str!("../../fixtures/blind-next.json"),
     ] {
         let extra: Vec<[String; 4]> = serde_json::from_str(fixture)?;
         let ids = insert(vault, &mut inserter, &extra)?;
@@ -836,7 +881,7 @@ fn probe_search(
         return Err("Archived source entered episodes".into());
     }
     Ok(
-        serde_json::json!({"load_ms":load_ms,"documents":count,"write_ms":write_ms,"held_out":held_out,"reader":suites[0],"fresh":suites[1],"relations":suites[2],"unrelated_ms":unrelated_ms,"cold_warm_ms":times,"repeat_ms":preparation,"sorted_ms":latency,"evidence":evidence,"exact":exact}),
+        serde_json::json!({"load_ms":load_ms,"documents":count,"write_ms":write_ms,"held_out":held_out,"reader":suites[0],"fresh":suites[1],"relations":suites[2],"field":suites[3],"next":suites[4],"unrelated_ms":unrelated_ms,"cold_warm_ms":times,"repeat_ms":preparation,"sorted_ms":latency,"evidence":evidence,"exact":exact}),
     )
 }
 #[cfg(test)]

@@ -34,3 +34,8 @@ legacy = ["dep:rusqlite"]
 name="rehearse"
 path="src/main.rs"
 required-features=["legacy"]
+
+[[bin]]
+name="native-startup-check"
+path="src/startup_check.rs"
+required-features=["verified-search"]

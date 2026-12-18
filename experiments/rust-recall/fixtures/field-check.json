@@ -1,0 +1,146 @@
+[
+  [
+    "La maquette de Solviane est stockée dans le casier bleu du sous-sol. Le double de la clé est chez le gardien.",
+    "Où se trouve la maquette de Solviane ?",
+    "Quel est le numéro du casier de Solviane ?",
+    "casier bleu"
+  ],
+  [
+    "Pour les sorties de Mireval, Anaïs valide les itinéraires et Simon réserve les vélos.",
+    "Qui réserve les vélos pour les sorties de Mireval ?",
+    "Qui répare les vélos de Mireval ?",
+    "Simon"
+  ],
+  [
+    "L’atelier Rivemer a lieu le vendredi à 18h30. Les inscriptions sont closes la veille.",
+    "À quelle heure commence l’atelier Rivemer du vendredi ?",
+    "À quelle heure se termine l’atelier Rivemer ?",
+    "18h30"
+  ],
+  [
+    "Les sauvegardes du projet Avelor sont conservées pendant 45 jours sur un serveur hors ligne.",
+    "Pendant combien de jours garde-t-on les sauvegardes d’Avelor ?",
+    "Quel est le quota de stockage des sauvegardes d’Avelor ?",
+    "45 jours"
+  ],
+  [
+    "La livraison de Céravie a été reportée au 16 avril 2025 à cause de la grève des transports.",
+    "Pourquoi la livraison de Céravie a-t-elle été retardée ?",
+    "Combien de colis contient la livraison de Céravie ?",
+    "grève des transports"
+  ],
+  [
+    "Le café du Belvédor facture 14 euros pour le déjeuner et 5 euros pour le goûter.",
+    "Quel est le prix du déjeuner au Belvédor ?",
+    "Quel est le prix du petit déjeuner au Belvédor ?",
+    "14 euros"
+  ],
+  [
+    "Le conseil de Portelune a refusé la proposition de fermer le quai. Il a approuvé la création d’une piste cyclable.",
+    "Quelle mesure a été approuvée par le conseil de Portelune ?",
+    "Qui a proposé de fermer le quai de Portelune ?",
+    "piste cyclable"
+  ],
+  [
+    "Le module Oryvale transmet les alertes par courriel. Les résumés sont publiés sur le tableau de bord.",
+    "Quel canal utilise Oryvale pour les alertes ?",
+    "À quelle adresse électronique Oryvale envoie-t-il ses alertes ?",
+    "courriel"
+  ],
+  [
+    "Le serveur de Tisserande écoute sur le port 8247 depuis la migration. Avant, il utilisait le port 8102.",
+    "Quel port Tisserande utilise-t-il depuis la migration ?",
+    "Quand la migration du serveur Tisserande a-t-elle eu lieu ?",
+    "8247"
+  ],
+  [
+    "À l’hôtel Palméra, la chambre de Lucien donne sur le jardin. Lucien préfère le calme à la vue sur la mer.",
+    "Sur quoi donne la chambre de Lucien au Palméra ?",
+    "À quel étage se trouve la chambre de Lucien au Palméra ?",
+    "jardin"
+  ],
+  [
+    "Le contrat Orvélie a été signé à Nantes le 11 mars 2026. La première livraison est prévue en mai.",
+    "Dans quelle ville le contrat Orvélie a-t-il été signé ?",
+    "Quel est le montant du contrat Orvélie ?",
+    "Nantes"
+  ],
+  [
+    "Le festival Roselière prête six micros et trois enceintes à chaque groupe.",
+    "Combien de micros un groupe peut-il emprunter à Roselière ?",
+    "Quelle est la marque des micros de Roselière ?",
+    "six micros"
+  ],
+  [
+    "The Greyhaven museum stores its maps in the east archive. Prints are kept upstairs.",
+    "Where does Greyhaven keep its maps?",
+    "Who catalogued the Greyhaven maps?",
+    "east archive"
+  ],
+  [
+    "At Cedarwick, Doris approved the budget. Omar drafted it and Nina checked the totals.",
+    "Who approved the Cedarwick budget?",
+    "How much was the Cedarwick budget?",
+    "Doris"
+  ],
+  [
+    "The Fernbank bus leaves the station at 07:25 and arrives at the pier at 08:15.",
+    "What time does the Fernbank bus leave the station?",
+    "How many seats are on the Fernbank bus?",
+    "07:25"
+  ],
+  [
+    "For cloudless nights, the Westmere observatory lends ten binoculars and two tripods to the school.",
+    "How many tripods does Westmere lend to the school?",
+    "Which brand of binoculars does Westmere lend?",
+    "two tripods"
+  ],
+  [
+    "Because the stage floor was wet, the Coralbay performance moved inside the town hall.",
+    "Why was the Coralbay performance moved indoors?",
+    "What time did the Coralbay performance begin?",
+    "stage floor was wet"
+  ],
+  [
+    "The Mintgrove worker retries failed uploads after 15 seconds. It gives up after four attempts.",
+    "How long does Mintgrove wait before retrying an upload?",
+    "What file format does Mintgrove upload?",
+    "15 seconds"
+  ],
+  [
+    "On 4 July 2025, the Fairwick studio switched from linen to recycled cotton for its bags.",
+    "What material did Fairwick use for bags after the change?",
+    "Which supplier delivers cotton to Fairwick?",
+    "recycled cotton"
+  ],
+  [
+    "The Northvale library membership costs 28 dollars per year. Children join free of charge.",
+    "What is the annual price of a Northvale library membership for adults?",
+    "How much is a lost card at Northvale library?",
+    "28 dollars"
+  ],
+  [
+    "The autumn meeting for Merrowfield is on 19 October 2026 in the old railway hall.",
+    "On what date is the Merrowfield autumn meeting?",
+    "What is the street address of the Merrowfield meeting venue?",
+    "19 October 2026"
+  ],
+  [
+    "The Larchmont release was postponed because the rollback test failed. A new review is due Friday.",
+    "What caused the Larchmont release delay?",
+    "Which engineer ran the Larchmont rollback test?",
+    "rollback test failed"
+  ],
+  [
+    "For Glenbarrow, Imogen sent the signed contract to Hector. Hector filed it in the legal archive.",
+    "Who received the signed Glenbarrow contract from Imogen?",
+    "Who signed the contract for Glenbarrow?",
+    "Hector"
+  ],
+  [
+    "The Starbrook sensor exports readings as CSV. The dashboard reads them once every three minutes.",
+    "What format does Starbrook use to export sensor readings?",
+    "What is the maximum range of the Starbrook sensor?",
+    "CSV"
+  ]
+]

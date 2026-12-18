@@ -1,0 +1,122 @@
+[
+  [
+    "Le dépôt du chantier Clairval est situé rue des Pins à Angers. Les livraisons y arrivent le jeudi.",
+    "Dans quelle ville est le dépôt de Clairval ?",
+    "Quel est le code postal du dépôt de Clairval ?",
+    "Angers"
+  ],
+  [
+    "L’équipe de Valbrune a avancé la réunion au 14 mai 2026 parce que la salle sera fermée en juin.",
+    "Pourquoi la réunion de Valbrune a-t-elle été avancée ?",
+    "À quelle heure débute la réunion de Valbrune ?",
+    "salle sera fermée"
+  ],
+  [
+    "Les fichiers du service Canopille sont exportés au format JSON. Le guide est en PDF.",
+    "Quel format est utilisé pour les fichiers exportés de Canopille ?",
+    "Quel est le poids du guide de Canopille ?",
+    "JSON"
+  ],
+  [
+    "Le forfait randonnée à Nivélo coûte 32 euros par personne. Le repas est inclus.",
+    "Quel est le prix du forfait randonnée à Nivélo ?",
+    "Quel est le tarif enfant à Nivélo ?",
+    "32 euros"
+  ],
+  [
+    "La répétition de Marélys commence à 16h20 et finit à 18h00.",
+    "À quelle heure commence la répétition de Marélys ?",
+    "Dans quelle salle se tient la répétition de Marélys ?",
+    "16h20"
+  ],
+  [
+    "À Hauterive, les cartes sont conservées dans le coffre de la mairie. Léa détient la clé.",
+    "Où garde-t-on les cartes de Hauterive ?",
+    "Qui a dessiné les cartes de Hauterive ?",
+    "coffre"
+  ],
+  [
+    "Le service Véliane répond aux demandes sous 72 heures après réception du dossier.",
+    "De combien de temps dispose Véliane pour répondre aux demandes ?",
+    "Quel est le numéro de téléphone de Véliane ?",
+    "72 heures"
+  ],
+  [
+    "Pour le festival Coraline, Farid a signé le contrat et Émilie a vérifié la facture.",
+    "Qui a signé le contrat du festival Coraline ?",
+    "Qui a rédigé le contrat du festival Coraline ?",
+    "Farid"
+  ],
+  [
+    "La sortie des nouveaux vélos de Prévalon est prévue le 8 août 2027. La réservation est obligatoire.",
+    "À quelle date est prévue la sortie des vélos de Prévalon ?",
+    "Combien de vélos sont disponibles à Prévalon ?",
+    "8 août 2027"
+  ],
+  [
+    "Le guide de Brumeval recommande le train plutôt que la voiture pour éviter les embouteillages.",
+    "Quel moyen de transport recommande le guide de Brumeval ?",
+    "Quel est le prix du train à Brumeval ?",
+    "train"
+  ],
+  [
+    "The Bellwater archive keeps original receipts in a locked cabinet. Scans are stored online.",
+    "Where are the original Bellwater receipts kept?",
+    "Who has the key to the Bellwater cabinet?",
+    "locked cabinet"
+  ],
+  [
+    "At Hillbrook the public workshop starts at 09:40. Staff arrive at 08:15.",
+    "When does the Hillbrook public workshop start?",
+    "What time does the Hillbrook workshop end?",
+    "09:40"
+  ],
+  [
+    "The Brightfen transfer was cancelled because the receiving account was closed.",
+    "Why was the Brightfen transfer cancelled?",
+    "Which bank handled the Brightfen transfer?",
+    "receiving account was closed"
+  ],
+  [
+    "The Stonewick ferry fare is 12 pounds for a single crossing. Dogs travel free.",
+    "How much is a single crossing on the Stonewick ferry?",
+    "How much is a return ticket on the Stonewick ferry?",
+    "12 pounds"
+  ],
+  [
+    "Elise approved the Sandford design on 13 January 2025. Trevor built the prototype.",
+    "Who built the Sandford prototype?",
+    "Who commissioned the Sandford prototype?",
+    "Trevor"
+  ],
+  [
+    "The Greenfold backup job runs every six hours and retains copies for 21 days.",
+    "How long are Greenfold backup copies retained?",
+    "How large is a Greenfold backup?",
+    "21 days"
+  ],
+  [
+    "The Meadowpark committee voted to open the garden on 17 March 2026. Rain delayed the ceremony.",
+    "What date was chosen for the Meadowpark garden opening?",
+    "How many people voted on the Meadowpark garden opening?",
+    "17 March 2026"
+  ],
+  [
+    "At Pearbrook the apiary produces eight jars of honey per week in spring.",
+    "How many jars of honey does Pearbrook produce each week in spring?",
+    "How many hives does Pearbrook have?",
+    "eight jars"
+  ],
+  [
+    "The Rainhill client connects to port 5176 over TCP. UDP is disabled.",
+    "Which port does the Rainhill client connect to?",
+    "Which operating system runs the Rainhill client?",
+    "5176"
+  ],
+  [
+    "The Cedarshore guides switched from paper to digital maps in September 2024.",
+    "What kind of maps did Cedarshore guides use before the switch?",
+    "Which company supplied Cedarshore digital maps?",
+    "paper"
+  ]
+]
