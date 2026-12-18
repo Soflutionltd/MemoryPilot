@@ -825,6 +825,7 @@ dependencies = [
  "chacha20poly1305",
  "chrono",
  "dirs",
+ "rayon",
  "redb",
  "rusqlite",
  "rust-recall-lab",

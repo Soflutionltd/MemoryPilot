@@ -177,16 +177,33 @@ impl Transfer {
     ) -> Result<()> {
         let mut digest = Sha256::new();
         let mut rows = 0;
-        for offset in 0..relation.chunks {
-            let batch: Vec<Row> = self.read(relation.first + offset)?;
-            for (slot, row) in batch.into_iter().enumerate() {
-                if row.len() != relation.fields.len() {
-                    return Err("Malformed row".into());
+        use rayon::prelude::*;
+        // Authenticate in bounded waves. Digest order and callbacks remain serial.
+        const WAVE: usize = 6;
+        for start in (0..relation.chunks).step_by(WAVE) {
+            let end = start.saturating_add(WAVE as u64).min(relation.chunks);
+            let read_block = |offset: u64| {
+                self.read::<Vec<Row>>(relation.first + offset)
+                    .map_err(|error| error.to_string())
+            };
+            let batches = if end - start == 1 {
+                vec![read_block(start)]
+            } else {
+                (0..(end - start) as usize)
+                    .into_par_iter()
+                    .map(|index| read_block(start + index as u64))
+                    .collect()
+            };
+            for (offset, batch) in (start..end).zip(batches) {
+                for (slot, row) in batch?.into_iter().enumerate() {
+                    if row.len() != relation.fields.len() {
+                        return Err("Malformed row".into());
+                    }
+                    let raw = Zeroizing::new(bincode::serialize(&row)?);
+                    digest.update(raw.as_slice());
+                    rows += 1;
+                    f(relation.first + offset, slot, &row)?;
                 }
-                let raw = Zeroizing::new(bincode::serialize(&row)?);
-                digest.update(raw.as_slice());
-                rows += 1;
-                f(relation.first + offset, slot, &row)?;
             }
         }
         if rows != relation.rows || digest.finalize().as_slice() != relation.digest {
@@ -198,6 +215,30 @@ impl Transfer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parallel_visits_preserve_block_order_and_reject_digest_mismatches() -> Result<()> {
+        let path = std::env::temp_dir().join(format!("mp-wave-test-{}", std::process::id()));
+        let file = File::create_new(&path)?;
+        std::fs::remove_file(path)?;
+        let store = Transfer::from_file(file, &[7; 32])?;
+        let mut relation = store.append(
+            1,
+            "events".into(),
+            vec!["seq".into()],
+            (0..30000).map(|id| Ok(vec![Cell::Int(id)])),
+        )?;
+        assert!(relation.chunks > 6);
+        let mut next = 0;
+        store.visit(&relation, |row| {
+            assert!(row[0] == Cell::Int(next));
+            next += 1;
+            Ok(())
+        })?;
+        assert_eq!(next, 30000);
+        relation.digest[0] ^= 1;
+        assert!(store.visit(&relation, |_| Ok(())).is_err());
+        Ok(())
+    }
     #[test]
     fn typed_roundtrip_rejects_wrong_keys_and_rewrites() {
         let path = std::env::temp_dir().join(format!("mp-transfer-{}", std::process::id()));
