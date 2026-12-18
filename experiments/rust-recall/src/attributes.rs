@@ -133,6 +133,78 @@ pub fn supported(q: &[String], body: &str, words: &[String]) -> bool {
     let ask = |values: &[&str]| any(q, values);
     let mentions = |values: &[&str]| any(words, values);
     let pair = |a, b| phrase(q, [a, b]);
+    if (pair("code", "postal") || pair("postal", "code") || pair("zip", "code"))
+        && !words
+            .iter()
+            .any(|w| matches!(w.len(), 5..=6) && w.bytes().all(|c| c.is_ascii_digit()))
+        && !phrase(words, ["postal", "code"])
+        && !phrase(words, ["code", "postal"])
+    {
+        return false;
+    }
+    if ask(&["phone", "téléphone", "mobile"])
+        && ask(&["number", "numéro"])
+        && !body
+            .split(|c: char| !c.is_ascii_digit() && !"+() .-".contains(c))
+            .any(|part| matches!(part.bytes().filter(u8::is_ascii_digit).count(), 7..=15))
+    {
+        return false;
+    }
+    if (pair("operating", "system") || ask(&["os", "exploitation"]) && ask(&["système", "os"]))
+        && !mentions(&[
+            "windows",
+            "linux",
+            "macos",
+            "android",
+            "ios",
+            "ubuntu",
+            "debian",
+            "freebsd",
+            "unix",
+            "fedora",
+            "chromeos",
+            "openbsd",
+            "netbsd",
+            "solaris",
+            "aix",
+            "archlinux",
+            "watchos",
+            "ipados",
+        ])
+        && !words
+            .windows(2)
+            .any(|p| p[0] == "os" && !q.contains(&p[1]) || p[1] == "os" && !q.contains(&p[0]))
+        && !phrase(words, ["operating", "system"])
+        && !phrase(words, ["système", "exploitation"])
+    {
+        return false;
+    }
+    if pair("how", "large")
+        && ask(&["archive", "backup", "file", "database", "download"])
+        && !mentions(&[
+            "bytes",
+            "kb",
+            "mb",
+            "gb",
+            "tb",
+            "kib",
+            "mib",
+            "gib",
+            "tib",
+            "kilobytes",
+            "megabytes",
+            "gigabytes",
+            "terabytes",
+        ])
+    {
+        return false;
+    }
+    if q.first().is_some_and(|w| w == "who" || w == "qui")
+        && ask(&["commissioned", "commandité", "commanditée"])
+        && !mentions(&["commissioned", "commandité", "commanditée", "ordered"])
+    {
+        return false;
+    }
     if ask(&["étage", "floor", "storey"])
         && !mentions(&[
             "étage",
@@ -569,6 +641,30 @@ mod tests {
     use crate::terms;
     fn ok(q: &str, d: &str) -> bool {
         super::supported(&terms(q), d, &terms(d))
+    }
+    #[test]
+    fn rejects_other_numbers_and_unrelated_technical_details() {
+        assert!(!ok(
+            "Quel est le code postal du village ?",
+            "Le village a été fondé en 1987."
+        ));
+        assert!(ok(
+            "Which operating system is used?",
+            "The workstation runs OpenBSD."
+        ));
+        assert!(!ok(
+            "Quel est le numéro de téléphone du restaurant ?",
+            "Réponse sous 48 heures."
+        ));
+        assert!(!ok(
+            "Which operating system is used?",
+            "The database listens on port 5000."
+        ));
+        assert!(!ok("How large is the file?", "It is retained for 7 days."));
+        assert!(ok(
+            "Which operating system is used?",
+            "The computer runs Linux."
+        ));
     }
     #[test]
     fn requires_the_requested_rate_and_location_detail() {

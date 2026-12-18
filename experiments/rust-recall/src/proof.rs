@@ -351,7 +351,7 @@ fn supports(kind: Kind, q: &[String], text: &str, words: &[String]) -> bool {
         Kind::Identifier=>novel_text,
         Kind::Attribute|Kind::Passage=>{
             if asks("names noms") && text.split_whitespace().filter(|w|w.starts_with(char::is_uppercase)&&!q.contains(&w.to_lowercase())).count()<2 {return false;}
-            if asks("moyen channel") && !mentions("via par by using email mail téléphone phone canal channel") {return false;}
+            if asks("moyen channel") && !mentions("via par by using email mail téléphone phone canal channel") && !(asks("transport") && mentions("train vélo voiture avion tramway métro bus bateau taxi car bike plane ferry tram bicycle")) {return false;}
             novel_text||value
         },
     }
@@ -475,6 +475,85 @@ pub fn linked(q: &[String], body: &str) -> Option<Support> {
             start: 0,
             end: body.len(),
             kind: Kind::Passage,
+        });
+    }
+    // Keep an explicit actor and verb together. A nearby approval does not
+    // identify who performed a different action in the next sentence.
+    if person && common >= 2 && !says("pas sans without") {
+        let actions="signé signed construit built approved approuvé vérifié checked rédigé drafted commissioned commandé";
+        if let Some(verb) = q
+            .iter()
+            .find(|word| has(std::slice::from_ref(*word), actions))
+        {
+            let count = body
+                .split(['.', ',', '!', '?'])
+                .flat_map(|s| s.split(" et "))
+                .flat_map(|s| s.split(" and "))
+                .filter(|clause| {
+                    let tokens = terms(clause);
+                    clause.trim().starts_with(char::is_uppercase)
+                        && tokens.len() >= 3
+                        && !q.contains(&tokens[0])
+                        && !has(&tokens[..1], "the le la les des on for pour son his her it")
+                        && &tokens[1] == verb
+                        && tokens[2..]
+                            .iter()
+                            .any(|w| w.chars().count() > 3 && q.contains(w))
+                })
+                .count();
+            if count == 1 && body.split_terminator('.').count() <= 2 {
+                return Some(Support {
+                    start: 0,
+                    end: body.len(),
+                    kind: Kind::Person,
+                });
+            }
+        }
+    }
+    if begins("how long")
+        && asks("retained kept stored")
+        && common >= 2
+        && body
+            .split(['.', ',', '!', '?'])
+            .flat_map(|s| s.split(" and "))
+            .any(|clause| {
+                let part = terms(clause);
+                let Some(verb) = part
+                    .iter()
+                    .position(|w| has(std::slice::from_ref(w), "retains keeps stores"))
+                else {
+                    return false;
+                };
+                let Some(end) = part.iter().position(|w| w == "for") else {
+                    return false;
+                };
+                end > verb + 1
+                    && part[verb + 1..end]
+                        .iter()
+                        .any(|w| w.chars().count() > 3 && q.contains(w))
+                    && part.get(end + 1).is_some_and(|w| number(w))
+                    && part.get(end + 2).is_some_and(|w| {
+                        has(
+                            std::slice::from_ref(w),
+                            "minutes hours days weeks months years",
+                        )
+                    })
+            })
+        && words
+            .windows(3)
+            .filter(|p| {
+                p[0] == "for"
+                    && number(&p[1])
+                    && has(&p[2..], "minutes hours days weeks months years")
+            })
+            .count()
+            == 1
+        && !says("unless except")
+    {
+        return Some(Support {
+            start: 0,
+            end: body.len(),
+            kind: Kind::Duration,
         });
     }
     let returned = asks("retour return pickup")
@@ -997,6 +1076,26 @@ mod tests {
         assert!(locate(
             &terms("Quel est le prix ?"),
             "Le prix est à confirmer, estimation 18 euros."
+        )
+        .is_none());
+    }
+    #[test]
+    fn retention_needs_its_own_duration() {
+        let q = terms("How long are Bayside records stored?");
+        assert!(linked(&q, "Bayside stores records. The trial runs for 14 days.").is_none());
+        assert!(linked(&q, "Bayside stores records for 14 days.").is_some());
+    }
+    #[test]
+    fn distinguishes_construction_from_approval() {
+        let q = terms("Who built the model for Bayview?");
+        assert!(linked(
+            &q,
+            "Beth approved the design for Bayview. Evan built the model."
+        )
+        .is_some());
+        assert!(linked(
+            &q,
+            "Beth approved the design for Bayview. Evan saw the model."
         )
         .is_none());
     }
