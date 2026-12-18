@@ -1,0 +1,40 @@
+La navette de @ part de la gare à #h15 et revient à 21h40.|À quelle heure quitte-t-on la gare avec la navette de @ ?|Quel est le prix de la navette de @ ?
+The @ shuttle leaves the depot at #:25 and arrives at 22:30.|When does the @ shuttle leave the depot?|Who drives the @ shuttle?
+Chez @, le buffet du midi coûte $ euros, contre 39 euros le soir.|Quel est le tarif du déjeuner chez @ ?|Quelle est la capacité du buffet de @ ?
+The @ museum charges $ dollars for entry. Lockers cost two dollars.|How much is admission to the @ museum?|When does the @ museum close?
+La sauvegarde de @ reste disponible pendant $ jours avant archivage.|Pendant combien de temps peut-on récupérer une sauvegarde de @ avant archivage ?|Qui valide la sauvegarde de @ ?
+The @ team retains access logs for $ days. A review takes two hours.|How long are access logs kept by @?|How large is a @ access log?
+Pour @, % a préparé la maquette et Léonie a validé le budget.|Qui a préparé la maquette de @ ?|Qui a financé la maquette de @ ?
+For @, % drafted the proposal and Jonah approved the budget.|Who wrote the proposal for @?|Who rejected the proposal for @?
+Avant avril 2025, les ateliers de @ avaient lieu à %. Depuis avril, ils se tiennent à Dijon.|Où se déroulaient les ateliers de @ en février 2025 ?|Combien de personnes participaient aux ateliers de @ ?
+In June 2024 the @ office moved from % to Dublin.|Where was the @ office in January 2024?|How many desks did the @ office have in January 2024?
+La conférence de @ a été reportée parce que le toit du bâtiment $ fuyait.|Pourquoi a-t-on décalé la conférence de @ ?|Quelle est la nouvelle date de la conférence de @ ?
+The @ inspection was postponed because a leak closed building $.|Why did the @ inspection get delayed?|How much did the @ inspection cost?
+Le service @ écoute sur le port 7$1. Les journaux vont dans un dossier séparé.|Sur quel port @ accepte-t-il les connexions ?|Quel système d’exploitation héberge @ ?
+The @ uploader accepts files up to $ MB. It retries twice.|What is the maximum upload size for @?|Which encryption algorithm protects @ uploads?
+Le projet @ prévoit la remise des clés le $ juin 2027, après la visite de mai.|À quelle date sont remises les clés de @ ?|Qui remet les clés de @ ?
+The @ opening ceremony is scheduled for $ October 2027 after a September rehearsal.|On what date will the @ opening ceremony take place?|Where is the @ opening ceremony held?
+Pour @, le double du badge est dans le tiroir $ de la réception. Le badge principal est au bureau.|Où chercher le badge de secours de @ ?|Qui a fabriqué le badge de @ ?
+At @ the spare key is kept in locker $ near reception. The main key is with security.|Where is the backup key stored at @?|Who cut the spare key at @?
+Le stock de @ comprend $ microphones et quatre pieds de micro.|Combien de micros sont disponibles chez @ ?|Quelle est la marque des microphones de @ ?
+The @ kit includes $ lenses and three tripods.|How many lenses come in the @ kit?|Who manufactured the @ lenses?
+La facture de @ est réglée par virement. Le reçu est envoyé à % par courriel.|Quel moyen de paiement est utilisé pour @ ?|Quelle est la banque de @ ?
+The @ invoices are paid by bank transfer. Receipts go to % by email.|How does @ pay its invoices?|Which bank handles payments for @?
+Le rapport de @ est publié au format CSV. % reçoit une copie imprimée.|Sous quel format @ publie-t-il son rapport ?|Quel est le poids du rapport de @ ?
+The @ service exports tables as JSON. % receives a paper summary.|Which file format does @ use for table exports?|How many rows does @ export?
+Chez @, % préfère le vélo au bus pour venir au bureau le matin.|Comment % préfère-t-il aller au bureau chez @ ?|Combien de kilomètres parcourt % pour venir chez @ ?
+At @, % prefers video calls over email for weekly reviews.|What does % prefer for weekly reviews at @?|What time does % join the weekly review at @?
+Les dossiers de @ ont été transférés à % le $ mars 2026. Avant cette date, ils restaient au siège.|Qui a reçu les dossiers de @ en mars 2026 ?|Quel était le poids des dossiers transférés par @ ?
+The @ documents went to % on $ March 2026. They had been held at headquarters.|Who received the @ documents in March 2026?|How heavy were the @ documents?
+Le service @ effectue une vérification toutes les $ minutes et redémarre la nuit.|À quelle fréquence @ lance-t-il ses contrôles ?|Combien coûte la maintenance de @ ?
+The @ monitor checks the queue every $ minutes. Reports are weekly.|How often does @ check its queue?|Which vendor supplies the @ monitor?
+Le devis initial de @ était de $00 euros. Le montant final est de $50 euros.|Quel était le budget initial de @ ?|Quel taux de TVA a été retenu pour @ ?
+The initial @ estimate was $00 dollars. The final bill was $50 dollars.|What was the final cost for @?|What was the tax rate for @?
+Le comité de @ a refusé la fermeture du jardin mais a accepté la proposition de % de planter des arbres.|Quelle proposition le comité de @ a-t-il acceptée ?|Combien de membres du comité de @ ont voté contre la fermeture ?
+The @ committee rejected closing the park but approved a request by % to plant trees.|What did the @ committee approve?|How many people voted to close the park at @?
+Depuis novembre 2025, la revue de @ se déroule le jeudi. Elle avait lieu le mardi en septembre 2025 dans la salle $.|Quel jour avait lieu la revue de @ en septembre 2025 ?|À quelle heure commençait la revue de @ en septembre 2025 ?
+Since November 2025 the @ review is held on Thursday. In September 2025 it took place on Tuesday in room $.|On which day did @ meet for review in September 2025?|What time did the September 2025 @ review start?
+La porte du local de @ s’ouvre avec un badge et le casier $ avec une clé mécanique.|Avec quoi ouvre-t-on le casier $ de @ ?|Quelle est la couleur du casier $ de @ ?
+At @, a badge opens the door but locker $ requires a physical key.|What is needed to open locker $ at @?|What colour is locker $ at @?
+La salle de @ a été rebaptisée % en 2025 en hommage aux bénévoles du quartier.|Pour quelle raison a-t-on renommé la salle de @ ?|Quel architecte a conçu la salle de @ ?
+The @ hall was renamed % in 2025 to honour local volunteers.|Why was the @ hall renamed?|Who designed the @ hall?
