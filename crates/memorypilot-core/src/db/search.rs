@@ -219,6 +219,16 @@ fn final_order(
     crate::session_fusion::fuse_sessions(query, results, limit)
 }
 
+fn finalist(hit: &SearchResult, outcome: &'static str) -> crate::telemetry::Finalist {
+    crate::telemetry::Finalist {
+        id: hit.memory.id.clone(),
+        sources: hit.sources.clone(),
+        score: hit.score,
+        outcome,
+        ..Default::default()
+    }
+}
+
 /// Finalists a wide rerank starts from. More than the cross-encoder
 /// rescores ([`crate::reranking::WIDE_RERANK_WIDTH`]): the cluster pass and
 /// the local rerank reorder the finalists before it, so a candidate fused
@@ -1036,9 +1046,24 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
     }
 
     crate::reranking::rerank_local(query, &mut results);
-    // About to abstain: the top hit is too far from the query for its cosine
-    // alone to vouch for it.
-    let head = results.first().map(|top| top.memory.id.clone());
+    // Superseded memories (replaced by a newer one) stay readable by id
+    // but never surface in search. An expired one may still come in through
+    // the graph lane. Both leave before the cross-encoder: it must read, and
+    // the doubt below must weigh, what can be served.
+    let is_stale = |hit: &SearchResult| supersede::is_superseded(&hit.memory.tags) || memories::is_expired(&hit.memory, now);
+    let stale: Vec<_> = results.iter().chain(&mmr_reserve).filter(|hit| trace.is_some() && is_stale(hit)).map(|hit| {
+        finalist(hit, if supersede::is_superseded(&hit.memory.tags) { "superseded" } else { "expired" })
+    }).collect();
+    results.retain(|hit| !is_stale(hit));
+    mmr_reserve.retain(|hit| !is_stale(hit));
+    // A dated source is served first whatever its score: it is read too.
+    if !dated.is_empty() {
+        results.sort_by_key(|hit| !dated.contains(&hit.memory.id));
+    }
+    // About to abstain: the hit that leads without a rerank is too far from
+    // the query for its cosine alone to vouch for it.
+    let head = results.iter().find(|hit| !unverified::is_unverified(&hit.memory)).or(results.first())
+        .map(|top| top.memory.id.clone());
     let doubtful = || match (query_emb.as_deref(), head.as_ref()) {
         (Some(query_emb), Some(head)) => {
             let cosine = store.batch_memory_vectors(&[head]).get(head)
@@ -1065,27 +1090,15 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
         }
     }
 
-    // Superseded memories (replaced by a newer one) stay readable by id
-    // but never surface in search.
-    // An expired one may still come in through the graph lane.
+    // The reserve is held to the same rule, and shows in the trace.
     let mut finalists: Vec<crate::telemetry::Finalist> = Vec::new();
     if trace.is_some() {
-        finalists.extend(results.iter().map(|hit| crate::telemetry::Finalist {
-            id: hit.memory.id.clone(),
-            sources: hit.sources.clone(),
-            score: hit.score,
-            cosine: None,
-            cross: cross.logits.get(&hit.memory.id).copied(),
-            outcome: if supersede::is_superseded(&hit.memory.tags) {
-                "superseded"
-            } else if memories::is_expired(&hit.memory, now) {
-                "expired"
-            } else {
-                "below_limit"
-            },
-        }));
+        finalists.extend(results.iter().map(|hit| finalist(hit, "below_limit")));
+        finalists.extend(stale);
+        for entry in &mut finalists {
+            entry.cross = cross.logits.get(&entry.id).copied();
+        }
     }
-    results.retain(|r| !supersede::is_superseded(&r.memory.tags) && !memories::is_expired(&r.memory, now));
 
     // Retain ambiguous passages as context. The verdict below reads the
     // logit of its own head, never the one of a displaced hit.
@@ -1122,6 +1135,11 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
         (cosine, head.and_then(|id| cross.logits.get(id)).copied())
     };
     let (mut top_cosine, mut cross_score) = head_signals(&results);
+    if ordered {
+        // The cross-encoder reads the start of a note only: it may vouch for a
+        // literal passage, it cannot deny one it did not reach.
+        cross_score = cross_score.filter(|score| *score >= SearchConfidence::trusted_cross_score());
+    }
     let mut peak = if finalist_cosines.len() >= 3 {
         let others: Vec<f32> = finalist_cosines.iter().skip(1).copied().collect();
         top_cosine - others.iter().sum::<f32>() / others.len() as f32
@@ -1133,7 +1151,8 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
     if !ordered {
         let assessed = results.first().map(|top| top.memory.id.clone());
         results = final_order(query, results, &finalist_vectors, limit, wide);
-        // Session fusion can drop the hit just measured: judge what is served.
+        // Session fusion can drop the hit just measured: judge what is left.
+        // A hit it only moved down is still served, and still vouches.
         if assessed.is_some_and(|id| results.iter().all(|hit| hit.memory.id != id)) {
             (top_cosine, cross_score) = head_signals(&results);
             (peak, margin) = (0.0, 0.0);

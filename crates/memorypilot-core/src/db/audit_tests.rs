@@ -1232,10 +1232,10 @@ fn historical_retrieval_handles_late_entry_and_missing_vectors() {
 
 // ─── December 2026: a hit found by its words must not be refused unread ──
 
-/// A long note answers a query made of bare names. Its words put it far
-/// ahead, which skipped the cross-encoder, and its vector, spread over many
-/// subjects, stayed under the cosine floor: the right note came first and
-/// the search still claimed to know nothing.
+/// A long note answers a query made of bare names. The vector of a note that
+/// speaks of everything stays under the cosine floor, and the shortcuts
+/// skipped the cross-encoder: the right note came first and the search still
+/// claimed to know nothing.
 #[test]
 fn a_hit_that_wins_by_its_words_is_read_before_it_is_refused() {
     let path = temp_db_path("words-first");
@@ -1250,30 +1250,66 @@ fn a_hit_that_wins_by_its_words_is_read_before_it_is_refused() {
         ] {
             add(&db, other, "fact", "harbor");
         }
-        let ask = || db.search_at(chrono::Utc::now(), WORDS_FIRST_QUERY, 10, None, None, None, None).expect("search");
+        db.backfill_embeddings().expect("vectors");
+        let ask = |query: &str| db.search_at(chrono::Utc::now(), query, 10, None, None, None, None).expect("search");
+        let check = |hits: &[super::SearchResult], read: &super::SearchConfidence| {
+            assert_eq!(hits[0].memory.id, wanted.id);
+            assert!(read.cross_score.is_some(), "the cross-encoder was skipped: {read:?}");
+            assert!(!read.abstain && read.reason.is_none(), "{read:?}");
+        };
 
-        let (hits, unread) = crate::reranking::without_cross_rerank(ask);
+        let (hits, unread) = crate::reranking::without_cross_rerank(|| ask(WORDS_FIRST_QUERY));
         assert_eq!(hits[0].memory.id, wanted.id);
-        assert!(unread.abstain, "the case needs a cosine under the floor, got {}", unread.top_cosine);
+        assert!(unread.top_cosine > 0.0 && unread.top_cosine < super::SearchConfidence::abstain_cosine(), "{unread:?}");
         assert_eq!(unread.reason, Some(super::Refusal::LowSimilarity));
 
-        let (hits, read) = ask();
-        assert_eq!(hits[0].memory.id, wanted.id);
-        assert!(read.cross_score.is_some(), "the cross-encoder was skipped");
-        assert!(!read.abstain, "{read:?}");
-        assert_eq!(read.reason, None);
+        let (hits, read) = ask(WORDS_FIRST_QUERY);
+        check(&hits, &read);
 
-        let (_, off_topic) = db
-            .search_at(chrono::Utc::now(), "passport renewal appointment", 10, None, None, None, None)
-            .expect("search");
+        let late = crate::reranking::with_rerank_budget(std::time::Duration::ZERO, || ask(WORDS_FIRST_QUERY)).1;
+        assert_eq!(late.reason, Some(super::Refusal::OutOfBudget), "{late:?}");
+
+        let (_, off_topic) = ask("passport renewal appointment");
         assert!(off_topic.abstain && off_topic.reason.is_some(), "{off_topic:?}");
+
+        // A replaced memory close to the query leads the fusion, then leaves:
+        // the doubt is about the note that is served.
+        let (old, _) = add(&db, WORDS_FIRST_QUERY, "note", "harbor");
+        db.conn.execute("UPDATE memories SET tags='[\"superseded\"]' WHERE id=?1", [&old.id]).unwrap();
+        db.backfill_embeddings().expect("vectors");
+        let (hits, read) = ask(WORDS_FIRST_QUERY);
+        assert!(hits.iter().all(|hit| hit.memory.id != old.id));
+        check(&hits, &read);
     }
     cleanup(&path);
 }
 
-const WORDS_FIRST_QUERY: &str = "quote Nordelio Wi-Fi guesthouse Mirova";
+/// The cross-encoder reads the start of a note. A literal passage further
+/// down must not be refused for what it did not read.
+#[test]
+fn a_literal_passage_deep_in_a_note_is_not_denied() {
+    let path = temp_db_path("deep-passage");
+    {
+        let db = Database::open_at(&path).expect("db");
+        let passage = "the spare key of the boathouse hangs behind the third oar on the left";
+        let note = format!("{} Also, {passage}.", WORDS_FIRST_NOTE.repeat(3));
+        let (wanted, _) = add(&db, &note, "fact", "harbor");
+        add(&db, "The choir rehearses on Thursdays in the old chapel.", "fact", "harbor");
+        add(&db, "Water the ferns twice a week and keep them out of the sun.", "fact", "harbor");
+        db.backfill_embeddings().expect("vectors");
+        let (hits, verdict) = crate::reranking::with_forced_rerank(|| {
+            db.search_at(chrono::Utc::now(), passage, 10, None, None, None, None)
+        }).expect("search");
+        assert_eq!(hits[0].memory.id, wanted.id);
+        assert_ne!(verdict.reason, Some(super::Refusal::RejectedByReranker), "{verdict:?}");
+    }
+    cleanup(&path);
+}
+
+const WORDS_FIRST_QUERY: &str = "Nordelio Mirova";
 const WORDS_FIRST_NOTE: &str = "Week of the 12th. Called the plumber about the leak in room 4, he comes on Friday. \
 The linen supplier raised its prices, ask for another offer before spring. Paid the insurance. \
-Nordelio sent the quote for the guesthouse Wi-Fi: nine Mirova access points, 2,840 euros, valid until the end of the month. \
 The breakfast room needs two new tables. Lena is on holiday from the 20th, Marc covers the desk. \
-The tax form is in the green folder. Replace the batteries of the smoke detectors, order candles and check the garden lights.";
+Nordelio sent the quote: nine Mirova access points, 2,840 euros, valid until the end of the month. \
+The tax form is in the green folder. Replace the batteries of the smoke detectors, order candles and check the garden lights. \
+The bakery delivers at seven from now on. Two guests complained about the noise of the lift.";

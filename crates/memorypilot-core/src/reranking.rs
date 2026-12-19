@@ -89,6 +89,7 @@ pub enum RerankState {
     EasyQuery,
     /// The fused scores already separate the top hit.
     ClearTop,
+    /// The budget ran out before every candidate was read.
     OutOfTime,
     Unavailable,
 }
@@ -195,11 +196,13 @@ pub fn rerank_cross_encoder_if_enabled(
     // Out of time, the model returns the scores of the candidates it got
     // to: the window shrinks to them, the rest keeps its order after them.
     let Some(scores) = reranked.filter(|scores| scores.iter().all(|&(index, _)| index < top_k)) else {
-        return CrossRerank::not_run(RerankState::Unavailable);
+        let late = deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline);
+        return CrossRerank::not_run(if late { RerankState::OutOfTime } else { RerankState::Unavailable });
     };
     if scores.is_empty() {
         return CrossRerank::not_run(RerankState::OutOfTime);
     }
+    let state = if scores.len() < top_k { RerankState::OutOfTime } else { RerankState::Ran };
     let mut window: Vec<SearchResult> = Vec::with_capacity(scores.len());
     let mut unscored: Vec<SearchResult> = Vec::new();
     for (index, result) in results.drain(..top_k).enumerate() {
@@ -214,7 +217,7 @@ pub fn rerank_cross_encoder_if_enabled(
     results.append(&mut unscored);
     let top_k = scores.len();
     let verdict = CrossRerank {
-        state: RerankState::Ran,
+        state,
         logits: results.iter().zip(&scores).map(|(result, &(_, score))| (result.memory.id.clone(), score)).collect(),
     };
     if top_k == 1 {

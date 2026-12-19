@@ -41,7 +41,7 @@ fn eligible(results: &[SearchResult]) -> Vec<&SearchResult> {
 pub(super) fn check(db: &Database, query: &str, results: &[SearchResult]) -> Result<Value, String> {
     let selected = eligible(results);
     if selected.is_empty() {
-        return Ok(json!({"status":"abstain","checked":0}));
+        return Ok(json!({"status":"abstain","checked":0,"reason":"not_found"}));
     }
     if embedding::model_label() != PROFILE {
         return Err("Verified retrieval requires the existing Jina int8 profile".into());

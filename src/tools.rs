@@ -3620,7 +3620,7 @@ mod tests {
             if engine=="standard" {
                 assert!(response.get("rust_verified").is_none());
             } else {
-                assert_eq!(response["rust_verified"],json!({"status":"abstain","checked":0}));
+                assert_eq!(response["rust_verified"],json!({"status":"abstain","checked":0,"reason":"not_found"}));
             }
         }
         drop(db);
