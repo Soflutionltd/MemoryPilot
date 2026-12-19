@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 mod context;
 mod verified;
+pub use verified::decisions as verified_decisions;
 
 const VALID_KINDS: &[&str] = crate::db::MEMORY_KINDS;
 

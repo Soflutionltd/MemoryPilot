@@ -1606,7 +1606,7 @@ pub fn score_fr_queries(
     }))
 }
 
-fn wait_for_embeddings(db_path: &std::path::Path) -> Result<(), String> {
+pub(super) fn wait_for_embeddings(db_path: &std::path::Path) -> Result<(), String> {
     let started = std::time::Instant::now();
     loop {
         let conn = Connection::open(db_path)

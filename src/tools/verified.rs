@@ -80,3 +80,21 @@ pub(super) fn check(db: &Database, query: &str, results: &[SearchResult]) -> Res
         "start_byte":hit.start,"end_byte":hit.end,"passage":&memory.content[hit.start..hit.end]}),
     )
 }
+
+/// The decision benchmark on the Rust evidence engine, over every note.
+pub fn decisions(set: &crate::db::DecisionSet) -> Result<Value, String> {
+    let engine = load()?;
+    let notes: Vec<_> = set.notes().collect();
+    let index = engine
+        .index_quantized(notes.iter().map(|note| (note.text.as_str(), None)))
+        .map_err(|error| error.to_string())?;
+    crate::db::score_decisions(set, |query| {
+        let found = engine.search_index(&index, query).map_err(|error| error.to_string())?;
+        Ok(crate::db::Decision {
+            ranked: found.positions.iter().map(|&position| notes[position].id.clone()).collect(),
+            abstain: found.passage.is_none(),
+            reason: found.refusal.map(|reason| reason.as_str().to_string()),
+            signals: json!({ "rejected": found.rejected }),
+        })
+    })
+}

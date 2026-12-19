@@ -240,6 +240,10 @@ fn main() {
         run_benchmark_usage();
         return;
     }
+    if let Some(index) = args.iter().position(|a| a == "--benchmark-decision") {
+        run_benchmark_decision(args.get(index + 1), args.iter().any(|a| a == "--verified"));
+        return;
+    }
     if args.iter().any(|a| a == "--benchmark-fr") {
         run_benchmark_fr(&args);
         return;
@@ -908,6 +912,20 @@ fn run_benchmark_usage() {
     }
 }
 
+fn run_benchmark_decision(path: Option<&String>, verified: bool) {
+    let report = path
+        .ok_or_else(|| "--benchmark-decision needs the path of a set".to_string())
+        .and_then(|path| db::DecisionSet::read(path))
+        .and_then(|set| if verified { tools::verified_decisions(&set) } else { db::Database::benchmark_decision(&set) });
+    match report {
+        Ok(report) => println!("{}", serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into())),
+        Err(error) => {
+            eprintln!("✗ decision benchmark: {error}");
+            std::process::exit(1);
+        }
+    }
+}
+
 fn run_benchmark_fr(args: &[String]) {
     eprintln!("[BenchFR] Starting French retrieval benchmark...");
     eprintln!("Embedding engine: {}", embedding::model_label());
@@ -1484,6 +1502,7 @@ fn print_help() {
     println!("                [--answer-model M] [--judge-model M] (default {}) [--llm-base-url URL] (any OpenAI-compatible endpoint) [--cot] [--compact] (context built as `search_memory` does with `compact`: rerank over 64, assistant turns after the third cut to 150 characters, two fifths more turns for a total or an order) [--compact-counts] (calibration: twice the turns for every \"how many\", total or order question) [--reading-guide] (step-by-step prompt with our own reading instructions, not the official wording)", db::OFFICIAL_JUDGE_MODEL);
     println!("                API key from MEMORYPILOT_LLM_API_KEY or OPENAI_API_KEY; not needed for an http://localhost endpoint");
     println!("  MemoryPilot --benchmark-fr [--min-r5 PCT]  French retrieval benchmark (30 in-memory scenarios)");
+    println!("  MemoryPilot --benchmark-decision SET.json [--verified]  Answers, refusals and their reasons on synthetic stories (--verified: the Rust evidence engine)");
     println!("  MemoryPilot --benchmark-usage             Real failures replayed (requests sent to third parties, missing sessions, aliases, unverified claims)");
     println!("  MemoryPilot --benchmark-concurrency [--clients N] [--queries-per-client N] [--seed-memories N]  Multi-client concurrent search throughput");
     println!("  MemoryPilot --benchmark-latency [--queries N] [--seed-memories N] [--db PATH]  Cold/warm search latency");

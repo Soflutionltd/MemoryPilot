@@ -1,0 +1,2046 @@
+{
+ "set": "validation",
+ "version": 1,
+ "stories": [
+  {
+   "id": "val-s01",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s01-n1",
+     "text": "Ferry pour l'île de Morvane réservé chez Navilune, départ de Port-Séranne le 11 juillet 2026 à 7h40, retour le 25 juillet. Quatre passagers et la voiture, 386 euros au total. Numéro de dossier NVL-77204. Se présenter une heure avant au quai C."
+    },
+    {
+     "id": "val-s01-n2",
+     "text": "Été 2025, notre première traversée vers Morvane : nous avions pris la compagnie Brisemar, 452 euros, départ à 14h15. Mer très agitée, Lilou a été malade tout le trajet et la climatisation du salon était en panne. On ne repassera pas par eux."
+    },
+    {
+     "id": "val-s01-n3",
+     "text": "La maison louée à Morvane appartient à madame Quervallec. Les clés sont dans une petite boîte grise derrière le volet de la cuisine, il faut composer 4183. Draps fournis, serviettes à apporter. Caution de 300 euros à remettre en espèces."
+    },
+    {
+     "id": "val-s01-n4",
+     "text": "Contre le mal de mer de Lilou, la pharmacienne conseille les bracelets de pression plutôt que les comprimés, qui l'endorment. Prévoir aussi des biscuits secs, une place au milieu du bateau et aucun écran pendant la traversée."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s01-q1",
+     "kind": "paraphrase",
+     "query": "Qu'est-ce qu'on peut faire pour que la petite n'ait pas la nausée sur l'eau ?",
+     "answers": [
+      "val-s01-n4"
+     ]
+    },
+    {
+     "id": "val-s01-q2",
+     "kind": "keywords",
+     "query": "clés maison Quervallec boîte volet",
+     "answers": [
+      "val-s01-n3"
+     ]
+    },
+    {
+     "id": "val-s01-q3",
+     "kind": "dated",
+     "query": "Combien avait coûté la traversée l'été 2025 ?",
+     "answers": [
+      "val-s01-n2"
+     ]
+    },
+    {
+     "id": "val-s01-q4",
+     "kind": "identifier",
+     "query": "À quel voyage correspond le dossier NVL-77204 ?",
+     "answers": [
+      "val-s01-n1"
+     ]
+    },
+    {
+     "id": "val-s01-q5",
+     "kind": "absent_near",
+     "query": "Quel est le numéro de la cabine réservée sur le ferry de Morvane ?",
+     "answers": []
+    },
+    {
+     "id": "val-s01-q6",
+     "kind": "absent_far",
+     "query": "Quand a eu lieu le dernier entretien de la chaudière ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s02",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s02-n1",
+     "text": "Trek des crêtes d'Orvalle avec Bastien et Noémie, du 3 au 7 septembre 2026. Cinq étapes, la plus dure est la troisième : 1 420 mètres de dénivelé positif entre le col du Grelin et le refuge de la Dent Creuse."
+    },
+    {
+     "id": "val-s02-n2",
+     "text": "Refuge de la Dent Creuse : la gardienne, Solveig, prend les réservations par téléphone seulement, entre 18h et 20h. Demi-pension à 54 euros par personne, arrhes de 60 euros envoyées par chèque le 2 juin. Pas de douche, eau de source à filtrer."
+    },
+    {
+     "id": "val-s02-n3",
+     "text": "Au refuge du Grelin, on paie sur place et uniquement en liquide, 47 euros la demi-pension. Le gardien s'appelle Ulysse. Le dortoir du bas ronfle moins, d'après Noémie qui y a dormi au printemps 2024."
+    },
+    {
+     "id": "val-s02-n4",
+     "text": "Bilan du matériel après la sortie test du 16 août : mes chaussures Altacime me font des ampoules au talon gauche, je reprends mon ancienne paire. Sac pesé à 11,3 kilos, il faut descendre sous 9. Bastien porte la tente, moi le réchaud."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s02-q1",
+     "kind": "paraphrase",
+     "query": "Pourquoi ai-je renoncé à mes souliers neufs pour la montagne ?",
+     "answers": [
+      "val-s02-n4"
+     ]
+    },
+    {
+     "id": "val-s02-q2",
+     "kind": "keywords",
+     "query": "Solveig mountain hut booking phone",
+     "answers": [
+      "val-s02-n2"
+     ]
+    },
+    {
+     "id": "val-s02-q3",
+     "kind": "dated",
+     "query": "Quand Noémie avait-elle déjà passé une nuit au Grelin ?",
+     "answers": [
+      "val-s02-n3"
+     ]
+    },
+    {
+     "id": "val-s02-q4",
+     "kind": "identifier",
+     "query": "Quelle étape du trek affiche 1 420 mètres de montée ?",
+     "answers": [
+      "val-s02-n1"
+     ]
+    },
+    {
+     "id": "val-s02-q5",
+     "kind": "absent_near",
+     "query": "Quelle assurance secours en montagne avons-nous prise pour les crêtes d'Orvalle ?",
+     "answers": []
+    },
+    {
+     "id": "val-s02-q6",
+     "kind": "absent_far",
+     "query": "Quelle pression faut-il mettre dans les pneus de la voiture ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s03",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s03-n1",
+     "text": "Jardin partagé des Trois Puits : j'ai obtenu la parcelle 17 le 8 mars 2026, après quatorze mois d'attente. Elle mesure 22 mètres carrés, côté mur sud. L'ancien locataire a laissé deux groseilliers et un vieux châssis à réparer."
+    },
+    {
+     "id": "val-s03-n2",
+     "text": "Cotisation annuelle au jardin des Trois Puits votée en assemblée pour 2026 : 48 euros, plus 15 euros de participation à l'eau. La trésorière, Ombeline, accepte le virement ou le chèque. Pour mémoire, l'adhésion était de 41 euros en 2025."
+    },
+    {
+     "id": "val-s03-n3",
+     "text": "Planning d'arrosage collectif : je suis de service le mardi soir en juin et le samedi matin en août. Fatoumi me remplace si je préviens deux jours avant. Le compteur se trouve sous la dalle près du portail, toujours refermer la vanne rouge."
+    },
+    {
+     "id": "val-s03-n4",
+     "text": "Réunion du 19 septembre avec Ombeline et le bureau : les composteurs débordent, interdiction d'y mettre des agrumes et du pain. La parcelle 12 sera reprise par une classe de l'école voisine. La fête des récoltes est fixée au 10 octobre."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s03-q1",
+     "kind": "paraphrase",
+     "query": "Quels déchets n'ont plus le droit d'aller avec les épluchures ?",
+     "answers": [
+      "val-s03-n4"
+     ]
+    },
+    {
+     "id": "val-s03-q2",
+     "kind": "keywords",
+     "query": "Fatoumi remplaçante arrosage mardi samedi",
+     "answers": [
+      "val-s03-n3"
+     ]
+    },
+    {
+     "id": "val-s03-q3",
+     "kind": "dated",
+     "query": "Quel jour ai-je enfin reçu mon bout de terrain à cultiver ?",
+     "answers": [
+      "val-s03-n1"
+     ]
+    },
+    {
+     "id": "val-s03-q4",
+     "kind": "identifier",
+     "query": "Les 15 euros demandés en plus au jardin servent à payer quoi ?",
+     "answers": [
+      "val-s03-n2"
+     ]
+    },
+    {
+     "id": "val-s03-q5",
+     "kind": "absent_near",
+     "query": "Quel est le code du cadenas du portail des Trois Puits ?",
+     "answers": []
+    },
+    {
+     "id": "val-s03-q6",
+     "kind": "absent_far",
+     "query": "Où ai-je noté le mot de passe du wifi de la maison ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s04",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s04-n1",
+     "text": "Je suis devenu trésorier du club d'échecs La Tour Penchée le 14 janvier 2026, à la suite de Gontran. Il m'a remis le classeur bleu, deux chéquiers et les relevés. Le solde à cette date était de 2 316,40 euros."
+    },
+    {
+     "id": "val-s04-n2",
+     "text": "Solde du club La Tour Penchée au 30 juin 2026 : 1 874,15 euros, après l'achat de douze pendules Tictorel à 39 euros pièce. Il reste à encaisser la subvention de la commune, 600 euros promis pour l'automne."
+    },
+    {
+     "id": "val-s04-n3",
+     "text": "Tournoi rapide de la Tour Penchée, dimanche 22 novembre 2026, salle des Tilleuls. Sept rondes de quinze minutes, inscription à 12 euros, gratuite pour les moins de quatorze ans. Arbitre : Perrine Valgonde. Prévoir quarante échiquiers, ouverture des portes à 8h45."
+    },
+    {
+     "id": "val-s04-n4",
+     "text": "Cours pour débutants au club : Gontran anime le groupe des enfants le mercredi à 16h30, et Ysaline celui des adultes le jeudi à 20h. Ysaline demande qu'on rachète un tableau mural, l'actuel a perdu trois pièces noires."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s04-q1",
+     "kind": "paraphrase",
+     "query": "Qui apprend les bases du jeu aux grandes personnes ?",
+     "answers": [
+      "val-s04-n4"
+     ]
+    },
+    {
+     "id": "val-s04-q2",
+     "kind": "keywords",
+     "query": "arbitre tournoi rapide Valgonde Tilleuls",
+     "answers": [
+      "val-s04-n3"
+     ]
+    },
+    {
+     "id": "val-s04-q3",
+     "kind": "dated",
+     "query": "Quel est le dernier solde connu des comptes du club d'échecs ?",
+     "answers": [
+      "val-s04-n2"
+     ]
+    },
+    {
+     "id": "val-s04-q4",
+     "kind": "identifier",
+     "query": "À quoi correspondait le montant de 2 316,40 euros ?",
+     "answers": [
+      "val-s04-n1"
+     ]
+    },
+    {
+     "id": "val-s04-q5",
+     "kind": "absent_near",
+     "query": "Dans quelle banque est ouvert le compte de La Tour Penchée ?",
+     "answers": []
+    },
+    {
+     "id": "val-s04-q6",
+     "kind": "absent_far",
+     "query": "Quelle est la franchise de mon assurance habitation en cas de dégât des eaux ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s05",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s05-n1",
+     "text": "Collège Amarante-Duval : Élouan est en 5e C pour l'année 2026-2027. Professeur principal, monsieur Tessandre, qui enseigne l'histoire. Il reçoit les parents le vendredi entre 15h et 16h, sur rendez-vous pris dans le carnet."
+    },
+    {
+     "id": "val-s05-n2",
+     "text": "L'an dernier, Élouan était en 6e A avec madame Roquelune, professeure de mathématiques. Elle avait signalé des oublis de matériel à répétition et proposé une fiche de préparation du cartable collée sur la porte de la chambre. Cela marchait bien."
+    },
+    {
+     "id": "val-s05-n3",
+     "text": "Cantine du collège : forfait quatre jours, 3,85 euros le repas, facture trimestrielle. Le prélèvement de septembre a été rejeté, j'ai réglé par carte au secrétariat le 6 octobre. Badge perdu remplacé contre 7 euros."
+    },
+    {
+     "id": "val-s05-n4",
+     "text": "Voyage scolaire en Brévalie, du 12 au 17 avril 2027. Prix de 340 euros en trois versements : novembre, janvier, mars. Il faut une autorisation de sortie signée et la copie de la carte d'identité avant les vacances de fin d'année."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s05-q1",
+     "kind": "paraphrase",
+     "query": "What trick helped my son stop forgetting things in his school bag?",
+     "answers": [
+      "val-s05-n2"
+     ]
+    },
+    {
+     "id": "val-s05-q2",
+     "kind": "keywords",
+     "query": "Tessandre rendez-vous parents collège",
+     "answers": [
+      "val-s05-n1"
+     ]
+    },
+    {
+     "id": "val-s05-q3",
+     "kind": "dated",
+     "query": "Quand la classe part-elle en Brévalie ?",
+     "answers": [
+      "val-s05-n4"
+     ]
+    },
+    {
+     "id": "val-s05-q4",
+     "kind": "identifier",
+     "query": "Combien m'a coûté le badge de remplacement ?",
+     "answers": [
+      "val-s05-n3"
+     ]
+    },
+    {
+     "id": "val-s05-q5",
+     "kind": "absent_near",
+     "query": "Quelle note Élouan a-t-il eue à son dernier contrôle d'anglais ?",
+     "answers": []
+    },
+    {
+     "id": "val-s05-q6",
+     "kind": "absent_far",
+     "query": "Quel est le taux de mon crédit immobilier ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s06",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s06-n1",
+     "text": "Inscrite à la formation de secouriste du centre Salvéa, session du 9 et 10 février 2026, quatorze heures en tout. Convocation reçue, référence SLV-F-5093. Apporter une pièce d'identité et une tenue souple, le repas du midi n'est pas compris."
+    },
+    {
+     "id": "val-s06-n2",
+     "text": "Journée de recyclage secourisme prévue le 4 février 2028 au plus tard, sinon le certificat perd sa validité. Mon employeur prend en charge les frais si je dépose la demande trois mois avant auprès de Bertille, aux ressources humaines."
+    },
+    {
+     "id": "val-s06-n3",
+     "text": "Retour sur la formation Salvéa : le formateur, Ignace Dorlemont, insistait sur le rythme du massage cardiaque, cent à cent vingt compressions par minute. J'ai raté la pose du garrot au premier essai, réussie au second. Certificat remis le soir même."
+    },
+    {
+     "id": "val-s06-n4",
+     "text": "Ma collègue Héloïsa voulait suivre la session de mars chez Salvéa, mais elle était complète. Elle s'est rabattue sur l'organisme Premier Geste, 165 euros au lieu de 140, avec une partie théorique à suivre en ligne avant de venir."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s06-q1",
+     "kind": "paraphrase",
+     "query": "À quelle cadence faut-il appuyer sur la poitrine d'une personne inconsciente ?",
+     "answers": [
+      "val-s06-n3"
+     ]
+    },
+    {
+     "id": "val-s06-q2",
+     "kind": "keywords",
+     "query": "Héloïsa Premier Geste théorie en ligne",
+     "answers": [
+      "val-s06-n4"
+     ]
+    },
+    {
+     "id": "val-s06-q3",
+     "kind": "dated",
+     "query": "Jusqu'à quelle date mon attestation de secouriste reste-t-elle valable sans nouvelle journée ?",
+     "answers": [
+      "val-s06-n2"
+     ]
+    },
+    {
+     "id": "val-s06-q4",
+     "kind": "identifier",
+     "query": "SLV-F-5093, c'est la référence de quoi ?",
+     "answers": [
+      "val-s06-n1"
+     ]
+    },
+    {
+     "id": "val-s06-q5",
+     "kind": "absent_near",
+     "query": "Combien de participants y avait-il dans ma session chez Salvéa ?",
+     "answers": []
+    },
+    {
+     "id": "val-s06-q6",
+     "kind": "absent_far",
+     "query": "Combien de fois par an faut-il aiguiser la lame de la tondeuse ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s07",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s07-n1",
+     "text": "Goûter d'anniversaire d'Anouk, 8 ans, le samedi 23 mai 2026. Treize enfants. Attention : Corentin est allergique aux noisettes et aux noix de cajou, sa mère laisse un stylo d'adrénaline dans une pochette orange. Pas de pâte à tartiner du commerce."
+    },
+    {
+     "id": "val-s07-n2",
+     "text": "Gâteau prévu pour Anouk : génoise au chocolat sans fruits à coque. 6 œufs, 180 grammes de sucre, 150 de farine, 40 de cacao Nocébène, cuisson 28 minutes à 170 degrés. J'ai doublé les proportions pour deux moules de 22 centimètres."
+    },
+    {
+     "id": "val-s07-n3",
+     "text": "Au goûter de l'an dernier, pour les 7 ans, j'avais commandé un fraisier à la pâtisserie Mirloton, 46 euros pour dix parts. Trop crémeux, la moitié est restée. Les enfants avaient préféré les brochettes de melon."
+    },
+    {
+     "id": "val-s07-n4",
+     "text": "Sibylle, la maman de Romane, précise que sa fille ne mange pas de gélatine de porc. J'ai trouvé des bonbons à la pectine de la marque Frizouille au magasin Le Bocal Vert, rayon du fond, 3,20 euros le sachet."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s07-q1",
+     "kind": "paraphrase",
+     "query": "Quel invité risque une réaction grave s'il mange un fruit sec ?",
+     "answers": [
+      "val-s07-n1"
+     ]
+    },
+    {
+     "id": "val-s07-q2",
+     "kind": "keywords",
+     "query": "bonbons Romane sans gélatine Frizouille",
+     "answers": [
+      "val-s07-n4"
+     ]
+    },
+    {
+     "id": "val-s07-q3",
+     "kind": "dated",
+     "query": "Quel dessert avait été servi à l'anniversaire précédent ?",
+     "answers": [
+      "val-s07-n3"
+     ]
+    },
+    {
+     "id": "val-s07-q4",
+     "kind": "identifier",
+     "query": "Que faut-il cuire 28 minutes à 170 degrés ?",
+     "answers": [
+      "val-s07-n2"
+     ]
+    },
+    {
+     "id": "val-s07-q5",
+     "kind": "absent_near",
+     "query": "Quel cadeau avons-nous offert à Anouk pour ses 8 ans ?",
+     "answers": []
+    },
+    {
+     "id": "val-s07-q6",
+     "kind": "absent_far",
+     "query": "Quelle production ont donné nos panneaux solaires au printemps ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s08",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s08-n1",
+     "text": "Mon levain s'appelle Landelin, né le 2 novembre 2025 avec de la farine de seigle du moulin de Pierrelune. Je le garde au réfrigérateur et je le nourris chaque dimanche : une part de levain, deux de farine, deux d'eau."
+    },
+    {
+     "id": "val-s08-n2",
+     "text": "Recette de pain qui fonctionne : 500 grammes de farine T80, 340 d'eau, 110 de levain, 10 de sel. Trois rabats espacés de trente minutes, nuit au frais, puis cocotte fermée à 245 degrés pendant 25 minutes et 18 minutes sans couvercle."
+    },
+    {
+     "id": "val-s08-n3",
+     "text": "Essai du 14 décembre 2025 complètement raté : pâte collante, mie compacte. J'avais mis 400 grammes d'eau pour la même quantité de farine et la cuisine était à 17 degrés. Théodule pense que le levain était encore trop jeune."
+    },
+    {
+     "id": "val-s08-n4",
+     "text": "Farines : le moulin de Pierrelune livre le premier jeudi du mois au dépôt de la rue des Aubépines. Sac de 5 kilos de T80 à 9,60 euros. Commander avant le lundi précédent auprès de Clothaire, par message."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s08-q1",
+     "kind": "paraphrase",
+     "query": "Tous les combien dois-je donner à manger à Landelin ?",
+     "answers": [
+      "val-s08-n1"
+     ]
+    },
+    {
+     "id": "val-s08-q2",
+     "kind": "keywords",
+     "query": "sourdough Dutch oven temperature recipe",
+     "answers": [
+      "val-s08-n2"
+     ]
+    },
+    {
+     "id": "val-s08-q3",
+     "kind": "dated",
+     "query": "Qu'est-ce qui n'a pas marché avec le pain de mi-décembre 2025 ?",
+     "answers": [
+      "val-s08-n3"
+     ]
+    },
+    {
+     "id": "val-s08-q4",
+     "kind": "identifier",
+     "query": "Quel prix pour le sac de 5 kilos ?",
+     "answers": [
+      "val-s08-n4"
+     ]
+    },
+    {
+     "id": "val-s08-q5",
+     "kind": "absent_near",
+     "query": "Quelle est la marque de ma cocotte en fonte ?",
+     "answers": []
+    },
+    {
+     "id": "val-s08-q6",
+     "kind": "absent_far",
+     "query": "Jusqu'à quand la machine à laver est-elle sous garantie ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s09",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s09-n1",
+     "text": "Orthodontiste de Maxence : docteure Philippine Arcambal, cabinet du quai des Lavandières, deuxième étage. Appareil posé le 20 janvier 2026, bagues du haut seulement. Contrôle toutes les six semaines, prévoir une cire de protection contre les frottements."
+    },
+    {
+     "id": "val-s09-n2",
+     "text": "Devis orthodontie accepté pour Maxence : 690 euros par semestre, dont 193,50 remboursés par la caisse et 320 par la mutuelle Orbéane. Reste à charge de 176,50 euros. Numéro de devis ARC-2026-118, durée estimée à quatre semestres."
+    },
+    {
+     "id": "val-s09-n3",
+     "text": "Une bague de Maxence s'est décollée le 5 mai en mangeant un caramel. Recollée en urgence le 7 par le remplaçant, docteur Anthelme Lussan, sans supplément. Liste des aliments interdits affichée sur le frigo : caramels, pommes entières, baguette dure."
+    },
+    {
+     "id": "val-s09-n4",
+     "text": "Avant de choisir, nous avions consulté le docteur Baudouin Crestel le 3 décembre 2025. Il proposait des gouttières transparentes à 1 150 euros par semestre, jugées moins adaptées à l'âge de Maxence et bien moins remboursées."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s09-q1",
+     "kind": "paraphrase",
+     "query": "Combien paie-t-on vraiment de notre poche tous les six mois pour les dents du fils ?",
+     "answers": [
+      "val-s09-n2"
+     ]
+    },
+    {
+     "id": "val-s09-q2",
+     "kind": "keywords",
+     "query": "Lussan urgence bague décollée caramel",
+     "answers": [
+      "val-s09-n3"
+     ]
+    },
+    {
+     "id": "val-s09-q3",
+     "kind": "dated",
+     "query": "Quel praticien avions-nous vu en décembre 2025 ?",
+     "answers": [
+      "val-s09-n4"
+     ]
+    },
+    {
+     "id": "val-s09-q4",
+     "kind": "identifier",
+     "query": "À quel étage et sur quel quai se trouve le cabinet Arcambal ?",
+     "answers": [
+      "val-s09-n1"
+     ]
+    },
+    {
+     "id": "val-s09-q5",
+     "kind": "absent_near",
+     "query": "Quelle couleur d'élastiques Maxence a-t-il choisie pour ses bagues ?",
+     "answers": []
+    },
+    {
+     "id": "val-s09-q6",
+     "kind": "absent_far",
+     "query": "Quelle teinte de peinture avions-nous choisie pour le salon ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s10",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s10-n1",
+     "text": "Entorse du genou droit le 17 mars 2026 en descendant du tram. Le radiologue du centre Iris-Nord ne voit pas de rupture, seulement un ligament interne étiré. Attelle pendant trois semaines, puis rééducation. Compte rendu numéro IN-884512."
+    },
+    {
+     "id": "val-s10-n2",
+     "text": "Kiné : Ludivine Sorgemont, rue du Vieux-Pressoir. Quinze séances prescrites, mardi et vendredi à 12h15, à partir du 10 avril. Elle demande d'apporter une serviette et l'ordonnance originale. Parking derrière la boulangerie, gratuit une heure."
+    },
+    {
+     "id": "val-s10-n3",
+     "text": "Exercices à la maison donnés par la kiné : dix montées sur une marche, équilibre sur une jambe trente secondes, vélo sans résistance dix minutes. Glace après, jamais avant. Arrêter si la douleur dépasse quatre sur dix."
+    },
+    {
+     "id": "val-s10-n4",
+     "text": "Visite de contrôle chez le médecin du sport, docteur Amaury Feltrin, le 29 juin : genou stable, reprise de la course autorisée à partir du 15 juillet, d'abord vingt minutes sur terrain plat. Pas de sport de raquette avant octobre."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s10-q1",
+     "kind": "paraphrase",
+     "query": "When am I allowed to go jogging again after the knee injury?",
+     "answers": [
+      "val-s10-n4"
+     ]
+    },
+    {
+     "id": "val-s10-q2",
+     "kind": "keywords",
+     "query": "Sorgemont kiné parking serviette",
+     "answers": [
+      "val-s10-n2"
+     ]
+    },
+    {
+     "id": "val-s10-q3",
+     "kind": "dated",
+     "query": "Qu'est-il arrivé le 17 mars 2026 ?",
+     "answers": [
+      "val-s10-n1"
+     ]
+    },
+    {
+     "id": "val-s10-q4",
+     "kind": "identifier",
+     "query": "Combien de montées sur la marche dois-je faire ?",
+     "answers": [
+      "val-s10-n3"
+     ]
+    },
+    {
+     "id": "val-s10-q5",
+     "kind": "absent_near",
+     "query": "Combien coûte une séance chez Ludivine Sorgemont ?",
+     "answers": []
+    },
+    {
+     "id": "val-s10-q6",
+     "kind": "absent_far",
+     "query": "Quel est le montant mensuel de mon forfait mobile ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s11",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s11-n1",
+     "text": "Notre chat Pistache est diabétique depuis le 12 février 2026, diagnostic posé par la vétérinaire Coraline Maubrac. Dose de départ : 1 unité d'insuline Félinsol matin et soir, juste après le repas. Il pesait alors 6,8 kilos."
+    },
+    {
+     "id": "val-s11-n2",
+     "text": "Contrôle de Pistache du 18 août 2026 : glycémie encore haute, la dose passe à 2 unités matin et soir. Poids en baisse, 5,9 kilos, c'est bon signe. Prochaine courbe de glycémie à faire fin novembre, à jeun."
+    },
+    {
+     "id": "val-s11-n3",
+     "text": "Signes d'hypoglycémie chez le chat : démarche titubante, tremblements, regard vide. Frotter un peu de miel sur les gencives et appeler la garde vétérinaire au 0 800 55 12 90. Ne jamais refaire une injection en cas de doute."
+    },
+    {
+     "id": "val-s11-n4",
+     "text": "Pour la semaine du 26 décembre, c'est Tancrède, le voisin du troisième, qui pique Pistache. Je lui ai montré deux fois le geste. Aiguilles dans la porte du frigo, croquettes Vitaligne sous l'évier, ration de 25 grammes par repas."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s11-q1",
+     "kind": "paraphrase",
+     "query": "Quoi faire si l'animal se met à vaciller et à trembler ?",
+     "answers": [
+      "val-s11-n3"
+     ]
+    },
+    {
+     "id": "val-s11-q2",
+     "kind": "keywords",
+     "query": "Tancrède voisin piqûres croquettes Pistache",
+     "answers": [
+      "val-s11-n4"
+     ]
+    },
+    {
+     "id": "val-s11-q3",
+     "kind": "dated",
+     "query": "Quelle est la dose d'insuline actuelle du chat ?",
+     "answers": [
+      "val-s11-n2"
+     ]
+    },
+    {
+     "id": "val-s11-q4",
+     "kind": "identifier",
+     "query": "À quel moment Pistache pesait-il 6,8 kilos ?",
+     "answers": [
+      "val-s11-n1"
+     ]
+    },
+    {
+     "id": "val-s11-q5",
+     "kind": "absent_near",
+     "query": "Quel est le numéro de puce électronique de Pistache ?",
+     "answers": []
+    },
+    {
+     "id": "val-s11-q6",
+     "kind": "absent_far",
+     "query": "Quelle autonomie réelle a mon vélo électrique en hiver ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s12",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s12-n1",
+     "text": "Chorale Les Voix d'Ambre : répétitions le lundi de 19h45 à 21h45 dans la salle Corvisart. Je suis passée des sopranes aux altos en janvier, ma voisine de pupitre s'appelle Josiane. Cheffe de chœur : Apolline Verdançon."
+    },
+    {
+     "id": "val-s12-n2",
+     "text": "Concert de printemps des Voix d'Ambre le 30 mai 2026, église Sainte-Orielle, 140 spectateurs. Recette au chapeau : 812 euros. Le troisième morceau est parti trop vite et les ténors ont décroché, mais le final a été bissé."
+    },
+    {
+     "id": "val-s12-n3",
+     "text": "Concert d'hiver fixé au 13 décembre 2026 à 17h, temple des Grands Saules. Tenue noire avec une écharpe ambre. Programme : neuf pièces, dont la berceuse de Kermadeuc en solo par Josiane. Balance à 15h30, partitions sans classeur plastique."
+    },
+    {
+     "id": "val-s12-n4",
+     "text": "Pour travailler ma voix seule : application Solfiola, abonnement de 4,99 euros par mois. Apolline a déposé les enregistrements de chaque pupitre, le code d'accès du groupe est AMBRE-62. Travailler d'abord les mesures 33 à 48 de la berceuse."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s12-q1",
+     "kind": "paraphrase",
+     "query": "Quel jour de la semaine chante-t-on ensemble ?",
+     "answers": [
+      "val-s12-n1"
+     ]
+    },
+    {
+     "id": "val-s12-q2",
+     "kind": "keywords",
+     "query": "concert donation money Sainte-Orielle audience",
+     "answers": [
+      "val-s12-n2"
+     ]
+    },
+    {
+     "id": "val-s12-q3",
+     "kind": "dated",
+     "query": "Où se tient la représentation de décembre 2026 ?",
+     "answers": [
+      "val-s12-n3"
+     ]
+    },
+    {
+     "id": "val-s12-q4",
+     "kind": "identifier",
+     "query": "Que permet d'ouvrir le code AMBRE-62 ?",
+     "answers": [
+      "val-s12-n4"
+     ]
+    },
+    {
+     "id": "val-s12-q5",
+     "kind": "absent_near",
+     "query": "Combien coûte l'adhésion annuelle aux Voix d'Ambre ?",
+     "answers": []
+    },
+    {
+     "id": "val-s12-q6",
+     "kind": "absent_far",
+     "query": "Quelle augmentation de salaire ai-je demandée à mon responsable ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s13",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s13-n1",
+     "text": "La troupe du Rideau Bancal monte « Le Notaire aux champs » cette saison. Je joue Balthazar, le cousin ruiné, 212 répliques. Mise en scène de Fleurance Obrecht. Premier filage sans texte le 9 janvier 2027."
+    },
+    {
+     "id": "val-s13-n2",
+     "text": "Saison passée, dans « Trois valises pour Odette », je jouais le contrôleur, un petit rôle de 38 répliques. Le metteur en scène était Siméon Draveil. Cinq représentations, 327 entrées payantes et un trou de mémoire mémorable le deuxième soir."
+    },
+    {
+     "id": "val-s13-n3",
+     "text": "Costumes : Nadège prête une redingote bordeaux taille 52, à reprendre aux épaules. Il manque une canne, un haut-de-forme et des bretelles. Budget limité à 80 euros pour mon personnage, garder tous les tickets dans l'enveloppe kraft."
+    },
+    {
+     "id": "val-s13-n4",
+     "text": "Salle municipale des Quatre Lanternes réservée pour le 19, 20 et 21 mars 2027. Location de 275 euros la soirée, régisseur compris. Convention signée le 2 octobre par Fleurance. Jauge limitée à 180 places, gradins à démonter nous-mêmes."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s13-q1",
+     "kind": "paraphrase",
+     "query": "Quels accessoires doit-on encore dénicher pour habiller mon rôle ?",
+     "answers": [
+      "val-s13-n3"
+     ]
+    },
+    {
+     "id": "val-s13-q2",
+     "kind": "keywords",
+     "query": "Siméon Draveil contrôleur valises Odette",
+     "answers": [
+      "val-s13-n2"
+     ]
+    },
+    {
+     "id": "val-s13-q3",
+     "kind": "dated",
+     "query": "À quelles dates la salle est-elle retenue en mars 2027 ?",
+     "answers": [
+      "val-s13-n4"
+     ]
+    },
+    {
+     "id": "val-s13-q4",
+     "kind": "identifier",
+     "query": "Quel rôle compte 212 répliques ?",
+     "answers": [
+      "val-s13-n1"
+     ]
+    },
+    {
+     "id": "val-s13-q5",
+     "kind": "absent_near",
+     "query": "À quel prix seront vendues les places du Notaire aux champs ?",
+     "answers": []
+    },
+    {
+     "id": "val-s13-q6",
+     "kind": "absent_far",
+     "query": "Quel produit faut-il verser dans la piscine pour l'hivernage ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s14",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s14-n1",
+     "text": "Renouvellement de mon passeport : rendez-vous à la mairie de Courbelande le 27 octobre 2026 à 10h20, guichet 4. Prédemande en ligne faite, numéro PX-3391-KD. Apporter deux photos récentes, l'ancien titre et un justificatif de domicile."
+    },
+    {
+     "id": "val-s14-n2",
+     "text": "Pour le passeport de Céleste, mineure, le rendez-vous est le 3 novembre à 16h40 dans la même mairie. Sa présence est obligatoire. Timbre fiscal de 42 euros acheté chez le buraliste. Il faut aussi le livret de famille."
+    },
+    {
+     "id": "val-s14-n3",
+     "text": "Photos d'identité refusées au guichet : lunettes et reflet sur le front. Refaites chez Photo Mirage, 9 euros les six, conformes cette fois. Le garçon conseille un pull foncé et de retirer les boucles d'oreilles."
+    },
+    {
+     "id": "val-s14-n4",
+     "text": "Reçu un message le 20 novembre : mon passeport est disponible. À retirer en personne avant le 20 février 2027, sinon il est détruit. Retrait sans rendez-vous, du mardi au samedi matin, en rendant l'ancien."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s14-q1",
+     "kind": "paraphrase",
+     "query": "Pourquoi mes portraits n'ont-ils pas été acceptés la première fois ?",
+     "answers": [
+      "val-s14-n3"
+     ]
+    },
+    {
+     "id": "val-s14-q2",
+     "kind": "keywords",
+     "query": "Céleste passeport livret de famille timbre",
+     "answers": [
+      "val-s14-n2"
+     ]
+    },
+    {
+     "id": "val-s14-q3",
+     "kind": "dated",
+     "query": "Quelle est la date limite pour récupérer mon nouveau titre de voyage ?",
+     "answers": [
+      "val-s14-n4"
+     ]
+    },
+    {
+     "id": "val-s14-q4",
+     "kind": "identifier",
+     "query": "PX-3391-KD correspond à quelle démarche ?",
+     "answers": [
+      "val-s14-n1"
+     ]
+    },
+    {
+     "id": "val-s14-q5",
+     "kind": "absent_near",
+     "query": "Jusqu'à quelle année mon nouveau passeport sera-t-il valable ?",
+     "answers": []
+    },
+    {
+     "id": "val-s14-q6",
+     "kind": "absent_far",
+     "query": "Quel devis avons-nous retenu pour le camion de déménagement ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s15",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "val-s15-n1",
+     "text": "Retraite de maman : dossier déposé le 6 avril 2026 à la caisse Prévalor, départ souhaité le 1er octobre. Conseillère : Édith Marsoulan, poste 2147. Numéro de dossier RT-609-B. Elle répond mieux le matin, avant 10 heures."
+    },
+    {
+     "id": "val-s15-n2",
+     "text": "Il manque à maman quatre trimestres de 1984, quand elle travaillait à la conserverie Delmarine. Bulletins de salaire retrouvés dans la malle du grenier, sauf celui de novembre. Copies envoyées en recommandé le 22 mai."
+    },
+    {
+     "id": "val-s15-n3",
+     "text": "Estimation reçue en mars pour la pension de maman : 1 187 euros brut par mois. Ce chiffre ne tenait pas compte des trimestres de la conserverie, ni de la majoration pour trois enfants. À ne pas retenir comme définitif."
+    },
+    {
+     "id": "val-s15-n4",
+     "text": "Notification officielle du 14 septembre 2026 : maman touchera 1 302 euros brut par mois, premier versement le 9 novembre. Elle a deux mois pour contester. La complémentaire Solvidia arrivera à part, environ 260 euros par trimestre."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s15-q1",
+     "kind": "paraphrase",
+     "query": "Quelle période de travail n'apparaissait pas dans la carrière de ma mère ?",
+     "answers": [
+      "val-s15-n2"
+     ]
+    },
+    {
+     "id": "val-s15-q2",
+     "kind": "keywords",
+     "query": "conseillère Prévalor Marsoulan poste",
+     "answers": [
+      "val-s15-n1"
+     ]
+    },
+    {
+     "id": "val-s15-q3",
+     "kind": "dated",
+     "query": "Quel montant de pension a finalement été notifié en septembre 2026 ?",
+     "answers": [
+      "val-s15-n4"
+     ]
+    },
+    {
+     "id": "val-s15-q4",
+     "kind": "identifier",
+     "query": "Pourquoi ne fallait-il pas se fier au chiffre de 1 187 euros ?",
+     "answers": [
+      "val-s15-n3"
+     ]
+    },
+    {
+     "id": "val-s15-q5",
+     "kind": "absent_near",
+     "query": "Sur quel compte bancaire sera versée la pension de maman ?",
+     "answers": []
+    },
+    {
+     "id": "val-s15-q6",
+     "kind": "absent_far",
+     "query": "Quelle est la date du prochain ramonage de la cheminée ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s16",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s16-n1",
+     "text": "Our Skyloom flight SK418 to Tavoria on 14 February 2026 was cancelled two hours before departure because the crew had run out of hours. They put us in the Hotel Pellwick and rebooked us for the following morning, arriving nineteen hours late."
+    },
+    {
+     "id": "val-s16-n2",
+     "text": "Filed the compensation claim with Skyloom on 20 February, case number CLM-58830. I asked for 400 crowns each, 800 in total, and attached the boarding passes, the cancellation text message and the taxi receipt for 31 crowns."
+    },
+    {
+     "id": "val-s16-n3",
+     "text": "Skyloom's first reply on 11 March offered vouchers worth 250 crowns in total, valid for a year. Refused by email the same day. Delphine from the passenger advice desk said never to accept vouchers when money is owed."
+    },
+    {
+     "id": "val-s16-n4",
+     "text": "Final outcome: on 28 April 2026 Skyloom paid 800 crowns by bank transfer, plus the taxi. It took a second letter quoting the passenger charter. Keep that letter as a template, it is in the green travel folder."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s16-q1",
+     "kind": "paraphrase",
+     "query": "What reason did the airline give for grounding our plane?",
+     "answers": [
+      "val-s16-n1"
+     ]
+    },
+    {
+     "id": "val-s16-q2",
+     "kind": "keywords",
+     "query": "Delphine advice vouchers refused",
+     "answers": [
+      "val-s16-n3"
+     ]
+    },
+    {
+     "id": "val-s16-q3",
+     "kind": "dated",
+     "query": "When did the airline finally pay us back?",
+     "answers": [
+      "val-s16-n4"
+     ]
+    },
+    {
+     "id": "val-s16-q4",
+     "kind": "identifier",
+     "query": "What is case CLM-58830 about?",
+     "answers": [
+      "val-s16-n2"
+     ]
+    },
+    {
+     "id": "val-s16-q5",
+     "kind": "absent_near",
+     "query": "What seat numbers did we have on the Tavoria flight?",
+     "answers": []
+    },
+    {
+     "id": "val-s16-q6",
+     "kind": "absent_far",
+     "query": "Which broadband package are we on at home?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s17",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s17-n1",
+     "text": "House swap agreed with the Ostrander family for 1 to 15 August 2026. They get our flat, we get their cottage in Fennimoor. Arranged through the site Swapnest, membership 95 a year, agreement reference SWN-20417."
+    },
+    {
+     "id": "val-s17-n2",
+     "text": "Notes for Fennimoor cottage: the hot water switch is behind the pantry door and takes forty minutes to warm up. Bins go out on Wednesday night. The neighbour with the spare key is Mr Hallibrand, at the blue gate."
+    },
+    {
+     "id": "val-s17-n3",
+     "text": "Things the Ostranders need to know about our place: the balcony door sticks, lift it while pushing. Their son Jory is asthmatic, so I must wash the curtains and move the feather pillows to the cellar before they arrive."
+    },
+    {
+     "id": "val-s17-n4",
+     "text": "In 2024 we swapped with a couple called the Vennings, in Port Ellory. They left the oven filthy and broke a lamp, and Swapnest only refunded 40 after six weeks. Since then I photograph every room before leaving."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s17-q1",
+     "kind": "paraphrase",
+     "query": "Comment faire pour avoir de l'eau chaude dans la maison de campagne ?",
+     "answers": [
+      "val-s17-n2"
+     ]
+    },
+    {
+     "id": "val-s17-q2",
+     "kind": "keywords",
+     "query": "Jory asthma curtains feather pillows",
+     "answers": [
+      "val-s17-n3"
+     ]
+    },
+    {
+     "id": "val-s17-q3",
+     "kind": "dated",
+     "query": "Which earlier exchange, before this year's, went badly?",
+     "answers": [
+      "val-s17-n4"
+     ]
+    },
+    {
+     "id": "val-s17-q4",
+     "kind": "identifier",
+     "query": "Which agreement carries the reference SWN-20417?",
+     "answers": [
+      "val-s17-n1"
+     ]
+    },
+    {
+     "id": "val-s17-q5",
+     "kind": "absent_near",
+     "query": "How far is the Fennimoor cottage from the nearest beach?",
+     "answers": []
+    },
+    {
+     "id": "val-s17-q6",
+     "kind": "absent_far",
+     "query": "What temperature schedule did I set on the smart thermostat?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s18",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s18-n1",
+     "text": "Marrowbridge Rowing Club: I row in seat three of the Tuesday and Thursday crew, on the water at 6:10 sharp. Our cox is Wilhelmina. Anyone who misses three outings without telling her loses the seat until next term."
+    },
+    {
+     "id": "val-s18-n2",
+     "text": "Club fees at Marrowbridge for the 2026 season are 285, payable by 31 March, with a 10 percent discount if you volunteer for two boathouse days. I paid 256.50 on 12 March. Last season the fee was 260."
+    },
+    {
+     "id": "val-s18-n3",
+     "text": "Repair of the quad called Heron: crack under the bow, quoted at 640 by Tolliver Boats. The committee approved it on 2 May. The boat is out of use until mid June, so we borrow the older quad, Bittern."
+    },
+    {
+     "id": "val-s18-n4",
+     "text": "Regatta at Lake Cinderby, 12 September 2026. We finished fourth of nine in 7 minutes 42, eleven seconds faster than the year before. Barnaby caught a crab at the 800 metre mark, which probably cost us third place."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s18-q1",
+     "kind": "paraphrase",
+     "query": "What happens to people who keep skipping early morning practice?",
+     "answers": [
+      "val-s18-n1"
+     ]
+    },
+    {
+     "id": "val-s18-q2",
+     "kind": "keywords",
+     "query": "Heron quad crack Tolliver",
+     "answers": [
+      "val-s18-n3"
+     ]
+    },
+    {
+     "id": "val-s18-q3",
+     "kind": "dated",
+     "query": "How much was rowing membership for the season before 2026?",
+     "answers": [
+      "val-s18-n2"
+     ]
+    },
+    {
+     "id": "val-s18-q4",
+     "kind": "identifier",
+     "query": "In which race did we clock 7 minutes 42?",
+     "answers": [
+      "val-s18-n4"
+     ]
+    },
+    {
+     "id": "val-s18-q5",
+     "kind": "absent_near",
+     "query": "Who won the Lake Cinderby regatta in September?",
+     "answers": []
+    },
+    {
+     "id": "val-s18-q6",
+     "kind": "absent_far",
+     "query": "When was the leaking roof last repaired?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s19",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s19-n1",
+     "text": "Joined the Quarrick Valley Beekeepers on 5 April 2026. My mentor is Cressida Plumb, who keeps eleven hives behind the old mill. She lent me a smoker and a veil, both to be returned before the winter meeting."
+    },
+    {
+     "id": "val-s19-n2",
+     "text": "My first hive inspection on 10 May: queen spotted, marked with a blue dot, six frames of brood. Two stings on the left wrist that swelled for three days. Cressida says to wear nitrile gloves under the leather ones."
+    },
+    {
+     "id": "val-s19-n3",
+     "text": "Honey harvest, 2 August 2026: 14.2 kilos from one hive, 31 jars of 450 grams. I kept twelve, gave nine away and sold the rest at the society stall for 8 each. The moisture reading was 17.4 percent."
+    },
+    {
+     "id": "val-s19-n4",
+     "text": "Varroa treatment with Apizorb strips started on 20 August, two strips per box, to be removed after six weeks. Batch AZ-0917. Mite count before the treatment was 46 on the board in 24 hours, well over the limit of 10."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s19-q1",
+     "kind": "paraphrase",
+     "query": "How did my body react after opening the bees' box for the first time?",
+     "answers": [
+      "val-s19-n2"
+     ]
+    },
+    {
+     "id": "val-s19-q2",
+     "kind": "keywords",
+     "query": "borrowed smoker veil Cressida Plumb",
+     "answers": [
+      "val-s19-n1"
+     ]
+    },
+    {
+     "id": "val-s19-q3",
+     "kind": "dated",
+     "query": "On what day in summer 2026 did I collect the honey?",
+     "answers": [
+      "val-s19-n3"
+     ]
+    },
+    {
+     "id": "val-s19-q4",
+     "kind": "identifier",
+     "query": "Which product has the batch AZ-0917?",
+     "answers": [
+      "val-s19-n4"
+     ]
+    },
+    {
+     "id": "val-s19-q5",
+     "kind": "absent_near",
+     "query": "How much did I pay for my first hive?",
+     "answers": []
+    },
+    {
+     "id": "val-s19-q6",
+     "kind": "absent_far",
+     "query": "When does my car insurance policy renew?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s20",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s20-n1",
+     "text": "Ravi-Jon's exam support: the educational psychologist, Dr Isolde Wraxall, confirmed dyslexia in her report of 19 January 2026. She recommends 25 percent extra time, a coloured overlay and a separate room for anything longer than an hour."
+    },
+    {
+     "id": "val-s20-n2",
+     "text": "Met Mrs Pennifold, the learning support lead at Larkmere School, on 3 February. She will submit the access request to the exam board before 21 March. She needs the signed consent form and three samples of handwritten classwork."
+    },
+    {
+     "id": "val-s20-n3",
+     "text": "The exam board Cadmora approved the arrangements on 8 April 2026, approval number CDM-71466, valid for twenty-six months. It covers the extra time and the overlay, but not the separate room. Mrs Pennifold will offer a small group instead."
+    },
+    {
+     "id": "val-s20-n4",
+     "text": "Summer exam timetable for Ravi-Jon: maths on 18 May at 9:00, history on 21 May at 13:30, biology on 2 June at 9:00. The mock in December had been a disaster in history, 34 out of 100, mostly unfinished answers."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s20-q1",
+     "kind": "paraphrase",
+     "query": "Quelle aide a été refusée par l'organisme qui gère les épreuves ?",
+     "answers": [
+      "val-s20-n3"
+     ]
+    },
+    {
+     "id": "val-s20-q2",
+     "kind": "keywords",
+     "query": "Wraxall report dyslexia recommendations",
+     "answers": [
+      "val-s20-n1"
+     ]
+    },
+    {
+     "id": "val-s20-q3",
+     "kind": "dated",
+     "query": "What score did he get in the December mock?",
+     "answers": [
+      "val-s20-n4"
+     ]
+    },
+    {
+     "id": "val-s20-q4",
+     "kind": "identifier",
+     "query": "How many handwritten samples must we hand over to the school?",
+     "answers": [
+      "val-s20-n2"
+     ]
+    },
+    {
+     "id": "val-s20-q5",
+     "kind": "absent_near",
+     "query": "What mark did Ravi-Jon get in biology in June?",
+     "answers": []
+    },
+    {
+     "id": "val-s20-q6",
+     "kind": "absent_far",
+     "query": "Which cartridge does the home printer take?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s21",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s21-n1",
+     "text": "Started the beginners sign language course at the Dunmorrow Institute on 22 September 2026, every Tuesday from 18:30 to 20:00, room 2B. Tutor: Leopold Quince, who is deaf himself, so there is no talking at all in class."
+    },
+    {
+     "id": "val-s21-n2",
+     "text": "Course payment for sign language: 174 for ten weeks, invoice DI-3358. The library card discount took 20 off. If I continue to level two in January, the price is 190 and I must enrol before 12 December."
+    },
+    {
+     "id": "val-s21-n3",
+     "text": "Practice partner: Oriane, from the same class. We meet on Sunday at 11 in the Copper Kettle cafe. She is learning because her nephew was born deaf. Focus this month: numbers, family words and asking for directions."
+    },
+    {
+     "id": "val-s21-n4",
+     "text": "Assessment for level one is on 1 December 2026: a three minute signed conversation, then a comprehension video. Pass mark 60 percent. My weak point is finger spelling, I confuse the signs for M and N when I hurry."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s21-q1",
+     "kind": "paraphrase",
+     "query": "Which part of signing do I keep getting wrong?",
+     "answers": [
+      "val-s21-n4"
+     ]
+    },
+    {
+     "id": "val-s21-q2",
+     "kind": "keywords",
+     "query": "Oriane Sunday practice cafe nephew",
+     "answers": [
+      "val-s21-n3"
+     ]
+    },
+    {
+     "id": "val-s21-q3",
+     "kind": "dated",
+     "query": "By when must I register for the January level?",
+     "answers": [
+      "val-s21-n2"
+     ]
+    },
+    {
+     "id": "val-s21-q4",
+     "kind": "identifier",
+     "query": "Who teaches in room 2B?",
+     "answers": [
+      "val-s21-n1"
+     ]
+    },
+    {
+     "id": "val-s21-q5",
+     "kind": "absent_near",
+     "query": "How many students are in my sign language class?",
+     "answers": []
+    },
+    {
+     "id": "val-s21-q6",
+     "kind": "absent_far",
+     "query": "What was the title of the podcast about shipwrecks?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s22",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s22-n1",
+     "text": "Dinner for eight on 7 November 2026. Marguerite has coeliac disease, so no wheat, barley or rye, and separate boards and colander. Her husband Anselm eats everything. Menu idea: roast squash, polenta, lamb shoulder, poached pears."
+    },
+    {
+     "id": "val-s22-n2",
+     "text": "Gluten free gravy that worked: thicken with 2 teaspoons of cornflour per 300 millilitres of stock, whisked cold first. Use Brownlow stock cubes, the yellow box, because the red box contains barley. Simmer for six minutes."
+    },
+    {
+     "id": "val-s22-n3",
+     "text": "Wine and shopping for the dinner party: six bottles from Cask and Thistle, 71.40 altogether. The polenta came from Pomfrey's deli because the supermarket one was packed in a factory that handles wheat. Lamb ordered, 2.4 kilos, pick up Friday."
+    },
+    {
+     "id": "val-s22-n4",
+     "text": "Back in March, Marguerite was ill for two days after eating at ours. We worked out that the soy sauce was the culprit. I have since bought a bottle of tamari and labelled it, on the top shelf."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s22-q1",
+     "kind": "paraphrase",
+     "query": "Pourquoi notre amie avait-elle été malade après un repas chez nous ?",
+     "answers": [
+      "val-s22-n4"
+     ]
+    },
+    {
+     "id": "val-s22-q2",
+     "kind": "keywords",
+     "query": "coeliac Marguerite boards colander",
+     "answers": [
+      "val-s22-n1"
+     ]
+    },
+    {
+     "id": "val-s22-q3",
+     "kind": "dated",
+     "query": "Which day was the lamb to be collected before the November dinner?",
+     "answers": [
+      "val-s22-n3"
+     ]
+    },
+    {
+     "id": "val-s22-q4",
+     "kind": "identifier",
+     "query": "How much cornflour goes with 300 millilitres of stock?",
+     "answers": [
+      "val-s22-n2"
+     ]
+    },
+    {
+     "id": "val-s22-q5",
+     "kind": "absent_near",
+     "query": "What time were the guests due to arrive on 7 November?",
+     "answers": []
+    },
+    {
+     "id": "val-s22-q6",
+     "kind": "absent_far",
+     "query": "How long does the sofa delivery take?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s23",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s23-n1",
+     "text": "Dad's new diet after his hospital stay: under 1,500 milligrams of sodium a day, prescribed by the dietitian, Rosalind Teague, on 9 June 2026. No crisps, no tinned soup, no ham. Fluids limited to a litre and a half."
+    },
+    {
+     "id": "val-s23-n2",
+     "text": "Low salt soup Dad actually likes: two leeks, one parsnip, a tin of unsalted white beans, smoked paprika, lemon at the end. Freezes well in 350 millilitre tubs. Makes seven portions, about 45 milligrams of sodium in each."
+    },
+    {
+     "id": "val-s23-n3",
+     "text": "Review with Rosalind Teague on 15 September: Dad's blood pressure is down to 132 over 78, so she relaxed the limit to 2,000 milligrams of sodium daily. The fluid restriction stays. Next review in March 2027."
+    },
+    {
+     "id": "val-s23-n4",
+     "text": "Bread is the hidden problem for Dad: two slices of Harvest Crown contain 480 milligrams of sodium. Switched to the Millfold unsalted loaf, 2.90, only sold at the Saturday market. Aunt Ysolda buys two and freezes one."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s23-q1",
+     "kind": "paraphrase",
+     "query": "Why did we stop buying his usual sliced loaf?",
+     "answers": [
+      "val-s23-n4"
+     ]
+    },
+    {
+     "id": "val-s23-q2",
+     "kind": "keywords",
+     "query": "leek parsnip beans soup portions",
+     "answers": [
+      "val-s23-n2"
+     ]
+    },
+    {
+     "id": "val-s23-q3",
+     "kind": "dated",
+     "query": "What is Dad's current daily sodium allowance?",
+     "answers": [
+      "val-s23-n3"
+     ]
+    },
+    {
+     "id": "val-s23-q4",
+     "kind": "identifier",
+     "query": "When was the limit of 1,500 milligrams set?",
+     "answers": [
+      "val-s23-n1"
+     ]
+    },
+    {
+     "id": "val-s23-q5",
+     "kind": "absent_near",
+     "query": "What dose of blood pressure tablets is Dad taking?",
+     "answers": []
+    },
+    {
+     "id": "val-s23-q6",
+     "kind": "absent_far",
+     "query": "What ending did I get in the video game about the lighthouse?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s24",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s24-n1",
+     "text": "Eye test at Bellweather Opticians on 16 April 2026. New prescription: right eye minus 2.75, left eye minus 3.25, slight astigmatism on the left. The optometrist, Mr Finnian Grice, wants a specialist to look at the pressure, 24 in the right eye."
+    },
+    {
+     "id": "val-s24-n2",
+     "text": "My previous glasses, from May 2023, were made to minus 2.25 right and minus 3.00 left. The frames are fine, tortoiseshell, so I kept them as a spare pair in the car glovebox."
+    },
+    {
+     "id": "val-s24-n3",
+     "text": "Seen at the Saint Aldhelm eye clinic on 30 June by Dr Henrike Vossel. Suspected early glaucoma in the right eye. She prescribed Lumidrop, one drop at bedtime, and said to press the corner of the eye for a minute."
+    },
+    {
+     "id": "val-s24-n4",
+     "text": "Follow up with Dr Vossel on 6 October 2026: eye pressure down to 16, field test normal. Continue the same drops, repeat in six months. The drops redden my eyes, so she suggested the preservative free version."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s24-q1",
+     "kind": "paraphrase",
+     "query": "Where did I put my backup pair of spectacles?",
+     "answers": [
+      "val-s24-n2"
+     ]
+    },
+    {
+     "id": "val-s24-q2",
+     "kind": "keywords",
+     "query": "Vossel Lumidrop bedtime glaucoma",
+     "answers": [
+      "val-s24-n3"
+     ]
+    },
+    {
+     "id": "val-s24-q3",
+     "kind": "dated",
+     "query": "What was my eye pressure at the most recent clinic visit?",
+     "answers": [
+      "val-s24-n4"
+     ]
+    },
+    {
+     "id": "val-s24-q4",
+     "kind": "identifier",
+     "query": "Which prescription says minus 2.75 for the right eye?",
+     "answers": [
+      "val-s24-n1"
+     ]
+    },
+    {
+     "id": "val-s24-q5",
+     "kind": "absent_near",
+     "query": "How much did the new lenses from Bellweather cost?",
+     "answers": []
+    },
+    {
+     "id": "val-s24-q6",
+     "kind": "absent_far",
+     "query": "Which running shoes did I wear for the half marathon?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s25",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s25-n1",
+     "text": "Hearing test on 11 March 2026 at Dunmarrow Audiology: moderate loss in the high frequencies, worse on the left side. Audiologist Verity Orrell suggests a pair of aids. I struggle mostly in restaurants and with my granddaughter's voice."
+    },
+    {
+     "id": "val-s25-n2",
+     "text": "Trial of the Whisperon 3 hearing aids from 2 to 30 April. Comfortable, but they whistled whenever I hugged someone or put on a hat. Price would have been 1,640 the pair. Returned them without a fee."
+    },
+    {
+     "id": "val-s25-n3",
+     "text": "Bought the Auralite S hearing aids on 8 May 2026, 1,980 the pair, serial number AUS-550213. Four year guarantee, loss cover for the first year only. Batteries are rechargeable and last about twenty-two hours."
+    },
+    {
+     "id": "val-s25-n4",
+     "text": "Cleaning routine Verity showed me: wipe the domes every night, change the wax filter on the first of the month, keep them away from hairspray. Free adjustments on Monday afternoons, no appointment needed, bring the charging case."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s25-q1",
+     "kind": "paraphrase",
+     "query": "In which situations do I find it hardest to follow a conversation?",
+     "answers": [
+      "val-s25-n1"
+     ]
+    },
+    {
+     "id": "val-s25-q2",
+     "kind": "keywords",
+     "query": "wax filter domes cleaning Verity",
+     "answers": [
+      "val-s25-n4"
+     ]
+    },
+    {
+     "id": "val-s25-q3",
+     "kind": "dated",
+     "query": "Which model did I try out in April 2026 before buying?",
+     "answers": [
+      "val-s25-n2"
+     ]
+    },
+    {
+     "id": "val-s25-q4",
+     "kind": "identifier",
+     "query": "Which device has serial number AUS-550213?",
+     "answers": [
+      "val-s25-n3"
+     ]
+    },
+    {
+     "id": "val-s25-q5",
+     "kind": "absent_near",
+     "query": "How much of the hearing aid price did my insurer refund?",
+     "answers": []
+    },
+    {
+     "id": "val-s25-q6",
+     "kind": "absent_far",
+     "query": "What firmness is the mattress in the guest room?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s26",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s26-n1",
+     "text": "Boarding for our dog Biscuit at Thornapple Kennels from 18 to 27 July 2026, 32 a night, 288 in all. Drop off before 11:00. They want the vaccination booklet, his own blanket and food portioned in bags."
+    },
+    {
+     "id": "val-s26-n2",
+     "text": "Biscuit's kennel cough vaccine was done on 1 July 2026 by the vet, Dr Casimir Yelland, lot number KC-4402. It has to be given at least two weeks before boarding. The rabies booster is not due until May 2028."
+    },
+    {
+     "id": "val-s26-n3",
+     "text": "Report from Thornapple after the stay: Biscuit ate badly for the first two days, then befriended a whippet called Duchess. He is scared of the metal ramp. They recommend adding a trial night before any longer booking."
+    },
+    {
+     "id": "val-s26-n4",
+     "text": "In 2025 we used a home sitter instead, Lettice, 45 a night. Biscuit chewed her sofa leg and we paid 120 for the damage. She is kind but has moved to Wexcombe, so she is no longer an option."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s26-q1",
+     "kind": "paraphrase",
+     "query": "How did the pup settle in while we were away?",
+     "answers": [
+      "val-s26-n3"
+     ]
+    },
+    {
+     "id": "val-s26-q2",
+     "kind": "keywords",
+     "query": "Biscuit vaccine cough Yelland",
+     "answers": [
+      "val-s26-n2"
+     ]
+    },
+    {
+     "id": "val-s26-q3",
+     "kind": "dated",
+     "query": "Who looked after the dog in 2025?",
+     "answers": [
+      "val-s26-n4"
+     ]
+    },
+    {
+     "id": "val-s26-q4",
+     "kind": "identifier",
+     "query": "What does the 288 total pay for?",
+     "answers": [
+      "val-s26-n1"
+     ]
+    },
+    {
+     "id": "val-s26-q5",
+     "kind": "absent_near",
+     "query": "What brand of food does Biscuit eat?",
+     "answers": []
+    },
+    {
+     "id": "val-s26-q6",
+     "kind": "absent_far",
+     "query": "What design did I sketch for the tattoo?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s27",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s27-n1",
+     "text": "Our tortoise Archimedes went into hibernation on 15 November 2025 in the garage fridge, set at 5 degrees. Weight that day: 1,240 grams. Open the door briefly every morning to renew the air, and weigh him once a week."
+    },
+    {
+     "id": "val-s27-n2",
+     "text": "Woke Archimedes up on 22 February 2026 after fourteen weeks. He weighed 1,155 grams, a loss of about 7 percent, under the 10 percent limit. Lukewarm bath for twenty minutes, then dandelion leaves. He ate on the third day."
+    },
+    {
+     "id": "val-s27-n3",
+     "text": "The reptile vet is Dr Saffron Delacourt-Nye, at the Mossgate clinic, the only one nearby who treats tortoises. Consultation 58. She trimmed his beak on 14 October and found no parasites. She advises fasting for three weeks before the cold season."
+    },
+    {
+     "id": "val-s27-n4",
+     "text": "Archimedes' new lamp: Solarix 100 watts, 34 centimetres above the slate, twelve hours a day. Replace the bulb every twelve months even if it still lights, because the ultraviolet fades. Installed on 4 March 2026, spare in the hall cupboard."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s27-q1",
+     "kind": "paraphrase",
+     "query": "Combien de temps la tortue doit-elle rester sans manger avant l'hiver ?",
+     "answers": [
+      "val-s27-n3"
+     ]
+    },
+    {
+     "id": "val-s27-q2",
+     "kind": "keywords",
+     "query": "Solarix bulb distance slate replace",
+     "answers": [
+      "val-s27-n4"
+     ]
+    },
+    {
+     "id": "val-s27-q3",
+     "kind": "dated",
+     "query": "On which date did the tortoise wake up in 2026?",
+     "answers": [
+      "val-s27-n2"
+     ]
+    },
+    {
+     "id": "val-s27-q4",
+     "kind": "identifier",
+     "query": "When did Archimedes weigh 1,240 grams?",
+     "answers": [
+      "val-s27-n1"
+     ]
+    },
+    {
+     "id": "val-s27-q5",
+     "kind": "absent_near",
+     "query": "How old is Archimedes?",
+     "answers": []
+    },
+    {
+     "id": "val-s27-q6",
+     "kind": "absent_far",
+     "query": "What did we give my parents for their wedding anniversary?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s28",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s28-n1",
+     "text": "Renting a three quarter size cello for Ottilie from Fernleigh Strings since 1 October 2025, 27 a month, contract FS-1182. Insurance is included, strings are not. After twelve months, half of the rent counts towards buying one."
+    },
+    {
+     "id": "val-s28-n2",
+     "text": "Ottilie's cello teacher is Mr Lazlo Brandreth, Wednesdays at 17:15, 30 for forty minutes. He wants the thumb relaxed and no tape on the fingerboard after Christmas. Lessons missed without a day's notice are still charged."
+    },
+    {
+     "id": "val-s28-n3",
+     "text": "Grade two cello exam on 27 June 2026: Ottilie got 121 out of 150, a merit. Best part was the folk dance, weakest the scales. The examiner praised her tone. Grade three planned for spring 2027."
+    },
+    {
+     "id": "val-s28-n4",
+     "text": "Ottilie has outgrown the instrument. On 10 October 2026 Fernleigh Strings swapped it for a full size one at 35 a month, same conditions. They also replaced the bow, which had lost a third of its hair."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s28-q1",
+     "kind": "paraphrase",
+     "query": "Will I still have to pay if she skips a session at short notice?",
+     "answers": [
+      "val-s28-n2"
+     ]
+    },
+    {
+     "id": "val-s28-q2",
+     "kind": "keywords",
+     "query": "Ottilie grade two merit scales",
+     "answers": [
+      "val-s28-n3"
+     ]
+    },
+    {
+     "id": "val-s28-q3",
+     "kind": "dated",
+     "query": "What is the monthly rent for the cello now?",
+     "answers": [
+      "val-s28-n4"
+     ]
+    },
+    {
+     "id": "val-s28-q4",
+     "kind": "identifier",
+     "query": "What was signed under contract FS-1182?",
+     "answers": [
+      "val-s28-n1"
+     ]
+    },
+    {
+     "id": "val-s28-q5",
+     "kind": "absent_near",
+     "query": "Which school orchestra does Ottilie play in?",
+     "answers": []
+    },
+    {
+     "id": "val-s28-q6",
+     "kind": "absent_far",
+     "query": "When did I last change the batteries in the smoke alarm?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s29",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s29-n1",
+     "text": "Season tickets at the Gildersome Playhouse for 2026-2027: two seats, row F, numbers 11 and 12, six plays, 198 for the pair. Subscriber number GP-06673. Exchanges allowed up to 48 hours before, at no charge."
+    },
+    {
+     "id": "val-s29-n2",
+     "text": "Last season we sat in row M, numbers 3 and 4, for 176. Too far back for Edmund, who misses half the dialogue. The theatre lends infrared headsets at the cloakroom against a piece of identification."
+    },
+    {
+     "id": "val-s29-n3",
+     "text": "Saw The Clockmaker's Daughters on 17 October 2026. Superb lighting, weak second act. Philippa Strand was understudying the lead and stole the show. The interval drinks can be ordered beforehand, which avoids a twenty minute queue."
+    },
+    {
+     "id": "val-s29-n4",
+     "text": "Cannot go to the play on 14 January 2027, as Edmund has his knee operation that week. Swapped for the matinee of Saint Orrin's Fair on Saturday 30 January at 14:30, same seats. Confirmation printed and stuck on the fridge."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s29-q1",
+     "kind": "paraphrase",
+     "query": "What can help Edmund follow what the actors are saying?",
+     "answers": [
+      "val-s29-n2"
+     ]
+    },
+    {
+     "id": "val-s29-q2",
+     "kind": "keywords",
+     "query": "Philippa Strand understudy Clockmaker's",
+     "answers": [
+      "val-s29-n3"
+     ]
+    },
+    {
+     "id": "val-s29-q3",
+     "kind": "dated",
+     "query": "Which performance are we attending in late January 2027?",
+     "answers": [
+      "val-s29-n4"
+     ]
+    },
+    {
+     "id": "val-s29-q4",
+     "kind": "identifier",
+     "query": "What is our subscriber number at the Playhouse?",
+     "answers": [
+      "val-s29-n1"
+     ]
+    },
+    {
+     "id": "val-s29-q5",
+     "kind": "absent_near",
+     "query": "Where do we usually park when going to the Gildersome Playhouse?",
+     "answers": []
+    },
+    {
+     "id": "val-s29-q6",
+     "kind": "absent_far",
+     "query": "How much did the electric car charger installation cost?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "val-s30",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "val-s30-n1",
+     "text": "Residence permit renewal for Katriona: the current card runs out on 30 September 2026. Application sent on 2 July through the Ardenfell immigration portal, file number RP-940-221. Fee of 225 paid by card, receipt saved as a PDF."
+    },
+    {
+     "id": "val-s30-n2",
+     "text": "The Ardenfell office wrote on 24 July asking for two missing papers: a sworn translation of the birth certificate and proof of address less than three months old. Deadline to send them, 21 August. I uploaded both on 5 August."
+    },
+    {
+     "id": "val-s30-n3",
+     "text": "Sworn translator used for Katriona's birth certificate: Benedikt Oswin, 64 for two pages, ready in four days. He keeps the file for five years and can issue another stamped copy for 12. His office is above the florist on Tanner Row."
+    },
+    {
+     "id": "val-s30-n4",
+     "text": "Katriona's fingerprints were taken on 9 September 2026 at the Ardenfell office, desk 7. The new card will be valid for five years, unlike the last one, which covered only two. Posted by registered mail within three weeks."
+    }
+   ],
+   "questions": [
+    {
+     "id": "val-s30-q1",
+     "kind": "paraphrase",
+     "query": "Qui peut nous refournir un exemplaire tamponné de l'acte traduit ?",
+     "answers": [
+      "val-s30-n3"
+     ]
+    },
+    {
+     "id": "val-s30-q2",
+     "kind": "keywords",
+     "query": "immigration letter missing papers translation address",
+     "answers": [
+      "val-s30-n2"
+     ]
+    },
+    {
+     "id": "val-s30-q3",
+     "kind": "dated",
+     "query": "What is the expiry date of the old residence card?",
+     "answers": [
+      "val-s30-n1"
+     ]
+    },
+    {
+     "id": "val-s30-q4",
+     "kind": "identifier",
+     "query": "What happened at desk 7?",
+     "answers": [
+      "val-s30-n4"
+     ]
+    },
+    {
+     "id": "val-s30-q5",
+     "kind": "absent_near",
+     "query": "What is the number printed on Katriona's new residence card?",
+     "answers": []
+    },
+    {
+     "id": "val-s30-q6",
+     "kind": "absent_far",
+     "query": "Which lens did I want to buy for the camera?",
+     "answers": []
+    }
+   ]
+  }
+ ]
+}

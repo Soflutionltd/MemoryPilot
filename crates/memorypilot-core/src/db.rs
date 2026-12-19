@@ -11,6 +11,8 @@ use uuid::Uuid;
 mod notebook;
 #[path = "db/benchmark.rs"]
 mod benchmark;
+#[path = "db/benchmark_decision.rs"]
+mod benchmark_decision;
 #[path = "db/benchmark_fr.rs"]
 mod benchmark_fr;
 #[path = "db/benchmark_episodic.rs"]
@@ -136,6 +138,7 @@ pub use knowledge::rebuild_memory_links;
 pub use migrations::SCHEMA_VERSION;
 pub use project_admin::ProjectMoveReport;
 pub use search::{compact_cuts, compact_limit, cut_text, hybrid_search, CompactOptions, ANN_BYPASS_THRESHOLD, CUT_MARK, ROLE_ASSISTANT_TAG};
+pub use benchmark_decision::{score_decisions, Decision, DecisionSet};
 pub use benchmark_fr::{fr_scenarios, score_fr_queries, FrScenario};
 use ranking::RankingSignals;
 

@@ -1,0 +1,2046 @@
+{
+ "set": "dev",
+ "version": 1,
+ "stories": [
+  {
+   "id": "dev-s01",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s01-n1",
+     "text": "12 janvier 2026. Grosse tache brune au plafond du garage après la tempête. Je suis monté avec l'échelle : trois tuiles fendues près du conduit et le solin en zinc décollé sur environ 40 cm. J'ai posé une bâche en attendant un couvreur."
+    },
+    {
+     "id": "dev-s01-n2",
+     "text": "Le couvreur Toitures Malvèze est passé le 19 janvier. Devis TM-2217 : 1 480 euros TTC pour remplacer le solin, changer douze tuiles et traiter la rive. Délai annoncé de cinq semaines, acompte de 30 % à la signature."
+    },
+    {
+     "id": "dev-s01-n3",
+     "text": "Deuxième avis chez Couverture Orsanne le 26 janvier : 1 190 euros TTC, devis CO-0884, mais sans la rive. Le patron, Gaspard Rillon, pense que le zinc peut être ressoudé au lieu d'être remplacé. Intervention possible sous dix jours."
+    },
+    {
+     "id": "dev-s01-n4",
+     "text": "Travaux terminés le 11 février par Orsanne. J'ai aspergé le toit au jet pendant vingt minutes, rien ne goutte. Il me reste dix tuiles de rechange rangées derrière l'établi, modèle Rhodane vieilli, au cas où une autre casserait."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s01-q1",
+     "kind": "paraphrase",
+     "query": "D'où venait l'eau qui a sali le haut de la pièce où je gare la voiture ?",
+     "answers": [
+      "dev-s01-n1"
+     ]
+    },
+    {
+     "id": "dev-s01-q2",
+     "kind": "keywords",
+     "query": "Gaspard Rillon zinc ressoudé",
+     "answers": [
+      "dev-s01-n3"
+     ]
+    },
+    {
+     "id": "dev-s01-q3",
+     "kind": "dated",
+     "query": "Quel jour la réparation de la toiture a-t-elle été achevée ?",
+     "answers": [
+      "dev-s01-n4"
+     ]
+    },
+    {
+     "id": "dev-s01-q4",
+     "kind": "identifier",
+     "query": "À quoi correspond le devis TM-2217 ?",
+     "answers": [
+      "dev-s01-n2"
+     ]
+    },
+    {
+     "id": "dev-s01-q5",
+     "kind": "absent_near",
+     "query": "Combien d'années de garantie décennale Orsanne a-t-il indiquées sur sa facture ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s01-q6",
+     "kind": "absent_far",
+     "query": "Quel est le numéro de mon passeport ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s02",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s02-n1",
+     "text": "La chaudière Caldoria V24 s'est arrêtée deux fois cette semaine avec le code E47. Le manuel parle d'un défaut de ventilateur. En coupant le courant dix secondes elle repart, mais la pression descend à 0,8 bar chaque nuit."
+    },
+    {
+     "id": "dev-s02-n2",
+     "text": "Passage de Solène Autric, chauffagiste, le 3 novembre 2025. Elle a changé le vase d'expansion et remis la pression à 1,5 bar. Facture de 264 euros. Selon elle, l'échangeur est entartré et tiendra deux hivers au maximum."
+    },
+    {
+     "id": "dev-s02-n3",
+     "text": "Comparatif pour remplacer l'appareil : Thermelys Duo 28 à 4 350 euros posée, Caldoria V30 à 3 890 euros posée. La Thermelys est plus silencieuse, 38 dB annoncés, et accepte un pilotage par sonde extérieure. Je penche pour elle malgré l'écart de prix."
+    },
+    {
+     "id": "dev-s02-n4",
+     "text": "Entretien annuel du 22 octobre 2024, donc bien avant la panne : ramonage, nettoyage du brûleur, joint de trappe neuf, 139 euros. Le technicien de l'époque, Firmin Dauzelle, n'avait rien signalé sur l'échangeur ni sur le circuit."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s02-q1",
+     "kind": "paraphrase",
+     "query": "Entre les deux modèles de remplacement pour le chauffage, lequel a ma préférence et pourquoi ?",
+     "answers": [
+      "dev-s02-n3"
+     ]
+    },
+    {
+     "id": "dev-s02-q2",
+     "kind": "keywords",
+     "query": "Solène Autric vase expansion",
+     "answers": [
+      "dev-s02-n2"
+     ]
+    },
+    {
+     "id": "dev-s02-q3",
+     "kind": "dated",
+     "query": "Qui avait fait la révision du chauffage à l'automne 2024 ?",
+     "answers": [
+      "dev-s02-n4"
+     ]
+    },
+    {
+     "id": "dev-s02-q4",
+     "kind": "identifier",
+     "query": "Que veut dire le code E47 ?",
+     "answers": [
+      "dev-s02-n1"
+     ]
+    },
+    {
+     "id": "dev-s02-q5",
+     "kind": "absent_near",
+     "query": "Quel montant de prime énergie vais-je toucher pour la Thermelys ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s02-q6",
+     "kind": "absent_far",
+     "query": "À quelle heure est mon rendez-vous chez le dentiste ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s03",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s03-n1",
+     "text": "Projet Brindille, l'appli de partage de recettes entre voisins. Décision du 4 mars 2026 : on abandonne la base Feuillora et on passe à Stratona, parce que deux personnes qui modifient la même fiche provoquaient des verrous à répétition."
+    },
+    {
+     "id": "dev-s03-n2",
+     "text": "La migration de Brindille a tourné le 17 mars au soir. 18 432 fiches copiées, 6 rejetées à cause de dates vides. Durée totale de 41 minutes, site en lecture seule pendant ce temps. Aucun retour négatif le lendemain."
+    },
+    {
+     "id": "dev-s03-n3",
+     "text": "Bug Brindille BRI-312 : les photos prises en portrait s'affichent couchées. Cause trouvée par Maëlys, on supprimait les métadonnées d'orientation avant de faire pivoter l'image. Correction livrée dans la version 2.8.1."
+    },
+    {
+     "id": "dev-s03-n4",
+     "text": "La version 2.9.0 de Brindille ajoute la liste de courses partagée et retire l'ancien export PDF, trop peu utilisé. Publication le 9 avril. Maëlys garde une branche avec l'export au cas où des utilisateurs le réclameraient."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s03-q1",
+     "kind": "paraphrase",
+     "query": "Pour quelle raison avons-nous changé de moteur de base de données ?",
+     "answers": [
+      "dev-s03-n1"
+     ]
+    },
+    {
+     "id": "dev-s03-q2",
+     "kind": "keywords",
+     "query": "Brindille sideways portrait photos",
+     "answers": [
+      "dev-s03-n3"
+     ]
+    },
+    {
+     "id": "dev-s03-q3",
+     "kind": "dated",
+     "query": "Quel soir a-t-on transféré les fiches vers la nouvelle base ?",
+     "answers": [
+      "dev-s03-n2"
+     ]
+    },
+    {
+     "id": "dev-s03-q4",
+     "kind": "identifier",
+     "query": "Que contient la version 2.9.0 ?",
+     "answers": [
+      "dev-s03-n4"
+     ]
+    },
+    {
+     "id": "dev-s03-q5",
+     "kind": "absent_near",
+     "query": "Combien coûte l'hébergement mensuel de Brindille ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s03-q6",
+     "kind": "absent_far",
+     "query": "Quel vaccin dois-je faire avant de partir en voyage ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s04",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s04-n1",
+     "text": "Étiquettes pour les pots de miel : l'imprimeur Papeterie Quillandre propose 0,092 euro pièce pour 5 000 exemplaires sur papier vergé, référence PQ-V80. Les frais de découpe de 75 euros ne sont payés qu'à la première commande."
+    },
+    {
+     "id": "dev-s04-n2",
+     "text": "Essai en cuisine : les étiquettes vergées se décollent quand le pot passe une nuit au réfrigérateur. La colle standard ne supporte pas la condensation. Il faut demander un adhésif renforcé ou passer sur un film synthétique."
+    },
+    {
+     "id": "dev-s04-n3",
+     "text": "Nouvelle proposition reçue le 2 juin 2026 d'Imprimerie Sauvanelle : film blanc mat résistant à l'humidité, 0,118 euro pièce par 5 000, découpe comprise. Contact : Ludivine Harcan, qui répond plutôt le matin."
+    },
+    {
+     "id": "dev-s04-n4",
+     "text": "Commande passée le 15 juin chez Sauvanelle, 8 000 étiquettes au lieu de 5 000 pour descendre à 0,101 euro pièce. Numéro de commande SV-60713, livraison prévue le 1er juillet. La miellerie est fermée le 30 juin."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s04-q1",
+     "kind": "paraphrase",
+     "query": "Pourquoi le papier ne tient-il pas sur les bocaux conservés au froid ?",
+     "answers": [
+      "dev-s04-n2"
+     ]
+    },
+    {
+     "id": "dev-s04-q2",
+     "kind": "keywords",
+     "query": "Ludivine Harcan film blanc mat",
+     "answers": [
+      "dev-s04-n3"
+     ]
+    },
+    {
+     "id": "dev-s04-q3",
+     "kind": "dated",
+     "query": "À quelle date doivent arriver les étiquettes commandées en juin ?",
+     "answers": [
+      "dev-s04-n4"
+     ]
+    },
+    {
+     "id": "dev-s04-q4",
+     "kind": "identifier",
+     "query": "Quel est le tarif de la référence PQ-V80 ?",
+     "answers": [
+      "dev-s04-n1"
+     ]
+    },
+    {
+     "id": "dev-s04-q5",
+     "kind": "absent_near",
+     "query": "Quelle encre Sauvanelle utilise-t-elle pour imprimer le logo du miel ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s04-q6",
+     "kind": "absent_far",
+     "query": "Comment s'appelle la maîtresse de mon fils ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s05",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s05-n1",
+     "text": "Mon vélo électrique Velmira Cargo perd vite son autonomie : 62 km annoncés, 31 km réels avec le siège enfant. Au-dessous de 5 degrés je tombe même à 24 km. La batterie d'origine a quatre ans et 710 cycles."
+    },
+    {
+     "id": "dev-s05-n2",
+     "text": "L'atelier Pignon Libre a testé la batterie le 8 septembre 2025 : il reste 58 % de la capacité. Numéro de série VB-48-90331. Ils déconseillent de changer les cellules, le boîtier étant collé."
+    },
+    {
+     "id": "dev-s05-n3",
+     "text": "Batterie neuve de 630 Wh commandée chez Pignon Libre pour 549 euros, reprise de l'ancienne déduite. Le montage est offert. Il faudra mettre à jour le contrôleur, sinon l'écran affiche un niveau de charge faux."
+    },
+    {
+     "id": "dev-s05-n4",
+     "text": "Réglage des freins hydrauliques du Velmira le 20 septembre par Anselme, le mécano de Pignon Libre : plaquettes avant en céramique, purge complète, 68 euros. Il recommande de revoir l'usure à 2 000 km, surtout avec la charge à l'avant."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s05-q1",
+     "kind": "paraphrase",
+     "query": "Quelle distance je parcours vraiment avec l'enfant derrière par rapport à ce que promet la marque ?",
+     "answers": [
+      "dev-s05-n1"
+     ]
+    },
+    {
+     "id": "dev-s05-q2",
+     "kind": "keywords",
+     "query": "cargo bike brake pads Anselme",
+     "answers": [
+      "dev-s05-n4"
+     ]
+    },
+    {
+     "id": "dev-s05-q3",
+     "kind": "dated",
+     "query": "Quel était l'état de santé de l'accumulateur mesuré début septembre 2025 ?",
+     "answers": [
+      "dev-s05-n2"
+     ]
+    },
+    {
+     "id": "dev-s05-q4",
+     "kind": "identifier",
+     "query": "À quel achat correspondent les 549 euros ?",
+     "answers": [
+      "dev-s05-n3"
+     ]
+    },
+    {
+     "id": "dev-s05-q5",
+     "kind": "absent_near",
+     "query": "Quel est le code de l'antivol du Velmira ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s05-q6",
+     "kind": "absent_far",
+     "query": "Quel est le plafond de retrait de ma carte bancaire ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s06",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s06-n1",
+     "text": "Peu avant les vacances, la Torvane break a commencé à faire un claquement à froid côté distribution. Compteur à 118 600 km. Le carnet demande le remplacement de la courroie à 120 000 km ou dix ans, on y est presque."
+    },
+    {
+     "id": "dev-s06-n2",
+     "text": "Garage Ferrandel, devis du 6 mai 2026 pour la Torvane : kit distribution et pompe à eau, 742 euros, main-d'œuvre de 5 h 30 incluse. Ils prêtent une citadine pendant l'immobilisation, à condition de la rendre avec le plein."
+    },
+    {
+     "id": "dev-s06-n3",
+     "text": "Le concessionnaire Torvane de la zone Est demandait 1 125 euros pour la même opération le 11 mai. Pas de véhicule de prêt et premier créneau le 24 juin. J'ai donc écarté cette option sans négocier."
+    },
+    {
+     "id": "dev-s06-n4",
+     "text": "Distribution refaite le 19 mai chez Ferrandel, compteur à 119 050 km. Le galet tendeur était très usé, d'où le bruit. Prochain remplacement à 239 000 km. J'ai gardé la vieille courroie dans un sachet au garage."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s06-q1",
+     "kind": "paraphrase",
+     "query": "Pourquoi n'ai-je pas confié le break à la marque ?",
+     "answers": [
+      "dev-s06-n3"
+     ]
+    },
+    {
+     "id": "dev-s06-q2",
+     "kind": "keywords",
+     "query": "devis Ferrandel kit distribution pompe",
+     "answers": [
+      "dev-s06-n2"
+     ]
+    },
+    {
+     "id": "dev-s06-q3",
+     "kind": "dated",
+     "query": "Quand la courroie a-t-elle été remplacée ?",
+     "answers": [
+      "dev-s06-n4"
+     ]
+    },
+    {
+     "id": "dev-s06-q4",
+     "kind": "identifier",
+     "query": "Quel bruit faisait la voiture à 118 600 km ?",
+     "answers": [
+      "dev-s06-n1"
+     ]
+    },
+    {
+     "id": "dev-s06-q5",
+     "kind": "absent_near",
+     "query": "Quelle huile moteur faut-il mettre dans la Torvane ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s06-q6",
+     "kind": "absent_far",
+     "query": "Quelle taille de robe porte ma nièce ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s07",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s07-n1",
+     "text": "Semis de tomates du 2 mars 2026 sous la véranda : 24 godets de Rougelune et 12 de Cornaline jaune. Terreau tamisé et tapis chauffant réglé sur 22 degrés. Les Cornaline ont levé en six jours, les autres en neuf."
+    },
+    {
+     "id": "dev-s07-n2",
+     "text": "Repiquage des tomates en pleine terre le 14 mai, après les dernières gelées. Espacement de 60 cm, une poignée d'orties hachées au fond de chaque trou. Perdu quatre plants de Rougelune mangés par les limaces la première nuit."
+    },
+    {
+     "id": "dev-s07-n3",
+     "text": "Le mildiou est arrivé le 3 juillet, après une semaine de pluie. J'ai retiré les feuilles touchées et pulvérisé de la bouillie bordelaise, 10 g par litre. Les plants sous l'auvent n'ont rien eu, à refaire l'an prochain."
+    },
+    {
+     "id": "dev-s07-n4",
+     "text": "Bilan du potager : 41 kg de tomates, contre 27 kg l'année d'avant. La Cornaline jaune donne peu mais se conserve deux semaines. Ma voisine Odile veut des graines de Rougelune, je lui en ai mis une enveloppe de côté."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s07-q1",
+     "kind": "paraphrase",
+     "query": "Qu'est-ce qui a épargné certains pieds de la maladie due à l'humidité ?",
+     "answers": [
+      "dev-s07-n3"
+     ]
+    },
+    {
+     "id": "dev-s07-q2",
+     "kind": "keywords",
+     "query": "Odile graines Rougelune enveloppe",
+     "answers": [
+      "dev-s07-n4"
+     ]
+    },
+    {
+     "id": "dev-s07-q3",
+     "kind": "dated",
+     "query": "Quand ai-je mis les jeunes plants dehors au printemps 2026 ?",
+     "answers": [
+      "dev-s07-n2"
+     ]
+    },
+    {
+     "id": "dev-s07-q4",
+     "kind": "identifier",
+     "query": "Pour quelle culture ai-je réglé un tapis sur 22 degrés ?",
+     "answers": [
+      "dev-s07-n1"
+     ]
+    },
+    {
+     "id": "dev-s07-q5",
+     "kind": "absent_near",
+     "query": "Quel est le pH de la terre du potager ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s07-q6",
+     "kind": "absent_far",
+     "query": "Quel est le nom du notaire de mes parents ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s08",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s08-n1",
+     "text": "Plan du réseau à la maison : routeur Nodaveil R6 dans l'entrée, adresse 192.168.40.1, et un répéteur à l'étage. Le bureau reste une zone morte, 3 Mb/s au maximum, sans doute à cause du mur porteur en pierre."
+    },
+    {
+     "id": "dev-s08-n2",
+     "text": "J'ai tiré un câble Cat 6 de 18 mètres entre l'entrée et le bureau par la gaine du téléphone, le 7 février 2026. Débit mesuré ensuite au poste fixe : 890 Mb/s. Deux prises murales posées, celle de gauche est active."
+    },
+    {
+     "id": "dev-s08-n3",
+     "text": "Borne Wi-Fi Nodaveil AP2 installée au plafond du bureau le 21 février. Elle est alimentée par le câble, sans bloc secteur. Canal 44 imposé, car le canal automatique tombait sur celui du voisin. Le répéteur de l'étage est débranché."
+    },
+    {
+     "id": "dev-s08-n4",
+     "text": "Réseau invité créé le 1er mars, nom « Cabane-Visiteurs », isolé du reste et limité à 30 Mb/s. Les enceintes de la cuisine sont aussi dessus, car leur fabricant ne publie plus de mises à jour."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s08-q1",
+     "kind": "paraphrase",
+     "query": "Pourquoi la musique de la cuisine passe-t-elle par l'accès des visiteurs ?",
+     "answers": [
+      "dev-s08-n4"
+     ]
+    },
+    {
+     "id": "dev-s08-q2",
+     "kind": "keywords",
+     "query": "câble bureau gaine téléphone débit",
+     "answers": [
+      "dev-s08-n2"
+     ]
+    },
+    {
+     "id": "dev-s08-q3",
+     "kind": "dated",
+     "query": "Quel équipement sans fil a été posé fin février 2026 ?",
+     "answers": [
+      "dev-s08-n3"
+     ]
+    },
+    {
+     "id": "dev-s08-q4",
+     "kind": "identifier",
+     "query": "À quoi correspond l'adresse 192.168.40.1 ?",
+     "answers": [
+      "dev-s08-n1"
+     ]
+    },
+    {
+     "id": "dev-s08-q5",
+     "kind": "absent_near",
+     "query": "Quel est le mot de passe du Wi-Fi Cabane-Visiteurs ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s08-q6",
+     "kind": "absent_far",
+     "query": "Combien de jours de congé me reste-t-il ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s09",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s09-n1",
+     "text": "Parquet du salon : 34 m² de chêne massif collé, des années soixante. Ponçage prévu avec une machine louée chez Outilréa, 58 euros la journée plus les abrasifs. Prévoir les grains 36, 60 puis 100."
+    },
+    {
+     "id": "dev-s09-n2",
+     "text": "Ponçage fait le week-end du 18 avril 2026. Le grain 36 a laissé des vagues près de la porte-fenêtre, j'ai dû repasser à la ponceuse de bord. Compté onze heures de travail à deux avec Thibault."
+    },
+    {
+     "id": "dev-s09-n3",
+     "text": "Finition : essai de l'huile dure Lignéa 305 sur une chute, trop jaune à mon goût. Le vernis mat Aquadure M2 garde la teinte claire du bois. Choix retenu : Aquadure, trois couches, 12 heures entre chaque."
+    },
+    {
+     "id": "dev-s09-n4",
+     "text": "Les plinthes du salon ont été reposées le 9 mai, clouées et non collées. Il manquait 2,40 m, recoupés dans une planche de la chambre. Reste à reboucher les têtes de clous avec de la pâte teinte chêne clair."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s09-q1",
+     "kind": "paraphrase",
+     "query": "Pourquoi avoir préféré le vitrificateur à l'huile sur le sol ?",
+     "answers": [
+      "dev-s09-n3"
+     ]
+    },
+    {
+     "id": "dev-s09-q2",
+     "kind": "keywords",
+     "query": "Outilréa location ponceuse parquet",
+     "answers": [
+      "dev-s09-n1"
+     ]
+    },
+    {
+     "id": "dev-s09-q3",
+     "kind": "dated",
+     "query": "Quel week-end avons-nous poncé le sol ?",
+     "answers": [
+      "dev-s09-n2"
+     ]
+    },
+    {
+     "id": "dev-s09-q4",
+     "kind": "identifier",
+     "query": "Où manquait-il 2,40 m ?",
+     "answers": [
+      "dev-s09-n4"
+     ]
+    },
+    {
+     "id": "dev-s09-q5",
+     "kind": "absent_near",
+     "query": "Combien de litres d'Aquadure ai-je achetés ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s09-q6",
+     "kind": "absent_far",
+     "query": "Quel est le groupe sanguin de ma mère ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s10",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s10-n1",
+     "text": "Le serveur de fichiers Stokéa 4 du placard contient quatre disques de 6 To. Grappe tolérant la perte d'un seul disque, 16,2 To utiles. Nom sur le réseau : grenier. Les photos de famille y occupent 2,1 To."
+    },
+    {
+     "id": "dev-s10-n2",
+     "text": "Alerte du 13 août 2026 : disque 3 du serveur grenier en défaut, 112 secteurs réalloués. Remplacé le lendemain par un Ferrodisk F600. Reconstruction terminée au bout de 19 heures, aucune perte de fichier constatée."
+    },
+    {
+     "id": "dev-s10-n3",
+     "text": "Sauvegarde hors de la maison : copie chiffrée du dossier photos chaque dimanche à 3 h vers le boîtier posé chez ma sœur Capucine. La première copie complète a pris neuf jours, les suivantes environ vingt minutes."
+    },
+    {
+     "id": "dev-s10-n4",
+     "text": "Test de restauration du 5 septembre : j'ai récupéré l'album de 2019, 1 204 images, depuis la copie distante. Tout s'ouvre. J'ai prévu de refaire cet essai tous les six mois, donc début mars."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s10-q1",
+     "kind": "paraphrase",
+     "query": "Où se trouve le double de nos souvenirs en cas d'incendie chez nous ?",
+     "answers": [
+      "dev-s10-n3"
+     ]
+    },
+    {
+     "id": "dev-s10-q2",
+     "kind": "keywords",
+     "query": "grenier disque Ferrodisk reconstruction",
+     "answers": [
+      "dev-s10-n2"
+     ]
+    },
+    {
+     "id": "dev-s10-q3",
+     "kind": "dated",
+     "query": "Quand ai-je vérifié pour la dernière fois que les copies étaient lisibles ?",
+     "answers": [
+      "dev-s10-n4"
+     ]
+    },
+    {
+     "id": "dev-s10-q4",
+     "kind": "identifier",
+     "query": "Quel matériel offre 16,2 To utiles ?",
+     "answers": [
+      "dev-s10-n1"
+     ]
+    },
+    {
+     "id": "dev-s10-q5",
+     "kind": "absent_near",
+     "query": "Quelle est la consommation électrique du Stokéa 4 ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s10-q6",
+     "kind": "absent_far",
+     "query": "Quel cadeau ai-je offert à mon père pour ses soixante ans ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s11",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s11-n1",
+     "text": "Fenêtres de la façade nord : cinq à remplacer, bois d'origine, simple vitrage. Cotes relevées en tableau : 98 x 135 cm pour les quatre chambres, 60 x 75 cm pour la salle de bains, qui doit être en verre opaque."
+    },
+    {
+     "id": "dev-s11-n2",
+     "text": "Menuiserie Tassigneau, offre du 10 mars 2026 : cinq fenêtres en pin lasuré, double vitrage, 4 960 euros pose comprise. Dossier MT-5508. L'offre tient jusqu'au 10 mai et n'inclut pas la peinture intérieure."
+    },
+    {
+     "id": "dev-s11-n3",
+     "text": "Offre révisée de Tassigneau le 28 mars : passage du pin au mélèze, 5 420 euros pose comprise. Le commercial, Evrard Nolin, accepte un paiement en trois fois sans frais si je signe avant Pâques."
+    },
+    {
+     "id": "dev-s11-n4",
+     "text": "La mairie a répondu le 22 avril à la déclaration préalable : accord sous réserve de garder les petits bois et la couleur gris 7038. Le numéro de dossier est DP-26-0419. L'affichage sur la façade est obligatoire pendant deux mois."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s11-q1",
+     "kind": "paraphrase",
+     "query": "Quelles conditions l'urbanisme m'impose-t-il pour changer les menuiseries ?",
+     "answers": [
+      "dev-s11-n4"
+     ]
+    },
+    {
+     "id": "dev-s11-q2",
+     "kind": "keywords",
+     "query": "cotes fenêtres chambres verre opaque",
+     "answers": [
+      "dev-s11-n1"
+     ]
+    },
+    {
+     "id": "dev-s11-q3",
+     "kind": "dated",
+     "query": "Quel est le dernier prix proposé par le menuisier ?",
+     "answers": [
+      "dev-s11-n3"
+     ]
+    },
+    {
+     "id": "dev-s11-q4",
+     "kind": "identifier",
+     "query": "Qu'est-ce qui était inclus dans le dossier MT-5508 ?",
+     "answers": [
+      "dev-s11-n2"
+     ]
+    },
+    {
+     "id": "dev-s11-q5",
+     "kind": "absent_near",
+     "query": "Quel coefficient d'isolation thermique Tassigneau annonce-t-il pour le vitrage ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s11-q6",
+     "kind": "absent_far",
+     "query": "Quel est le poids de ma valise cabine ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s12",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s12-n1",
+     "text": "Savonnerie : les boîtes en carton de Cartonnages Belluire coûtent 0,34 euro pièce à partir de 2 000. Format 90 x 60 x 30 mm, carton recyclé 350 g. Le minimum de commande bloque 680 euros de trésorerie."
+    },
+    {
+     "id": "dev-s12-n2",
+     "text": "Incident du 12 mai 2026 : 260 boîtes Belluire arrivées écrasées, palette mal filmée. Photos envoyées le jour même. Leur service client a promis un avoir de 88,40 euros, référence AV-1190, à déduire de la prochaine facture."
+    },
+    {
+     "id": "dev-s12-n3",
+     "text": "Alternative étudiée : un bandeau en papier kraft autour du savon, fourni par l'Atelier Plumerin, 0,07 euro pièce. Moins de protection, mais les clientes du marché trouvent que l'on sent mieux le parfum. Test sur 300 savons."
+    },
+    {
+     "id": "dev-s12-n4",
+     "text": "Retour de test du bandeau le 30 juin : ventes du savon au romarin en hausse de 12 % et aucune plainte. On garde les boîtes uniquement pour les coffrets de fin d'année. Estelle prévient Plumerin pour la suite."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s12-q1",
+     "kind": "paraphrase",
+     "query": "What do market customers like about the kraft sleeve?",
+     "answers": [
+      "dev-s12-n3"
+     ]
+    },
+    {
+     "id": "dev-s12-q2",
+     "kind": "keywords",
+     "query": "Belluire boîtes carton recyclé tarif",
+     "answers": [
+      "dev-s12-n1"
+     ]
+    },
+    {
+     "id": "dev-s12-q3",
+     "kind": "dated",
+     "query": "Quelle décision d'emballage a été prise fin juin 2026 ?",
+     "answers": [
+      "dev-s12-n4"
+     ]
+    },
+    {
+     "id": "dev-s12-q4",
+     "kind": "identifier",
+     "query": "À quoi se rapporte l'avoir AV-1190 ?",
+     "answers": [
+      "dev-s12-n2"
+     ]
+    },
+    {
+     "id": "dev-s12-q5",
+     "kind": "absent_near",
+     "query": "Quel est le délai de livraison habituel de l'Atelier Plumerin ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s12-q6",
+     "kind": "absent_far",
+     "query": "Sur quel quai part mon train de vendredi ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s13",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s13-n1",
+     "text": "Site de réservation du gîte, projet Hirondeau. Bug signalé le 29 mars 2026 : les arrivées saisies depuis l'étranger sont décalées d'un jour. Le calendrier enregistre minuit en heure locale au lieu d'une date simple sans heure."
+    },
+    {
+     "id": "dev-s13-n2",
+     "text": "Correctif Hirondeau déployé le 2 avril : les séjours sont stockés comme dates pures, sans fuseau. 37 réservations anciennes ont été corrigées par un script. Ticket HIR-88 fermé après vérification par Corentin sur trois navigateurs."
+    },
+    {
+     "id": "dev-s13-n3",
+     "text": "Hirondeau envoie maintenant un rappel par courriel trois jours avant l'arrivée. Corentin voulait sept jours, mais les hôtes oubliaient encore l'heure de remise des clés. Le texte du message est modifiable dans les réglages du gîte."
+    },
+    {
+     "id": "dev-s13-n4",
+     "text": "Idée pour Hirondeau, non commencée : synchroniser le calendrier avec la plateforme Séjouria. Leur interface coûte 19 euros par mois et limite à 500 appels par jour. À revoir après la saison d'été."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s13-q1",
+     "kind": "paraphrase",
+     "query": "Why did bookings made from abroad land on the wrong day?",
+     "answers": [
+      "dev-s13-n1"
+     ]
+    },
+    {
+     "id": "dev-s13-q2",
+     "kind": "keywords",
+     "query": "Hirondeau rappel courriel remise des clés",
+     "answers": [
+      "dev-s13-n3"
+     ]
+    },
+    {
+     "id": "dev-s13-q3",
+     "kind": "dated",
+     "query": "Quand la correction du décalage a-t-elle été mise en ligne ?",
+     "answers": [
+      "dev-s13-n2"
+     ]
+    },
+    {
+     "id": "dev-s13-q4",
+     "kind": "identifier",
+     "query": "Quel service impose une limite de 500 appels par jour ?",
+     "answers": [
+      "dev-s13-n4"
+     ]
+    },
+    {
+     "id": "dev-s13-q5",
+     "kind": "absent_near",
+     "query": "Quel taux de commission Séjouria prélève-t-elle sur les réservations ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s13-q6",
+     "kind": "absent_far",
+     "query": "Combien de calories contient mon petit déjeuner habituel ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s14",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s14-n1",
+     "text": "Le pommier Reinette Follebise du fond du jardin ne donnait plus rien. Taille sévère le 25 janvier 2026 : trois branches charpentières retirées, centre dégagé. J'ai badigeonné les coupes d'argile et brûlé le bois chancreux."
+    },
+    {
+     "id": "dev-s14-n2",
+     "text": "Plantation de la haie le 15 novembre 2025 : 22 charmes et 8 noisetiers des Pépinières Garouste, racines nues, un plant tous les 70 cm. Total payé 187 euros. Paillage de copeaux sur dix centimètres."
+    },
+    {
+     "id": "dev-s14-n3",
+     "text": "Pertes dans la haie constatées au printemps : cinq charmes secs côté route. La pépinière les remplace gratuitement à l'automne si je garde l'étiquette et la facture G-3074. Penser à arroser davantage ce côté, il prend le vent."
+    },
+    {
+     "id": "dev-s14-n4",
+     "text": "Le poirier en espalier du mur sud a reçu deux filets contre les merles, achetés 14 euros chacun. Récolte du 28 août : 63 poires, certaines véreuses. L'année prochaine, poser les pièges à carpocapse dès la mi-avril."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s14-q1",
+     "kind": "paraphrase",
+     "query": "Qu'ai-je fait au vieil arbre stérile pour le relancer ?",
+     "answers": [
+      "dev-s14-n1"
+     ]
+    },
+    {
+     "id": "dev-s14-q2",
+     "kind": "keywords",
+     "query": "poirier filets merles carpocapse",
+     "answers": [
+      "dev-s14-n4"
+     ]
+    },
+    {
+     "id": "dev-s14-q3",
+     "kind": "dated",
+     "query": "Qu'ai-je planté à la mi-novembre 2025 ?",
+     "answers": [
+      "dev-s14-n2"
+     ]
+    },
+    {
+     "id": "dev-s14-q4",
+     "kind": "identifier",
+     "query": "Que garantit la facture G-3074 ?",
+     "answers": [
+      "dev-s14-n3"
+     ]
+    },
+    {
+     "id": "dev-s14-q5",
+     "kind": "absent_near",
+     "query": "Quelle hauteur fait le mur sud derrière l'espalier ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s14-q6",
+     "kind": "absent_far",
+     "query": "Quelle est la date de renouvellement de mon abonnement au théâtre ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s15",
+   "lang": "fr",
+   "notes": [
+    {
+     "id": "dev-s15-n1",
+     "text": "Moto Kervane 500 : elle refuse de démarrer après trois semaines d'arrêt. Batterie mesurée à 11,4 V. Après une nuit de charge elle repart, mais retombe en quatre jours. Je soupçonne un appareil qui consomme moteur coupé."
+    },
+    {
+     "id": "dev-s15-n2",
+     "text": "Recherche de fuite de courant sur la Kervane le 14 juin 2026 : 85 mA contact coupé. En retirant le fusible de l'alarme, je descends à 2 mA. C'est donc le boîtier d'alarme ajouté par l'ancien propriétaire."
+    },
+    {
+     "id": "dev-s15-n3",
+     "text": "Boîtier d'alarme retiré le 21 juin, connecteur isolé avec une gaine thermo. La batterie tient maintenant 12,7 V après dix jours sans rouler. J'ai mis le boîtier en vente 40 euros avec sa télécommande."
+    },
+    {
+     "id": "dev-s15-n4",
+     "text": "Pneu arrière de la Kervane changé le 5 juillet chez Moto Larzol : Gripano Route en 160/60 R17, 148 euros monté et équilibré. L'ancien avait une hernie sur le flanc droit. Pneu avant encore bon pour une saison."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s15-q1",
+     "kind": "paraphrase",
+     "query": "How did I track down what was draining the motorbike while parked?",
+     "answers": [
+      "dev-s15-n2"
+     ]
+    },
+    {
+     "id": "dev-s15-q2",
+     "kind": "keywords",
+     "query": "Moto Larzol pneu arrière hernie",
+     "answers": [
+      "dev-s15-n4"
+     ]
+    },
+    {
+     "id": "dev-s15-q3",
+     "kind": "dated",
+     "query": "Quelle intervention électrique ai-je faite le 21 juin 2026 ?",
+     "answers": [
+      "dev-s15-n3"
+     ]
+    },
+    {
+     "id": "dev-s15-q4",
+     "kind": "identifier",
+     "query": "Dans quelle situation ai-je relevé 11,4 V ?",
+     "answers": [
+      "dev-s15-n1"
+     ]
+    },
+    {
+     "id": "dev-s15-q5",
+     "kind": "absent_near",
+     "query": "Quelle est la pression recommandée pour le pneu avant de la Kervane ?",
+     "answers": []
+    },
+    {
+     "id": "dev-s15-q6",
+     "kind": "absent_far",
+     "query": "Comment s'appelle le chien de ma collègue ?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s16",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s16-n1",
+     "text": "Bathroom floor is done in Pellorin slate-effect tiles, 30 x 60 cm, batch number 7C419. I bought 9 square metres and had five tiles left over. They are in a flat box under the spare bed."
+    },
+    {
+     "id": "dev-s16-n2",
+     "text": "The grout around the shower tray cracked on 8 February 2026, about a year after tiling. Probably the tray flexes when someone stands in the corner. I raked out the joint and will use silicone there rather than cement grout."
+    },
+    {
+     "id": "dev-s16-n3",
+     "text": "Resealed the shower tray on 15 February with Marrowfix clear sanitary silicone. Filled the tray with water before applying so it was at its lowest point. Left it 24 hours before anyone showered. No movement so far."
+    },
+    {
+     "id": "dev-s16-n4",
+     "text": "Asked Dunmarsh Tiling for a price to redo the wall behind the basin: 385 pounds for labour, tiles not included, quoted by Wilf Garrod on 3 March. He would need two days and the water off for one afternoon."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s16-q1",
+     "kind": "paraphrase",
+     "query": "How did I make sure the new joint would not be pulled apart by body weight?",
+     "answers": [
+      "dev-s16-n3"
+     ]
+    },
+    {
+     "id": "dev-s16-q2",
+     "kind": "keywords",
+     "query": "Wilf Garrod basin wall labour",
+     "answers": [
+      "dev-s16-n4"
+     ]
+    },
+    {
+     "id": "dev-s16-q3",
+     "kind": "dated",
+     "query": "When did the joint by the shower first fail?",
+     "answers": [
+      "dev-s16-n2"
+     ]
+    },
+    {
+     "id": "dev-s16-q4",
+     "kind": "identifier",
+     "query": "Which product has batch number 7C419?",
+     "answers": [
+      "dev-s16-n1"
+     ]
+    },
+    {
+     "id": "dev-s16-q5",
+     "kind": "absent_near",
+     "query": "What colour of grout did I use on the bathroom floor?",
+     "answers": []
+    },
+    {
+     "id": "dev-s16-q6",
+     "kind": "absent_far",
+     "query": "What is my library card number?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s17",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s17-n1",
+     "text": "Storm on 22 November 2025 flattened three fence panels on the east side. Two posts snapped at ground level because the timber had rotted inside the concrete. Neighbour Petra agreed to split the cost evenly."
+    },
+    {
+     "id": "dev-s17-n2",
+     "text": "Quote from Hollin Fencing: 1,260 pounds for five concrete posts, gravel boards and three feather edge panels. Reference HF-739, valid for thirty days. They can start in the second week of January."
+    },
+    {
+     "id": "dev-s17-n3",
+     "text": "Cheaper route I priced myself: metal repair spurs at 23 pounds each from Tarrant Timber, plus three panels at 41 pounds. Comes to 169 pounds for two spurs and the panels, but the old posts would still rot eventually."
+    },
+    {
+     "id": "dev-s17-n4",
+     "text": "Hollin finished the fence on 16 January 2026. Petra transferred her half the same evening. The gate now catches on the new gravel board, so I need to plane about 5 mm off the bottom edge."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s17-q1",
+     "kind": "paraphrase",
+     "query": "Why did the boundary collapse in the bad weather?",
+     "answers": [
+      "dev-s17-n1"
+     ]
+    },
+    {
+     "id": "dev-s17-q2",
+     "kind": "keywords",
+     "query": "metal repair spurs Tarrant price",
+     "answers": [
+      "dev-s17-n3"
+     ]
+    },
+    {
+     "id": "dev-s17-q3",
+     "kind": "dated",
+     "query": "On what date was the new fence completed?",
+     "answers": [
+      "dev-s17-n4"
+     ]
+    },
+    {
+     "id": "dev-s17-q4",
+     "kind": "identifier",
+     "query": "What does HF-739 cover?",
+     "answers": [
+      "dev-s17-n2"
+     ]
+    },
+    {
+     "id": "dev-s17-q5",
+     "kind": "absent_near",
+     "query": "What wood preservative did Hollin recommend for the panels?",
+     "answers": []
+    },
+    {
+     "id": "dev-s17-q6",
+     "kind": "absent_far",
+     "query": "When does my gym membership expire?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s18",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s18-n1",
+     "text": "Pebblecast is my command line tool that turns a folder of text files into a podcast feed. Version 0.6.0 shipped on 12 January 2026 with chapter markers. Build is still one static binary, 8 MB in size."
+    },
+    {
+     "id": "dev-s18-n2",
+     "text": "Issue 147 on Pebblecast: feeds with an ampersand in the title produce invalid XML. Reported by a user called oakfinch. I was concatenating strings instead of using the encoder. Fixed and covered by a regression test."
+    },
+    {
+     "id": "dev-s18-n3",
+     "text": "Pebblecast 0.7.0, released 20 March 2026, drops the old INI config and reads TOML only. There is a convert-config command for people upgrading. Two users complained about the break, so next time I will warn one release earlier."
+    },
+    {
+     "id": "dev-s18-n4",
+     "text": "Licensing for Pebblecast: moved from a custom notice to the MPL 2.0 after Ingrid pointed out that packagers refused the old text. All four past contributors agreed in writing before the change was merged."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s18-q1",
+     "kind": "paraphrase",
+     "query": "What made me switch to a standard open source licence?",
+     "answers": [
+      "dev-s18-n4"
+     ]
+    },
+    {
+     "id": "dev-s18-q2",
+     "kind": "keywords",
+     "query": "Pebblecast TOML INI convert",
+     "answers": [
+      "dev-s18-n3"
+     ]
+    },
+    {
+     "id": "dev-s18-q3",
+     "kind": "dated",
+     "query": "What was released in mid January 2026 for the podcast tool?",
+     "answers": [
+      "dev-s18-n1"
+     ]
+    },
+    {
+     "id": "dev-s18-q4",
+     "kind": "identifier",
+     "query": "What was issue 147 about?",
+     "answers": [
+      "dev-s18-n2"
+     ]
+    },
+    {
+     "id": "dev-s18-q5",
+     "kind": "absent_near",
+     "query": "How many downloads did Pebblecast 0.7.0 get?",
+     "answers": []
+    },
+    {
+     "id": "dev-s18-q6",
+     "kind": "absent_far",
+     "query": "Which airline did I book for the summer holiday?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s19",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s19-n1",
+     "text": "Green coffee for the cafe: Moorwick Importers sells the washed Santa Orela lot at 7.85 per kilo, minimum one 60 kg sack. The cup is bright, lemon and black tea. Payment is thirty days after delivery."
+    },
+    {
+     "id": "dev-s19-n2",
+     "text": "Moorwick raised the Santa Orela price to 8.60 per kilo from 1 April 2026, blaming freight. Our rep, Callum Istead, can hold the former rate on two sacks if we confirm before 25 March."
+    },
+    {
+     "id": "dev-s19-n3",
+     "text": "Sampled the natural processed Finca Altamela from Brindle & Rook on 11 March. Strong strawberry, a little boozy. Staff liked it as filter but it was messy as espresso. Costs 9.40 per kilo in 30 kg boxes."
+    },
+    {
+     "id": "dev-s19-n4",
+     "text": "Roasting log for the espresso blend: 60 percent Santa Orela, 40 percent Monte Quiral. Drop at 211 degrees after 10 minutes 40. Anything darker loses the citrus. Rest the beans eight days before serving."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s19-q1",
+     "kind": "paraphrase",
+     "query": "Quel café fruité l'équipe a-t-elle aimé en filtre mais pas en expresso ?",
+     "answers": [
+      "dev-s19-n3"
+     ]
+    },
+    {
+     "id": "dev-s19-q2",
+     "kind": "keywords",
+     "query": "espresso blend Monte Quiral roast drop",
+     "answers": [
+      "dev-s19-n4"
+     ]
+    },
+    {
+     "id": "dev-s19-q3",
+     "kind": "dated",
+     "query": "What will Santa Orela cost from April 2026 onwards?",
+     "answers": [
+      "dev-s19-n2"
+     ]
+    },
+    {
+     "id": "dev-s19-q4",
+     "kind": "identifier",
+     "query": "Which lot was offered at 7.85 per kilo?",
+     "answers": [
+      "dev-s19-n1"
+     ]
+    },
+    {
+     "id": "dev-s19-q5",
+     "kind": "absent_near",
+     "query": "What is Callum Istead's phone number?",
+     "answers": []
+    },
+    {
+     "id": "dev-s19-q6",
+     "kind": "absent_far",
+     "query": "What did the vet say about the cat's teeth?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s20",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s20-n1",
+     "text": "The rear wheel on my Corrigan gravel bike keeps breaking spokes on the drive side. Third one went on 4 May 2026 near the reservoir. The rim looks straight but tension is uneven, some spokes ping and others thud."
+    },
+    {
+     "id": "dev-s20-n2",
+     "text": "Spoke Lane Cycles rebuilt the rear wheel with 32 double butted spokes and brass nipples, 96 pounds. Mechanic Juno kept my Halvek hub since the bearings are fine. She wants it back after 200 km for a check."
+    },
+    {
+     "id": "dev-s20-n3",
+     "text": "Tubeless setup for the Corrigan: 45 mm Rovertread tyres, 32 psi front, 35 psi rear, 60 ml of sealant each side. Last topped up on 10 June 2026. The valve cores clog, so I carry a spare pair."
+    },
+    {
+     "id": "dev-s20-n4",
+     "text": "Gear swap on the Corrigan in late June: 11 to 42 cassette fitted in place of the 11 to 34, with a longer chain of 114 links. The climb to Harrow Gap is finally bearable without getting off."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s20-q1",
+     "kind": "paraphrase",
+     "query": "How did I make steep hills easier to ride?",
+     "answers": [
+      "dev-s20-n4"
+     ]
+    },
+    {
+     "id": "dev-s20-q2",
+     "kind": "keywords",
+     "query": "Juno rebuilt wheel Halvek hub",
+     "answers": [
+      "dev-s20-n2"
+     ]
+    },
+    {
+     "id": "dev-s20-q3",
+     "kind": "dated",
+     "query": "When was sealant most recently added to the tyres?",
+     "answers": [
+      "dev-s20-n3"
+     ]
+    },
+    {
+     "id": "dev-s20-q4",
+     "kind": "identifier",
+     "query": "What happened on the bike for the third time on 4 May 2026?",
+     "answers": [
+      "dev-s20-n1"
+     ]
+    },
+    {
+     "id": "dev-s20-q5",
+     "kind": "absent_near",
+     "query": "What is the frame number of the Corrigan?",
+     "answers": []
+    },
+    {
+     "id": "dev-s20-q6",
+     "kind": "absent_far",
+     "query": "How much is the deposit on the wedding venue?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s21",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s21-n1",
+     "text": "Found rust on the Ostrey camper van while cleaning on 9 March 2026: a bubbling patch by the sliding door step, about the size of a hand, and surface rust along the rear arch. Nothing goes through yet."
+    },
+    {
+     "id": "dev-s21-n2",
+     "text": "Body shop Kesterby Lane Autos wants 640 to cut out the step, weld in new metal and paint it. The rear arch would just be ground back and sealed. Booked for 13 April, three days in the shop."
+    },
+    {
+     "id": "dev-s21-n3",
+     "text": "Parking heater in the Ostrey shows fault F12 after ten minutes. Forum advice says fuel starvation. I replaced the inline filter and the kinked hose under the tank, and it ran for two hours on 28 March."
+    },
+    {
+     "id": "dev-s21-n4",
+     "text": "Leisure battery in the van is a 100 Ah lithium from Voltarre, fitted under the passenger seat in August 2025. The fridge uses around 35 Ah a day, so three days off grid without sun is the limit."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s21-q1",
+     "kind": "paraphrase",
+     "query": "How long can we camp without recharging before the fridge runs the power down?",
+     "answers": [
+      "dev-s21-n4"
+     ]
+    },
+    {
+     "id": "dev-s21-q2",
+     "kind": "keywords",
+     "query": "Kesterby Lane weld step arch",
+     "answers": [
+      "dev-s21-n2"
+     ]
+    },
+    {
+     "id": "dev-s21-q3",
+     "kind": "dated",
+     "query": "When did I discover the corrosion on the van?",
+     "answers": [
+      "dev-s21-n1"
+     ]
+    },
+    {
+     "id": "dev-s21-q4",
+     "kind": "identifier",
+     "query": "How was fault F12 solved?",
+     "answers": [
+      "dev-s21-n3"
+     ]
+    },
+    {
+     "id": "dev-s21-q5",
+     "kind": "absent_near",
+     "query": "What size gas bottle fits in the Ostrey?",
+     "answers": []
+    },
+    {
+     "id": "dev-s21-q6",
+     "kind": "absent_far",
+     "query": "What was my final grade in the Spanish course?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s22",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s22-n1",
+     "text": "Built three raised beds from larch sleepers in March 2025, each 2.4 by 1.2 metres and 40 cm deep. Filled with a mix of two parts topsoil, one part compost, from Greenwythe Soils. They delivered 3.5 cubic metres."
+    },
+    {
+     "id": "dev-s22-n2",
+     "text": "Drip irrigation for the raised beds went in on 2 May 2026. One timer, a 13 mm main line and emitters every 30 cm. Runs at 6 am for twenty minutes. The far bed gets less water, so it needs its own valve."
+    },
+    {
+     "id": "dev-s22-n3",
+     "text": "Carrots in bed two came out forked and stumpy this year. I think the fresh manure I dug in during February is to blame. Next year roots go in bed three, which has not been fed since autumn."
+    },
+    {
+     "id": "dev-s22-n4",
+     "text": "Slug control results: beer traps caught a few, copper tape did nothing, nematodes worked best. One pack of Sluggone nematodes costs 13.50 and covers 40 square metres. Apply when soil is above 5 degrees, repeat after six weeks."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s22-q1",
+     "kind": "paraphrase",
+     "query": "What probably caused the misshapen root vegetables?",
+     "answers": [
+      "dev-s22-n3"
+     ]
+    },
+    {
+     "id": "dev-s22-q2",
+     "kind": "keywords",
+     "query": "limaces nématodes bandes de cuivre résultat",
+     "answers": [
+      "dev-s22-n4"
+     ]
+    },
+    {
+     "id": "dev-s22-q3",
+     "kind": "dated",
+     "query": "When was automatic watering installed for the beds?",
+     "answers": [
+      "dev-s22-n2"
+     ]
+    },
+    {
+     "id": "dev-s22-q4",
+     "kind": "identifier",
+     "query": "Who delivered 3.5 cubic metres, and of what?",
+     "answers": [
+      "dev-s22-n1"
+     ]
+    },
+    {
+     "id": "dev-s22-q5",
+     "kind": "absent_near",
+     "query": "Which variety of carrot did I sow in bed two?",
+     "answers": []
+    },
+    {
+     "id": "dev-s22-q6",
+     "kind": "absent_far",
+     "query": "Where did I store the spare key for the office locker?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s23",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s23-n1",
+     "text": "Network layout after the rework of 18 October 2025: main devices on VLAN 10, cameras on VLAN 30, guests on VLAN 50. The switch is a Larkspur S16 in the hallway cupboard. Port 16 is the uplink."
+    },
+    {
+     "id": "dev-s23-n2",
+     "text": "The two Owlgate cameras kept phoning an overseas server every few minutes. I blocked all outbound traffic from their segment on 25 October. Live view still works through the local recorder, only the vendor app stopped."
+    },
+    {
+     "id": "dev-s23-n3",
+     "text": "Replaced the Tamsin T3 router by a Larkspur G2 on 6 December 2025, because the old one dropped connections under load. Config export saved as larkspur-g2-0612.cfg in the household folder. Fibre handoff is on the orange port."
+    },
+    {
+     "id": "dev-s23-n4",
+     "text": "Doorbell camera trial: the Owlgate Chime needs a 24 V transformer, ours gives 8 V, so it rebooted at every ring. Returned it on 14 January for a refund of 89 pounds. Keeping the mechanical bell."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s23-q1",
+     "kind": "paraphrase",
+     "query": "Pourquoi ai-je coupé l'accès internet des caméras de surveillance ?",
+     "answers": [
+      "dev-s23-n2"
+     ]
+    },
+    {
+     "id": "dev-s23-q2",
+     "kind": "keywords",
+     "query": "Owlgate Chime transformer voltage refund",
+     "answers": [
+      "dev-s23-n4"
+     ]
+    },
+    {
+     "id": "dev-s23-q3",
+     "kind": "dated",
+     "query": "What change of router took place in December 2025?",
+     "answers": [
+      "dev-s23-n3"
+     ]
+    },
+    {
+     "id": "dev-s23-q4",
+     "kind": "identifier",
+     "query": "What is VLAN 50 used for?",
+     "answers": [
+      "dev-s23-n1"
+     ]
+    },
+    {
+     "id": "dev-s23-q5",
+     "kind": "absent_near",
+     "query": "What is the admin password of the Larkspur G2?",
+     "answers": []
+    },
+    {
+     "id": "dev-s23-q6",
+     "kind": "absent_far",
+     "query": "What time does the pharmacy close on Saturdays?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s24",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s24-n1",
+     "text": "Dishwasher Wendlow D60 stopped draining on 17 August 2026 with standing water in the base. Cleared the filter, no change. The drain hose was fine as well, so the pump itself is the suspect."
+    },
+    {
+     "id": "dev-s24-n2",
+     "text": "Took the Wendlow pump out: a sliver of glass had jammed the impeller and stripped it. Part number WD-4471-P. Sparefield Parts has it for 36 pounds, the manufacturer asks 81 for an identical one."
+    },
+    {
+     "id": "dev-s24-n3",
+     "text": "New pump fitted on 24 August, forty minutes including swearing. Tip for next time: tilt the machine on its back, the two clips are reached from below. Ran a hot cycle twice and it emptied completely."
+    },
+    {
+     "id": "dev-s24-n4",
+     "text": "The washing machine next to it, a Wendlow L80, has started walking during spin. Levelled the feet on 30 August and added a rubber mat. Still noisy above 1200 rpm, the drum bearings may be going."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s24-q1",
+     "kind": "paraphrase",
+     "query": "What is the trick for reaching the fasteners when swapping the drainage part?",
+     "answers": [
+      "dev-s24-n3"
+     ]
+    },
+    {
+     "id": "dev-s24-q2",
+     "kind": "keywords",
+     "query": "washing machine walking spin noisy bearings",
+     "answers": [
+      "dev-s24-n4"
+     ]
+    },
+    {
+     "id": "dev-s24-q3",
+     "kind": "dated",
+     "query": "On which day did the dishwasher quit emptying?",
+     "answers": [
+      "dev-s24-n1"
+     ]
+    },
+    {
+     "id": "dev-s24-q4",
+     "kind": "identifier",
+     "query": "Where is WD-4471-P cheapest?",
+     "answers": [
+      "dev-s24-n2"
+     ]
+    },
+    {
+     "id": "dev-s24-q5",
+     "kind": "absent_near",
+     "query": "When did I buy the Wendlow D60?",
+     "answers": []
+    },
+    {
+     "id": "dev-s24-q6",
+     "kind": "absent_far",
+     "query": "What are the opening bids for the piano auction?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s25",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s25-n1",
+     "text": "Tidewalk, our walking diary app, crashed on launch for 4 percent of users after release 5.2 on 7 July 2026. All of them were on older phones with under 2 GB of memory. We paused the rollout within three hours."
+    },
+    {
+     "id": "dev-s25-n2",
+     "text": "Root cause of the Tidewalk launch crash: the map cache was loaded whole into memory at startup. Bastian rewrote it to read tiles lazily. Startup memory went from 310 MB to 95 MB on the test handset."
+    },
+    {
+     "id": "dev-s25-n3",
+     "text": "Tidewalk 5.2.1 went out on 10 July with the cache fix. Crash free sessions climbed back to 99.7 percent by the 14th. We replied to the 23 one star reviews, and eleven people changed their rating."
+    },
+    {
+     "id": "dev-s25-n4",
+     "text": "Planning call for Tidewalk 5.3: offline route export, dark map style, and a price test at 2.99 a month instead of 3.99. Henrike owns the paywall copy. Target is mid September, no date promised publicly."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s25-q1",
+     "kind": "paraphrase",
+     "query": "Why was the app using so much RAM when it opened?",
+     "answers": [
+      "dev-s25-n2"
+     ]
+    },
+    {
+     "id": "dev-s25-q2",
+     "kind": "keywords",
+     "query": "Henrike paywall copy price test",
+     "answers": [
+      "dev-s25-n4"
+     ]
+    },
+    {
+     "id": "dev-s25-q3",
+     "kind": "dated",
+     "query": "Which release came out on 10 July 2026, and did it help?",
+     "answers": [
+      "dev-s25-n3"
+     ]
+    },
+    {
+     "id": "dev-s25-q4",
+     "kind": "identifier",
+     "query": "What share of users was hit by the problem in release 5.2?",
+     "answers": [
+      "dev-s25-n1"
+     ]
+    },
+    {
+     "id": "dev-s25-q5",
+     "kind": "absent_near",
+     "query": "How many paying subscribers does Tidewalk have?",
+     "answers": []
+    },
+    {
+     "id": "dev-s25-q6",
+     "kind": "absent_far",
+     "query": "What is the name of the physiotherapist I saw for my knee?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s26",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s26-n1",
+     "text": "Shirts for the climbing club shop: Inkwell Yard quoted 6.20 each for 150 organic tees with a two colour front print. Setup is 25 per screen, so 50 extra. Proof arrives within four working days."
+    },
+    {
+     "id": "dev-s26-n2",
+     "text": "Second print supplier, Saltmarsh Press, came in at 5.45 each for the same 150 tees, quote SP-2093 dated 5 February 2026. The blanks are thinner, 145 gsm against 180. Setup is waived above 100 pieces."
+    },
+    {
+     "id": "dev-s26-n3",
+     "text": "Wash test on the samples: after ten cycles at 40 degrees the Saltmarsh print cracked across the mountain logo. Inkwell's sample faded slightly but stayed whole. Nobody on the committee wants cracked shirts."
+    },
+    {
+     "id": "dev-s26-n4",
+     "text": "Order confirmed with Inkwell Yard on 19 February: 40 small, 60 medium, 50 large, forest green. Rosalind paid the 50 percent deposit from the club account. Pickup on 12 March from their back entrance."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s26-q1",
+     "kind": "paraphrase",
+     "query": "Which supplier's sample survived repeated laundering better?",
+     "answers": [
+      "dev-s26-n3"
+     ]
+    },
+    {
+     "id": "dev-s26-q2",
+     "kind": "keywords",
+     "query": "Inkwell Yard organic tees setup screen",
+     "answers": [
+      "dev-s26-n1"
+     ]
+    },
+    {
+     "id": "dev-s26-q3",
+     "kind": "dated",
+     "query": "When can we collect the club shirts?",
+     "answers": [
+      "dev-s26-n4"
+     ]
+    },
+    {
+     "id": "dev-s26-q4",
+     "kind": "identifier",
+     "query": "What price per shirt was in quote SP-2093?",
+     "answers": [
+      "dev-s26-n2"
+     ]
+    },
+    {
+     "id": "dev-s26-q5",
+     "kind": "absent_near",
+     "query": "What retail price will the club charge for each shirt?",
+     "answers": []
+    },
+    {
+     "id": "dev-s26-q6",
+     "kind": "absent_far",
+     "query": "Which vaccine did the baby get last month?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s27",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s27-n1",
+     "text": "Summer tyres on the Fennimore hatchback: Altrek Sport 205/55 R16, fitted 4 April 2024 at 31,200 miles. Tread was 7.5 mm when new. Rotated once, front to back, the following spring."
+    },
+    {
+     "id": "dev-s27-n2",
+     "text": "Tyre check on 21 September 2026: 2.9 mm left at the front, 3.6 mm at the rear. Uneven wear on the inner left shoulder, which suggests the tracking is out. I want new ones before the wet season."
+    },
+    {
+     "id": "dev-s27-n3",
+     "text": "Prices for a set of four all season tyres: Cawdry Tyres 372 fitted with the Nimbra AllWay, Roundabout Motors 418 for the Altrek Quatro. Cawdry includes alignment, Roundabout charges 45 more for it."
+    },
+    {
+     "id": "dev-s27-n4",
+     "text": "Nimbra AllWay set fitted by Cawdry on 2 October 2026, mileage 58,940. Tracking was 1.2 degrees off on the left and has been corrected. Retorque the wheel nuts to 110 Nm after fifty miles."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s27-q1",
+     "kind": "paraphrase",
+     "query": "Comparaison des offres pour quatre pneus toutes saisons : qui inclut la géométrie ?",
+     "answers": [
+      "dev-s27-n3"
+     ]
+    },
+    {
+     "id": "dev-s27-q2",
+     "kind": "keywords",
+     "query": "tread left front rear uneven shoulder",
+     "answers": [
+      "dev-s27-n2"
+     ]
+    },
+    {
+     "id": "dev-s27-q3",
+     "kind": "dated",
+     "query": "What was mounted on the hatchback in spring 2024?",
+     "answers": [
+      "dev-s27-n1"
+     ]
+    },
+    {
+     "id": "dev-s27-q4",
+     "kind": "identifier",
+     "query": "To how many Nm should the wheel nuts be tightened?",
+     "answers": [
+      "dev-s27-n4"
+     ]
+    },
+    {
+     "id": "dev-s27-q5",
+     "kind": "absent_near",
+     "query": "What is the fuel consumption of the Fennimore on motorways?",
+     "answers": []
+    },
+    {
+     "id": "dev-s27-q6",
+     "kind": "absent_far",
+     "query": "Who won the office quiz last winter?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s28",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s28-n1",
+     "text": "Greenhouse kit from Vinterby Glass: 2.5 by 3.8 metres, toughened panes, green frame, 1,140 pounds delivered. Order VG-30852 placed on 27 January 2026. They warned that the base must be level within 5 mm."
+    },
+    {
+     "id": "dev-s28-n2",
+     "text": "Dug and poured the greenhouse base over the Easter weekend with my brother in law Desmond. Used 1.1 cubic metres of concrete, barrow by barrow. Diagonals match to 3 mm, which is better than I dared hope."
+    },
+    {
+     "id": "dev-s28-n3",
+     "text": "Automatic roof vents in the greenhouse open too late: 38 degrees inside on 30 May 2026 and the cucumbers drooped. Turned the wax cylinder two turns so they start at 20 degrees. Shade cloth is next if needed."
+    },
+    {
+     "id": "dev-s28-n4",
+     "text": "Winter plan for the greenhouse: bubble wrap on the north side, a 500 W tube heater with a frost thermostat at 3 degrees, and pelargoniums on the top shelf. Estimated running cost is 45 pounds for the season."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s28-q1",
+     "kind": "paraphrase",
+     "query": "What did I adjust when the plants wilted in the heat under glass?",
+     "answers": [
+      "dev-s28-n3"
+     ]
+    },
+    {
+     "id": "dev-s28-q2",
+     "kind": "keywords",
+     "query": "tube heater bubble wrap pelargoniums",
+     "answers": [
+      "dev-s28-n4"
+     ]
+    },
+    {
+     "id": "dev-s28-q3",
+     "kind": "dated",
+     "query": "What did Desmond and I build at Easter?",
+     "answers": [
+      "dev-s28-n2"
+     ]
+    },
+    {
+     "id": "dev-s28-q4",
+     "kind": "identifier",
+     "query": "What was ordered under VG-30852?",
+     "answers": [
+      "dev-s28-n1"
+     ]
+    },
+    {
+     "id": "dev-s28-q5",
+     "kind": "absent_near",
+     "query": "How heavy is each pane of the Vinterby greenhouse?",
+     "answers": []
+    },
+    {
+     "id": "dev-s28-q6",
+     "kind": "absent_far",
+     "query": "What was the score of my last chess match?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s29",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s29-n1",
+     "text": "Small server in the loft, a Quillboard 5 with 8 GB of memory, runs the house DNS filter and the automation hub. Hostname is magpie, static address 10.20.0.5. It boots from a solid state drive, not a card."
+    },
+    {
+     "id": "dev-s29-n2",
+     "text": "On 11 April 2026 nobody could browse because magpie ran out of disk: query logs had grown to 94 GB. I deleted them and set retention to seven days. Phones now use a second resolver if it goes down."
+    },
+    {
+     "id": "dev-s29-n3",
+     "text": "Automation hub upgraded on magpie to release 2026.5 on 16 May. The blinds integration broke and needed its token renewed. I now snapshot the machine before every upgrade, which takes about six minutes."
+    },
+    {
+     "id": "dev-s29-n4",
+     "text": "Temperature of the loft server hit 81 degrees in the June heat and it throttled. Fitted a Breezeling case with a 40 mm fan for 17 pounds. It now peaks at 59 degrees, and the hum cannot be heard downstairs."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s29-q1",
+     "kind": "paraphrase",
+     "query": "What caused the whole household to lose web access in spring?",
+     "answers": [
+      "dev-s29-n2"
+     ]
+    },
+    {
+     "id": "dev-s29-q2",
+     "kind": "keywords",
+     "query": "Breezeling fan loft throttled",
+     "answers": [
+      "dev-s29-n4"
+     ]
+    },
+    {
+     "id": "dev-s29-q3",
+     "kind": "dated",
+     "query": "What broke after the May 2026 hub update?",
+     "answers": [
+      "dev-s29-n3"
+     ]
+    },
+    {
+     "id": "dev-s29-q4",
+     "kind": "identifier",
+     "query": "Which machine has the address 10.20.0.5?",
+     "answers": [
+      "dev-s29-n1"
+     ]
+    },
+    {
+     "id": "dev-s29-q5",
+     "kind": "absent_near",
+     "query": "Which blocklists are enabled on the magpie DNS filter?",
+     "answers": []
+    },
+    {
+     "id": "dev-s29-q6",
+     "kind": "absent_far",
+     "query": "How much did I donate to the animal shelter?",
+     "answers": []
+    }
+   ]
+  },
+  {
+   "id": "dev-s30",
+   "lang": "en",
+   "notes": [
+    {
+     "id": "dev-s30-n1",
+     "text": "Loft insulation survey, 6 October 2025: existing mineral wool is only 90 mm and flattened near the hatch. Recommended depth is 270 mm. Area to cover is 47 square metres, with two recessed lights that need fire caps."
+    },
+    {
+     "id": "dev-s30-n2",
+     "text": "Quote from Warmbarrow Insulation: 890 pounds to top up with mineral wool and box in the hatch, one day of work. Surveyor Niamh Colter says the grant scheme no longer covers houses with any existing layer above 60 mm."
+    },
+    {
+     "id": "dev-s30-n3",
+     "text": "Did the insulation myself over two weekends, finishing on 9 November 2025. Bought 12 rolls of Fleecewell 170 at 28 pounds each. Itchy job: long sleeves, mask and goggles are not optional. Raised the boards on plastic legs."
+    },
+    {
+     "id": "dev-s30-n4",
+     "text": "Gas use in the three months after the loft job was 2,310 kWh, against 2,980 kWh in the same months of the previous winter. Upstairs stays about two degrees warmer at breakfast. Payback should take under three years."
+    }
+   ],
+   "questions": [
+    {
+     "id": "dev-s30-q1",
+     "kind": "paraphrase",
+     "query": "Has the extra layer under the roof actually reduced our heating needs?",
+     "answers": [
+      "dev-s30-n4"
+     ]
+    },
+    {
+     "id": "dev-s30-q2",
+     "kind": "keywords",
+     "query": "laine minérale combles Warmbarrow devis subvention",
+     "answers": [
+      "dev-s30-n2"
+     ]
+    },
+    {
+     "id": "dev-s30-q3",
+     "kind": "dated",
+     "query": "When did I finish laying the rolls?",
+     "answers": [
+      "dev-s30-n3"
+     ]
+    },
+    {
+     "id": "dev-s30-q4",
+     "kind": "identifier",
+     "query": "What had only 90 mm, and where was it flattened?",
+     "answers": [
+      "dev-s30-n1"
+     ]
+    },
+    {
+     "id": "dev-s30-q5",
+     "kind": "absent_near",
+     "query": "What was the indoor humidity in the loft after the work?",
+     "answers": []
+    },
+    {
+     "id": "dev-s30-q6",
+     "kind": "absent_far",
+     "query": "Which seat number do I have for the opera?",
+     "answers": []
+    }
+   ]
+  }
+ ]
+}
