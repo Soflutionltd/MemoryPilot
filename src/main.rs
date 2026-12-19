@@ -1471,7 +1471,7 @@ fn print_help() {
     println!("  MemoryPilot --http [PORT]    Start HTTP server (default: 7437, requires --features http)");
     println!("  MemoryPilot --install-hooks  Cursor + Claude Code + Codex: session-start recall, per-prompt recall (Claude Code), conversation index at session end");
     println!("  MemoryPilot --daily-briefing [hours]  Read local activity across projects (1 to 168 hours, default 36)");
-    println!("  MemoryPilot --install-hooks --with-handoff  Enable cross-client task handoffs and local Codex indexing (--without-handoff to disable)");
+    println!("  MemoryPilot --install-hooks --with-codex-index  Enable local Codex indexing (--without-codex-index to disable). Task handoffs require a separate user request.");
     println!("  MemoryPilot --install-hooks --with-ingest  Also distill each turn into memories (stop/session-end auto-ingest)");
     println!("  MemoryPilot --hook session-start|stop|session-end  (called by the agents, JSON on stdin)");
     println!("  MemoryPilot --service install [PORT] | remove | status  The local server every agent on this Mac shares: models loaded once (127.0.0.1 only, macOS)");
