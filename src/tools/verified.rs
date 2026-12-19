@@ -67,11 +67,12 @@ pub(super) fn check(db: &Database, query: &str, results: &[SearchResult]) -> Res
         empty => empty.insert(load()?),
     };
     let checked = candidates.len();
-    let Some(hit) = engine
-        .verify(query, &candidates)
-        .map_err(|err| err.to_string())?
-    else {
-        return Ok(json!({"status":"abstain","checked":checked}));
+    let verdict = engine
+        .verify_explained(query, &candidates)
+        .map_err(|err| err.to_string())?;
+    let Some(hit) = verdict.passage else {
+        return Ok(json!({"status":"abstain","checked":checked,
+            "reason":verdict.refusal.map(rust_recall_lab::Refusal::as_str)}));
     };
     let memory = &selected[hit.index].memory;
     Ok(

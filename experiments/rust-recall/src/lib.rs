@@ -19,6 +19,8 @@ mod neural;
 mod pair;
 mod proof;
 mod reader;
+mod refusal;
+pub use refusal::Refusal;
 mod relations;
 mod semantic;
 mod sparse;
@@ -274,6 +276,9 @@ struct SearchOutcome {
     abstain: bool,
     support: Option<proof::Support>,
     contrast: Option<contrast::Check>,
+    /// Set exactly when `abstain` is.
+    refusal: Option<Refusal>,
+    rejected: BTreeMap<&'static str, usize>,
 }
 impl Engine {
     fn open(dir: &Path, mode: &str, count: usize) -> Result<Self> {
@@ -380,6 +385,8 @@ impl Engine {
                 abstain: true,
                 support: None,
                 contrast: None,
+                refusal: Some(Refusal::EmptyQuery),
+                rejected: BTreeMap::new(),
             });
         }
         let searcher = self.reader.searcher();
@@ -508,12 +515,14 @@ impl Engine {
             .collect();
         let normalized = query.to_lowercase();
 
+        let mut ledger = refusal::Ledger::default();
         let mut overlap = diversity::Overlap::default();
         let mut ranked = Vec::new();
         for (id, score) in fusion {
             let row = docs.get(id)?.ok_or("missing document")?;
             let body = row.value();
             if reranker.is_none() && day.is_some_and(|date| !body.contains(date)) {
+                ledger.drop(score, Refusal::Date);
                 continue;
             }
             let words = terms(body);
@@ -525,8 +534,12 @@ impl Engine {
                     || (verify
                         && (timeline::transition(&tokens, &words)
                             || timeline::historical(&tokens, body).is_some())))
-                    || !relations::compatible(&tokens, body)
                 {
+                    ledger.drop(score, Refusal::Date);
+                    continue;
+                }
+                if !relations::compatible(&tokens, body) {
+                    ledger.drop(score, Refusal::Relation);
                     continue;
                 }
                 overlap.add(id, &words);
@@ -535,6 +548,7 @@ impl Engine {
                 period(&tokens, &words)
             };
             if temporal < 1.0 {
+                ledger.drop(score, Refusal::Date);
                 continue;
             }
             let (support, confident) = evidence.score(&words, temporal);
@@ -562,6 +576,7 @@ impl Engine {
             } else {
                 (priority, confident)
             };
+            ledger.block(id, (!confident).then_some(Refusal::LowScore));
             ranked.push((priority, id, confident));
         }
         if reranker.is_some() {
@@ -576,10 +591,13 @@ impl Engine {
         let mut pair_scores = Vec::new();
         if let Some(model) = reranker {
             let mut candidates = Vec::new();
+            let mut unnamed = HashSet::new();
             for (prior, id, trusted) in overlap.shortlist(&ranked) {
                 let document = docs.get(id)?.ok_or("missing document")?.value().to_owned();
                 if verify && !anchors.is_empty() && !entities::matches(&anchors, &terms(&document))
                 {
+                    ledger.block(id, Some(Refusal::Name));
+                    unnamed.insert(id);
                     continue;
                 }
                 candidates.push((prior, id, trusted, document));
@@ -613,13 +631,25 @@ impl Engine {
                     pair_scores.push((id, logit));
                 }
                 let linked = verify && logit >= 2. && proof::linked(&tokens, &document).is_some();
-                let admissible = entities::matches(&anchors, &words)
-                    && evidence::semantic_guard(&constraints, &words)
-                    && attributes::supported(&tokens, &document, &words)
-                    && required.permits(&words)
-                    && (timeline::compatible(&tokens, &words) || linked)
-                    && (linked || answer::supported(query, &tokens, &document, &words));
-                let confidence = admissible && (logit >= 1.0 || reliable_prior(id, trusted, logit));
+                let failed = if !entities::matches(&anchors, &words) {
+                    Some(Refusal::Name)
+                } else if !evidence::semantic_guard(&constraints, &words) {
+                    Some(Refusal::Topic)
+                } else if !attributes::supported(&tokens, &document, &words) {
+                    Some(Refusal::Attribute)
+                } else if !required.permits(&words) {
+                    Some(Refusal::MissingEvidence)
+                } else if !(timeline::compatible(&tokens, &words) || linked) {
+                    Some(Refusal::Date)
+                } else if !(linked || answer::supported(query, &tokens, &document, &words)) {
+                    Some(Refusal::Answer)
+                } else if !(logit >= 1.0 || reliable_prior(id, trusted, logit)) {
+                    Some(Refusal::LowScore)
+                } else {
+                    None
+                };
+                let confidence = failed.is_none();
+                ledger.block(id, failed);
                 // Only promote a supported alternative over a close leader when
                 // the pair model also provides strong independent evidence.
                 let supported_bonus = if confidence
@@ -641,6 +671,9 @@ impl Engine {
             // Only a scored candidate may be served. Retain the rest for diagnostics.
             for row in &mut ranked {
                 if !scored.contains(&row.1) {
+                    if !unnamed.contains(&row.1) {
+                        ledger.block(row.1, Some(Refusal::NotScored));
+                    }
                     row.2 = false;
                     row.0 -= 10.;
                 }
@@ -650,6 +683,7 @@ impl Engine {
         let mut abstain = ranked.first().is_none_or(|lead| {
             !lead.2 || ranked.get(1).is_some_and(|next| lead.0 - next.0 < 0.001)
         });
+        let mut refusal = abstain.then(|| ledger.leader(ranked.first().map(|lead| lead.1)));
         let top: Vec<_> = ranked.into_iter().take(5).map(|row| row.1).collect();
         let mut contrast = None;
         let support = if let Some(model) = reranker.filter(|_| !abstain) {
@@ -677,10 +711,14 @@ impl Engine {
                 let check = contrast::check(model, query, passage, cached)?;
                 if !check.accepts() {
                     support = None;
+                    refusal = Some(Refusal::Contradiction);
                 }
                 contrast = Some(check);
             }
             abstain = support.is_none();
+            if abstain {
+                refusal = refusal.or(Some(Refusal::NoPassage));
+            }
             support
         } else {
             None
@@ -690,6 +728,8 @@ impl Engine {
             abstain,
             support,
             contrast,
+            refusal,
+            rejected: ledger.counts(),
         })
     }
 }
@@ -782,6 +822,8 @@ pub fn run() -> Result<()> {
                 abstain,
                 support,
                 contrast,
+                refusal,
+                rejected,
             } = engine.search(query, &vector, reranker.as_ref(), verify)?;
             let mut top = top;
             let mut abstain = abstain;
@@ -814,6 +856,10 @@ pub fn run() -> Result<()> {
             let mut record = json!({"pass":pass,"index":index,"ms":start.elapsed().as_secs_f64()*1000.,"top":top,"abstain":abstain,"support":support});
             if qa {
                 record["qa_candidates"] = serde_json::to_value(probes)?;
+            }
+            if !qa {
+                record["refusal"] = json!(refusal.map(Refusal::as_str));
+                record["rejected"] = json!(rejected);
             }
             if verify {
                 record["contrast"] = serde_json::to_value(contrast)?;

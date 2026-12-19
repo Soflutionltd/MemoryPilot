@@ -21,6 +21,10 @@ impl SearchIndex {
 pub struct RankedEvidence {
     pub positions: Vec<usize>,
     pub passage: Option<EvidenceHit>,
+    /// Set exactly when `passage` is missing.
+    pub refusal: Option<Refusal>,
+    /// Candidates turned down, by rule.
+    pub rejected: BTreeMap<&'static str, usize>,
 }
 pub struct VerifiedEngine {
     identity: std::sync::Arc<()>,
@@ -72,8 +76,21 @@ impl VerifiedEngine {
         query: &str,
         candidates: &[(&str, Option<&[f32]>)],
     ) -> Result<Option<EvidenceHit>> {
+        Ok(self.verify_explained(query, candidates)?.passage)
+    }
+    /// [`Self::verify`], with the rule behind a refusal.
+    pub fn verify_explained(
+        &self,
+        query: &str,
+        candidates: &[(&str, Option<&[f32]>)],
+    ) -> Result<RankedEvidence> {
         if candidates.is_empty() {
-            return Ok(None);
+            return Ok(RankedEvidence {
+                positions: Vec::new(),
+                passage: None,
+                refusal: Some(Refusal::NotFound),
+                rejected: BTreeMap::new(),
+            });
         }
         if candidates.len() > 10 || query.len() > 4096 || query.trim().is_empty() {
             return Err("Invalid verified search window".into());
@@ -83,7 +100,7 @@ impl VerifiedEngine {
                 .iter()
                 .map(|&(body, embedding)| (body, embedding.map(neural::quantize))),
         )?;
-        Ok(self.search_index(&index, query)?.passage)
+        self.search_index(&index, query)
     }
     /// Input must already be filtered to one authorized snapshot.
     pub fn index_quantized<'a>(
@@ -291,6 +308,8 @@ impl VerifiedEngine {
         let mut ranked = RankedEvidence {
             positions,
             passage: None,
+            refusal: outcome.refusal,
+            rejected: outcome.rejected,
         };
         if outcome.abstain {
             return Ok(ranked);
@@ -316,6 +335,8 @@ impl VerifiedEngine {
                 start: support.start,
                 end: support.end,
             });
+        } else {
+            ranked.refusal = Some(Refusal::NoTimeAnchor);
         }
         Ok(ranked)
     }

@@ -349,7 +349,7 @@ fn benchmark(store: &Store, start: Instant) -> Result<()> {
             let found = model.search(store, query)?;
             println!(
                 "{}",
-                json!({"pass":pass,"index":index,"ms":timer.elapsed().as_secs_f64()*1000.,"top":found.top,"abstain":found.abstain,"support":found.support})
+                json!({"pass":pass,"index":index,"ms":timer.elapsed().as_secs_f64()*1000.,"top":found.top,"abstain":found.abstain,"refusal":found.refusal.map(Refusal::as_str),"support":found.support})
             );
         }
     }
