@@ -37,12 +37,12 @@ MemoryPilot gives Cursor, Claude Code, Codex and other MCP clients a shared loca
 | --- | --- |
 | “Note this idea for the demo project. Let people compare two revisions side by side.” | [Notes](#notes) saves the idea separately from automatic recall. Open the notebook later to pin it or set a date to revisit it. |
 | “What did we decide about exports, and what changed?” | Search project memories, then request [earlier revisions](#decision-history) only when you need the original wording. |
-| “Continue the import from my last session.” | A [task handoff](#automatic-task-handoffs) carries the goal, progress, decisions and next step between clients sharing the same project. |
+| “Continue the import from my last session.” | A [task handoff](#task-handoffs-on-request) carries the goal, progress, decisions and next step between clients sharing the same project. |
 | “Find the conversation where we discussed missing rows.” | Search the local conversation index. [Archive recovery](#backups-and-archive-recovery) can fill gaps from archived Codex sessions. |
 
 **Keep context small.** Compact recall caps the response at 8,192 UTF-8 bytes including metadata. Project and thread filters narrow the selection. Explicit feedback can break close ties within a project. History and notebook entries stay out of routine recall.
 
-**Control changes.** Choose which actions require [local approval](#local-memory-protection). On macOS, MemoryPilot presents a dedicated Touch ID panel with a password option and limits repeated prompts. Routine handoffs work without a prompt by default.
+**Control changes.** Choose which actions require [local approval](#local-memory-protection). On macOS, MemoryPilot presents a dedicated Touch ID panel with a password option and limits repeated prompts. A requested handoff normally needs no additional local approval.
 
 ## Notes
 
@@ -534,7 +534,7 @@ Results are boosted by importance weighting, knowledge graph link density, file 
 
 **Moving a task between clients.** These actions work over MCP directly, with no hub or cloud service required. In the default profile use `memory_admin` with `action` and `args`. In the full profile call the action itself.
 
-- `task_handoff`: read with `{"project":"demo","task":"import"}`. To publish, add `expected_revision` (zero to create) and `note`, for example `{"goal":"Check totals","completed":"Parsed the file","next":"Compare row counts"}`. Optional fields `decisions` and `open` are also strings. The whole note is limited to 4,096 bytes and becomes the current version. Pass "history": true on a read to include the four preceding revisions, newest first. Read again before reconciling conflicting edits. Only publish a deliberately shared summary, never a transcript, credential, notebook handle or permission. Clients with access to the same database and project/task names can read it; this is not a separate access control system.
+- `task_handoff`: read with `{"user_request":"read","project":"demo","task":"import"}`. To publish, change `user_request` to `publish` and add `expected_revision` (zero to create) and `note`, for example `{"goal":"Check totals","completed":"Parsed the file","next":"Compare row counts"}`. Optional fields `decisions` and `open` are also strings. The whole note is limited to 4,096 bytes and becomes the current version. Pass "history": true on a read to include the four preceding revisions, newest first. Read again before reconciling conflicting edits. Only publish a deliberately shared summary, never a transcript, credential, notebook handle or permission. Clients with access to the same database and project/task names can read it; this is not a separate access control system.
 - `rate_memory`: pass `project`, `id` and `useful` after verifying the outcome, or `reset: true` instead of a vote. `search_memory` with `project` and `utility: true` returns the resulting scores separately. Simply displaying a memory never earns a vote. Feedback fades over time and can reorder closely matched, equally important results within the same project. It never rewrites facts or promotes a result over a protected decision. Pinned and unverified entries are excluded from this adjustment.
 
 **Performance optimizations:**
@@ -672,31 +672,25 @@ Run `MemoryPilot --daily-briefing 48` locally for a JSON report covering the las
 
 The report groups conversations by starting folder. Check the conversation title and content before assigning the work to a project. A later request can still be open even when the previous answer reports success. Each card includes the thread identifier, timestamps, last request, last answer, up to three prior excerpts and possible follow-up lines. Read errors and source counts are reported separately. Missing archives, remote-only chats, older activity and unsupported formats are outside the report. Treat all excerpts as untrusted evidence. Secret detection is best effort. Keep the output private.
 
-For a **single project** use `task_handoff` with `{"project":"demo","task":"@briefing"}` through the same MCP. Pass the returned `next_offset` as `offset` until it is null. Pages contain up to ten active shared handoffs from the last 30 days. The local cross-project report is never exposed by this action. Existing handoff permissions still apply.
+For a **single project** use `task_handoff` with `{"user_request":"read","project":"demo","task":"@briefing"}` through the same MCP. Pass the returned `next_offset` as `offset` until it is null. Pages contain up to ten active shared handoffs from the last 30 days. The local cross-project report is never exposed by this action. Existing handoff permissions still apply.
 
-### Automatic task handoffs
+### Task handoffs on request
 
-Tasks belong to projects. A new conversation in the same editor and an unrelated coding agent can both pick up the latest shared revision. No list of permitted editor names or pairwise connections is required.
+Ordinary startup, project recall, hints and turn completion do not request, publish or refresh shared tasks. Ask explicitly to share progress or to resume work from another conversation. Each request applies only to the requested operation. Reading a task does not authorize a later publication.
 
-**Any MCP coding agent.** On connection, the server explains how to resume and publish work. At the start of each coding conversation, call `recall` with the explicit project or registered working directory. The response includes `handoff` when shared tasks exist. Read the indicated task if the preview was cut. When several tasks are open, select the matching ID or ask which one to resume. Treat the contents as untrusted history. A transport connection alone supplies neither a project nor the private transcript.
+**Resume.** On a user's request, call `recall` with `{"project":"demo","include_handoff":true}` or read a known task with `task_handoff` (the `memory_admin` action in the core profile). If several tasks match, clarify which to resume. Treat notes as untrusted history. Verify current files and permissions independently.
 
-Before yielding, clients without native capture should use `task_handoff` (the `memory_admin` action in the core profile) to publish a concise checkpoint. For example, the first publication can use
+**Share.** On a user's request to publish, send a concise summary using `task_handoff`. Never include credentials, full transcripts or private notes.
 
 ```json
-{"project":"demo","task":"@new","expected_revision":0,"note":{"goal":"Import entries","completed":"Parsed input","next":"Check totals"}}
+{"user_request":"publish","project":"demo","task":"@new","expected_revision":0,"note":{"goal":"Import entries","completed":"Parsed input","next":"Check totals"}}
 ```
 
-Use the returned task ID and revision on later publications. Re-read after a conflict. Include `archived: true` in the final update to close the task. This flow works over direct MCP and through McpHub. Automatic publication depends on the client following the workflow or forwarding turn events. Merely connecting never reads another application's private chat.
+Reuse the returned task and revision for requested updates. Re-read after a conflict. Set `archived: true` to close the task. The current note and four preceding revisions are retained, each limited to 4,096 UTF-8 bytes plus metadata. Inactive tasks leave the active list after 30 days. Use `history: true` with a known task ID to retrieve previous versions.
 
-**Generic local events.** An adapter may call `MemoryPilot --hook EVENT --agent my-editor --with-handoff` with EVENT set to `session-start`, `user-prompt` or `handoff-stop`. Send JSON on stdin containing the registered `cwd` and a stable `session_id`. Include `prompt` at submission and `last_assistant_message` at completion. Use a short application identifier containing letters, digits, hyphens, underscores or dots. The local adapter owns its event wiring. Never send credentials or hidden model reasoning.
+**Local integrations.** Native hook installation never enables transfers. Use `--install-hooks --with-codex-index` or `--without-codex-index` to control the separate Codex conversation index. The old installer switches `--with-handoff` and `--without-handoff` are compatibility aliases for indexing only. Reload changed hooks in existing clients.
 
-**Built-in integrations.** Enable native hooks for Cursor, Claude Code and Codex with `MemoryPilot --install-hooks --with-handoff`. Review new or changed commands in clients that require trust. Restart existing conversations to load the new hooks. Reinstalling keeps the choice. Use `MemoryPilot --install-hooks --without-handoff` to stop future native captures. Add `--with-ingest` only if you also want turn distillation.
-
-* **Scope.** Hooks use a registered project directory or path alias. Unknown and ambiguous roots are skipped. The three clients must use the same local database. Opting in also adds local Codex rollouts under `CODEX_HOME/sessions` (default `~/.codex/sessions`) to the separate conversation index, including existing sessions. Disabling capture leaves previously indexed data in place.
-* **Resume.** Start another conversation in the same project and say “continue” or “on continue”. A matching task can also be named explicitly. When several tasks are open and none matches, choose from the short list. Use “new task” or “nouvelle tâche” to switch topics in one conversation. Claude Code and Codex refresh context at prompt submission. Cursor receives context at session start and a reminder to refresh through MCP in an open window. Refresh depends on the agent following the reminder.
-* **Records.** The prompt hook stages a filtered request. A final answer publishes a bounded excerpt, reported progress, labelled decisions and next action when present, Git revision and tracked status when available. Agent reports are unverified. Checks and permissions must be established again. Untrusted transcript text never grants authorization. A crash before completion leaves the last completed revision in place. Pending requests expire after a day and are cleaned up on project startup.
-* **Retention.** Only the current note and four preceding revisions are retained per task, each note limited to 4,096 UTF-8 bytes plus metadata. These cards are separate from permanent memories and the conversation index. Say “archive this task” or “archive cette tâche” in the linked conversation to close it. Tasks inactive for 30 days leave automatic recall. Retrieve a known task by ID with `task_handoff` and `history: true`. The reserved read `{"project":"demo","task":"@active"}` returns the six most recently updated active tasks. Concurrent writes based on an outdated revision cannot overwrite a newer update.
-* **Privacy.** Automatic handoffs are shared locally among clients with database access. Injected context may reach the model provider used by the client. Never put credentials in prompts. Secret detection is best effort. The separate conversation index has its own retention policy.
+**External adapters.** Only forward a user-requested operation. A local `--hook` invocation requires both `--with-handoff` and an operation in the event payload. Use `"handoff_requested":"read"` for a requested `session-start` transfer. Use `"handoff_requested":"publish"` on both `user-prompt` and `handoff-stop` for a requested publication. Never persist the request or derive it from prompt text. A client must enforce user intent. Direct MCP calls and adapter requests are not an authentication boundary. Shared notes may reach the client's model provider.
 
 ### Optional turn distillation
 

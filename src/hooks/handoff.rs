@@ -249,11 +249,7 @@ pub(super) fn exchange(
     if event == "session-start" {
         db.expire_task_sessions(&project)?;
         let selected = choose(&cards, bound, "");
-        let mut context = render(&cards, selected);
-        if agent == "cursor" {
-            context.push_str(&format!("\nBefore continuing work from another client, refresh MemoryPilot via memory_admin action task_handoff with project {project} and task @active. Read only the relevant task."));
-        }
-        return Ok(context);
+        return Ok(render(&cards, selected));
     }
     if event == "user-prompt" {
         let Some(prompt) = str_field(payload, "prompt") else {
