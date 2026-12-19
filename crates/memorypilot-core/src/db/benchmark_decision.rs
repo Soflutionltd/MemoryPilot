@@ -151,6 +151,9 @@ pub fn score_decisions(
     set: &DecisionSet,
     mut search: impl FnMut(&str) -> Result<Decision, String>,
 ) -> Result<Value, String> {
+    if set.set != "dev" && crate::telemetry::is_enabled() {
+        return Err("MEMORYPILOT_TELEMETRY writes the questions down: turn it off for this set".into());
+    }
     let mut scored = Vec::new();
     let mut latencies = Vec::new();
     let mut details = Vec::new();

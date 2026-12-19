@@ -43,7 +43,7 @@ SHA-256 below shows that it did not change, not that nobody read it.
 
 The first line runs the installed engine, the second the Rust evidence engine.
 Both work on a temporary copy of the synthetic notes and never open a personal
-database. The models must already be in the local cache. Only right answers and
+database. Missing models are downloaded on the first run, as for any search. Only right answers and
 right refusals count in `accuracy`. `refusal_reasons` crosses what the ranking
 had found with the rule that refused. The 95 % interval resamples whole
 stories.
@@ -60,7 +60,10 @@ before it abstains on a weak cosine.
 | validation | 64.4 | 70.6 | 87 / 120 | 100 | 22 | 8 | 31 / 60 | 33 |
 | secret | 59.6 | 67.1 | 106 / 160 | 126 | 36 | 13 | 43 / 80 | 45 |
 
-The cross-encoder now reads 125 searches out of 180 on `dev` instead of 109.
+The secret set ran twice on the corrected engine, before and after a review that
+changed the code. Both runs gave the same totals.
+
+The cross-encoder now reads 124 searches out of 180 on `dev` instead of 109.
 The weak point left is `absent_near`: the engine answers almost every question
 that is close to a story but has no answer in it. No threshold of the
 cross-encoder separates them (raising it from -2 to 0 on `dev` removes three
