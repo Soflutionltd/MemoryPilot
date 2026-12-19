@@ -232,3 +232,75 @@ fn reversible_profile_allows_edits_without_permanent_removal() {
     drop(db);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn reversible_project_work_is_local_and_never_prompts() {
+    let dir = std::env::temp_dir().join(format!("mp-project-policy-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let db = Database::open_at(&dir.join("memory.db")).unwrap();
+    for folder in ["one", "two"] {
+        std::fs::create_dir_all(dir.join(folder).join(".git")).unwrap();
+    }
+    let register = json!({"name":"example","path":dir.join("one")});
+    let admin = |action: &str, args: &Value| json!({"action":action,"args":args});
+    let silent = |name: &str, args: &Value| {
+        guarded_call(&db, name, args, Some(|_| panic!("unexpected local prompt")))
+    };
+    let refused = |name: &str, args: &Value| {
+        guarded_call(&db, name, args, Some(|_| false))["isError"] == true
+    };
+    assert!(refused("register_project", &register));
+    db.set_config("protection.reversible", "allow").unwrap();
+    assert_eq!(
+        guarded_call(&db, "memory_admin", &admin("register_project", &register), None)["isError"],
+        true
+    );
+    assert!(db.list_projects().unwrap().is_empty());
+    assert_ne!(silent("register_project", &register)["isError"], true);
+    assert_ne!(silent("memory_admin", &admin("register_project", &register))["isError"], true);
+    let moved = json!({"name":"example","path":dir.join("two")});
+    assert_ne!(silent("register_project", &moved)["isError"], true);
+    assert!(db.list_projects().unwrap().iter().any(|p| p.name == "example" && p.path.ends_with("two")));
+    let rename = json!({"old_name":"example","new_name":"renamed"});
+    let renamed = silent("memory_admin", &admin("rename_project", &rename));
+    assert_ne!(renamed["isError"], true, "{renamed}");
+    let report: Value = serde_json::from_str(renamed["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert!(std::path::Path::new(report["backup"].as_str().unwrap()).is_file());
+    let merge = json!({"source":"renamed","target":"sample"});
+    db.set_config("protection.organize", "deny").unwrap();
+    assert_eq!(silent("merge_projects", &merge)["isError"], true);
+    crate::protection::change(&db, &json!({"rule":"organize","mode":"allow"}), |_| true).unwrap();
+    assert_eq!(db.protection_value("organize").unwrap().as_deref(), Some("on"));
+    db.set_config("protection.critical", "deny").unwrap();
+    assert_eq!(crate::protection::modes(&db)["organize"], "deny");
+    assert_eq!(silent("merge_projects", &merge)["isError"], true);
+    db.set_config("protection.critical", "ask").unwrap();
+    assert_eq!(crate::protection::modes(&db)["organize"], "allow");
+    assert_ne!(silent("merge_projects", &merge)["isError"], true);
+    for rule in ["handoff", "rating", "correction", "replace", "unpin", "organize"] {
+        let key = format!("protection.{rule}");
+        db.set_config(&key, "deny").unwrap();
+        assert_eq!(crate::protection::mode(&db, rule), "deny");
+        db.set_config(&key, "ask").unwrap();
+        assert_eq!(crate::protection::mode(&db, rule), "allow");
+    }
+    assert_ne!(silent("set_config", &json!({"key":"auto_lint","value":"false"}))["isError"], true);
+    assert_eq!(silent("set_config", &json!({"key":"protection.reversible","value":"ask"}))["isError"], true);
+    assert!(db.reversible_only().unwrap());
+    assert_ne!(silent("rebuild_episodes", &json!({}))["isError"], true);
+    assert_ne!(
+        silent("kg_invalidate", &json!({"subject":"one","predicate":"is","object":"two"}))["isError"],
+        true
+    );
+    assert!(refused("clear_working", &json!({"all":true})));
+    assert!(crate::protection::requires_owner(&db, "future_tool", &json!({})));
+    db.set_config("protection.reversible", "invalid").unwrap();
+    assert!(refused("register_project", &register));
+    db.set_config("protection.reversible", "ask").unwrap();
+    assert!(refused("memory_admin", &admin("register_project", &register)));
+    for rule in ["handoff", "rating", "correction", "replace", "unpin", "organize"] {
+        assert_eq!(crate::protection::mode(&db, rule), "ask");
+    }
+    drop(db);
+    std::fs::remove_dir_all(dir).unwrap();
+}

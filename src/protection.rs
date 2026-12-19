@@ -37,7 +37,10 @@ pub fn mode(db: &Database, rule: &str) -> &'static str {
     let Some((_, _, default)) = MODES.iter().find(|entry| entry.0 == rule) else {
         return "deny";
     };
-    match db.protection_value(rule) {
+    if rule == "correction" {
+        return db.undo_policy().unwrap_or("deny");
+    }
+    let stored = match db.protection_value(rule) {
         Ok(None) => default,
         Ok(Some(value)) => match value.as_str() {
             "off" if rule == "organize" => "ask",
@@ -46,13 +49,24 @@ pub fn mode(db: &Database, rule: &str) -> &'static str {
             _ => "deny",
         },
         Err(_) => "deny",
+    };
+    // Preserve individual preferences for when the profile is switched back.
+    // A denial is never converted into permission.
+    if stored == "ask" && matches!(rule, "organize" | "rating" | "handoff" | "replace" | "unpin")
+        && db.reversible_only() == Ok(true)
+    {
+        return "allow";
     }
+    stored
 }
 
 pub fn modes(db: &Database) -> Value {
     let mut settings = json!({});
     for (name, _, _) in MODES {
         settings[*name] = json!(mode(db, name));
+    }
+    if settings["reversible"] == "allow" && settings["critical"] == "deny" {
+        settings["organize"] = json!("deny");
     }
     settings
 }
@@ -100,7 +114,11 @@ pub fn state(db: &Database) -> Value {
 }
 
 pub fn requires_owner(db: &Database, name: &str, args: &Value) -> bool {
+    // Only the local dispatcher can reach this decision. Keep unknown writes,
+    // irreversible session clears and changes to protection rules fail-closed.
     match name {
+        "register_project" | "rename_project" | "set_config" | "kg_invalidate"
+        | "rebuild_episodes" => db.reversible_only() != Ok(true),
         "task_handoff" => enabled(db, "handoff"),
         "rate_memory" => enabled(db, "rating"),
         "unpin_memory" => enabled(db, "unpin"),
@@ -148,9 +166,14 @@ pub fn change(db: &Database, args: &Value, approve: fn(&str) -> bool) -> Result<
         }
         _ => return Err("Invalid protection setting".into()),
     };
-    if mandatory(rule) && desired == "allow" {
+    let reversible_merge = rule == "organize" && db.reversible_only()?;
+    if mandatory(rule) && desired == "allow" && !reversible_merge {
         return Err("Authentication is mandatory.".into());
     }
+    if reversible_merge && desired == "allow" && mode(db, "critical") == "deny" {
+        return Err("Project merges are blocked by the protected memory rule.".into());
+    }
+    let label = if reversible_merge { "Merge projects" } else { label };
     let reason = match (rule, desired) {
         ("reversible", "ask") => local("Return to individual rules and resume archive expiry").to_owned(),
         ("reversible", "allow") => local(label).to_owned(),
@@ -159,7 +182,9 @@ pub fn change(db: &Database, args: &Value, approve: fn(&str) -> bool) -> Result<
     if !approve(&format!("MemoryPilot: {} · {}", local("Change a protection rule"), reason)) {
         return Err("Protection unchanged. Local system authentication is required.".into());
     }
+    // Never persist an unconditional merge permission in individual mode.
     let stored = match (legacy, desired) {
+        (true, "allow") if reversible_merge => "on",
         (true, "allow") => "off",
         (true, "ask") => "on",
         _ => desired,

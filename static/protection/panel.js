@@ -3,7 +3,7 @@ const french = {
   "Memory rules": "Règles des souvenirs",
   "Individual rules": "Règles individuelles",
   "Reversible mode": "Mode réversible",
-  "Reversible mode allows edits and archiving, even for pinned memories. It blocks permanent deletion and keeps archives while active.": "Le mode réversible autorise les modifications et l’archivage, même pour les souvenirs épinglés. Il bloque la suppression définitive et conserve les archives tant qu’il est actif.",
+  "Reversible mode allows project changes, edits and archiving without prompts, even for pinned memories. It blocks permanent deletion and keeps archives while active.": "Le mode réversible permet de gérer les projets, de modifier et d’archiver sans confirmation, même pour les souvenirs épinglés. Il bloque la suppression définitive et conserve les archives tant qu’il est actif.",
   "Memory protection": "Protection de la mémoire",
   "Reading protection settings…": "Lecture des règles de protection…",
   "Automatic maintenance": "Entretien automatique",
@@ -62,6 +62,15 @@ function render(settings) {
   document.querySelector('#retention').hidden = reversible;
   for (const select of controls) {
     select.closest('.row').style.display = reversible && individualRules.has(select.id) ? 'none' : '';
+    if (['correction', 'rating', 'handoff', 'organize'].includes(select.id)) {
+      const ask = select.querySelector('option[value="ask"]');
+      ask.hidden = ask.disabled = reversible;
+      if (select.id === 'organize') {
+        const allow = select.querySelector('option[value="allow"]');
+        allow.hidden = !reversible;
+        allow.disabled = !reversible || settings.critical === 'deny';
+      }
+    }
     select.value = settings[select.id];
     if (!select.value) throw new Error('Invalid setting');
   }

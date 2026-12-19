@@ -250,6 +250,27 @@ mod tests {
     }
 
     #[test]
+    fn reversible_note_edits_keep_history_and_respect_denials() {
+        let dir = std::env::temp_dir().join(format!("mp-note-policy-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let db = Database::open_at(&dir.join("memory.db")).unwrap();
+        db.set_config("protection.reversible", "allow").unwrap();
+        let input = json!({"action":"create","title":"Sample","body":"First version"});
+        let mut note = db.notebook(&input, None).unwrap();
+        note["action"] = json!("edit");
+        note["body"] = json!("Second version");
+        note["archived"] = json!(true);
+        db.set_config("protection.organize", "deny").unwrap();
+        assert_eq!(local(&db, &note).unwrap_err(), "denied");
+        db.set_config("protection.organize", "ask").unwrap();
+        local(&db, &note).unwrap();
+        let original = json!({"action":"read","id":note["id"],"revision":1});
+        assert_eq!(db.notebook(&original, None).unwrap()["body"], "First version");
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn notebook_unlock_is_explicit_scoped_and_rate_limited() {
         let mut session = Session::default();
         let browser = "a".repeat(64);

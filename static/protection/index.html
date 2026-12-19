@@ -12,7 +12,7 @@
 <header><strong>MemoryPilot</strong><span> / </span>Protection</header>
 <h1>Memory protection</h1>
 <p id="status" role="status">Reading protection settings…</p>
-<div class="row"><label for="reversible">Memory rules<small>Reversible mode allows edits and archiving, even for pinned memories. It blocks permanent deletion and keeps archives while active.</small></label>
+<div class="row"><label for="reversible">Memory rules<small>Reversible mode allows project changes, edits and archiving without prompts, even for pinned memories. It blocks permanent deletion and keeps archives while active.</small></label>
 <select id="reversible" disabled><option value="ask">Individual rules</option><option value="allow">Reversible mode</option></select></div>
 <p id="retention">Automatic removals are recoverable for 90 days. All agents share a limit of 3 in 10 minutes and 10 in 24 hours.</p>
 <section>
@@ -35,7 +35,7 @@
 <div class="row"><label for="replace">Replace a memory<small>Plain text only. Protected memories still require authentication.</small></label>
 <select id="replace" disabled><option value="allow">Always allow</option><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
 <div class="row"><label for="organize">Merge or archive in bulk</label>
-<select id="organize" disabled><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
+<select id="organize" disabled><option value="allow" hidden disabled>Always allow</option><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
 <div class="row"><label for="unpin">Unpin a memory</label>
 <select id="unpin" disabled><option value="allow">Always allow</option><option value="ask">Ask every time</option><option value="deny">Deny</option></select></div>
 </section>

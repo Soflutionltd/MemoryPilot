@@ -215,14 +215,19 @@ impl Database {
         })
     }
 
+    pub fn undo_policy(&self) -> Result<&'static str, String> {
+        match self.protection_value("correction")?.as_deref() {
+            None | Some("allow") => Ok("allow"),
+            Some("ask") if self.reversible_only()? => Ok("allow"),
+            Some("ask") => Ok("ask"),
+            _ => Ok("deny"),
+        }
+    }
+
     /// Recheck policy and revision in the same SQLite snapshot as the archive.
     pub fn undo_recent_add(&self, id: &str, revision: &str, mode: &str) -> Result<(), String> {
         self.atomically(|| {
-            let current: String = self.conn.query_row(
-                "SELECT COALESCE((SELECT value FROM config WHERE key='protection.correction'), 'allow')",
-                [], |row| row.get(0)
-            ).map_err(|error| error.to_string())?;
-            if !matches!(mode, "ask" | "allow") || current != mode {
+            if !matches!(mode, "ask" | "allow") || self.undo_policy()? != mode {
                 return Err("Correction policy changed. Try again.".into());
             }
             let memory = self.get_memory(id)?.ok_or("Memory not found")?;

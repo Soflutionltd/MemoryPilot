@@ -23,6 +23,7 @@ pub(crate) fn local(text: &str) -> &str {
         "Archive one memory" => "Archiver un souvenir",
         "Delete a memory" => "Supprimer un souvenir",
         "Register a project" => "Enregistrer un projet",
+        "Merge projects" => "Fusionner des projets",
         "Merge two projects" => "Fusionner deux projets",
         "Rename a project" => "Renommer un projet",
         "Change a setting" => "Modifier un réglage",

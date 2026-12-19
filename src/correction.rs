@@ -117,6 +117,11 @@ mod tests {
         assert!(db.get_memory(id).unwrap().is_none());
         assert!(db.restore_archived(id).unwrap().is_some());
         assert!(undo(&db, &request, |_| true).is_err());
+        db.set_config("protection.reversible", "allow").unwrap();
+        let reversible = insert("The other temporary addition belongs to Friday.");
+        undo(&db, &reversible, |_| panic!("unexpected local prompt")).unwrap();
+        assert!(db.restore_archived(reversible["id"].as_str().unwrap()).unwrap().is_some());
+        db.set_config("protection.reversible", "ask").unwrap();
         db.set_config("protection.correction", "allow").unwrap();
         let changed = insert("A revision makes an undo invalid.");
         db.update_memory_full(

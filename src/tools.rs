@@ -1342,6 +1342,7 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value, approve: Option<f
             Err(error) => tool_error(&error),
         };
     }
+    let mut verified = false;
     match protected_action(name, args) {
         Ok(Some(title)) => {
             let Some(verify) = approve else { return tool_error("Local authentication is required."); };
@@ -1352,6 +1353,7 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value, approve: Option<f
                 if !verify(&crate::approval::reason(title, args)) || crate::protection::denied(db, name) {
                     return tool_error("Operation blocked. Local system authentication is required for this change.");
                 }
+                verified = true;
             } else if name == "update_memory" {
                 let (Some(id), Some(text)) = (args["id"].as_str(), args["content"].as_str()) else {
                     return tool_error("A plain edit requires an ID and text.");
@@ -1365,6 +1367,15 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value, approve: Option<f
         Err(error) => return tool_error(error),
         Ok(None) => {}
     }
+    // A project backup may take time. Recheck under the same lock as the write.
+    let check_project = || {
+        if crate::protection::denied(db, name)
+            || (!verified && crate::protection::requires_owner(db, name, args))
+        {
+            return Err("Project protection changed. Try again.".to_string());
+        }
+        Ok(())
+    };
     match name {
         "add_project_alias" => handle_add_project_alias(db, args),
         "log_external_request" => handle_log_external_request(db, args),
@@ -1386,9 +1397,9 @@ fn dispatch_tool_call(db: &Database, name: &str, args: &Value, approve: Option<f
         "list_memories" => handle_list(db, args),
         "get_project_context" => handle_project_context(db, args),
         "get_project_brain" => handle_get_project_brain(db, args),
-        "register_project" => handle_register_project(db, args),
-        "merge_projects" => handle_merge_projects(db, args),
-        "rename_project" => handle_rename_project(db, args),
+        "register_project" => handle_register_project(db, args, check_project),
+        "merge_projects" => handle_merge_projects(db, args, check_project),
+        "rename_project" => handle_rename_project(db, args, check_project),
         "find_conversation" => crate::conversations_cli::handle_find_conversation(db, args),
         "read_conversation" => crate::conversations_cli::handle_read_conversation(args),
         "search_in_conversation" => crate::conversations_cli::handle_search_in_conversation(args),
@@ -2625,7 +2636,7 @@ fn handle_add_project_alias(db: &Database, args: &Value) -> Value {
     }
 }
 
-fn handle_register_project(db: &Database, args: &Value) -> Value {
+fn handle_register_project(db: &Database, args: &Value, check: impl FnOnce() -> Result<(), String>) -> Value {
     let name = match args.get("name").and_then(|v| v.as_str()) {
         Some(n) => n,
         _ => return tool_error("name required"),
@@ -2635,13 +2646,13 @@ fn handle_register_project(db: &Database, args: &Value) -> Value {
         _ => return tool_error("path required"),
     };
     let desc = args.get("description").and_then(|v| v.as_str());
-    match db.register_project(name, path, desc) {
+    match db.register_project_checked(name, path, desc, check) {
         Ok(proj) => tool_result(&serde_json::to_string_pretty(&proj).unwrap()),
         Err(e) => tool_error(&e),
     }
 }
 
-fn handle_merge_projects(db: &Database, args: &Value) -> Value {
+fn handle_merge_projects(db: &Database, args: &Value, check: impl FnOnce() -> Result<(), String>) -> Value {
     let (Some(source), Some(target)) = (
         args.get("source").and_then(|v| v.as_str()),
         args.get("target").and_then(|v| v.as_str()),
@@ -2649,13 +2660,13 @@ fn handle_merge_projects(db: &Database, args: &Value) -> Value {
         return tool_error("source and target required");
     };
     let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
-    match db.merge_projects(source, target, dry_run) {
+    match db.merge_projects_checked(source, target, dry_run, check) {
         Ok(report) => tool_result(&serde_json::to_string_pretty(&report).unwrap()),
         Err(e) => tool_error(&e),
     }
 }
 
-fn handle_rename_project(db: &Database, args: &Value) -> Value {
+fn handle_rename_project(db: &Database, args: &Value, check: impl FnOnce() -> Result<(), String>) -> Value {
     let (Some(old_name), Some(new_name)) = (
         args.get("old_name").and_then(|v| v.as_str()),
         args.get("new_name").and_then(|v| v.as_str()),
@@ -2664,7 +2675,7 @@ fn handle_rename_project(db: &Database, args: &Value) -> Value {
     };
     let new_path = args.get("new_path").and_then(|v| v.as_str());
     let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
-    match db.rename_project(old_name, new_name, new_path, dry_run) {
+    match db.rename_project_checked(old_name, new_name, new_path, dry_run, check) {
         Ok(report) => tool_result(&serde_json::to_string_pretty(&report).unwrap()),
         Err(e) => tool_error(&e),
     }
