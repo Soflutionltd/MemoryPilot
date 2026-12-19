@@ -1,5 +1,3 @@
-include!("corpus.rs");
-
 pub fn traverse_graph(
     conn: &rusqlite::Connection,
     root_ids: &[String],
@@ -67,3 +65,5 @@ pub fn infer_relation(source_kind: &str, target_kind: &str) -> &'static str {
         _ => "relates_to",
     }
 }
+
+include!("corpus.rs");
