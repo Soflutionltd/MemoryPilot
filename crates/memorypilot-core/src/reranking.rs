@@ -76,16 +76,67 @@ pub fn rerank_local(query: &str, results: &mut [SearchResult]) {
     }
 }
 
-/// Returns the best raw cross-encoder logit among the reranked window
-/// when the lane ran — a calibrated relevance signal the caller folds
-/// into its confidence verdict — and `None` when it was skipped.
+/// What became of the cross-encoder lane in one search.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RerankState {
+    Ran,
+    /// Too few candidates to order.
+    TooFew,
+    /// Off by setting, or by the caller ([`without_cross_rerank`]).
+    Disabled,
+    /// The query reads as plain English, which the fusion ranks well.
+    EasyQuery,
+    /// The fused scores already separate the top hit.
+    ClearTop,
+    OutOfTime,
+    Unavailable,
+}
+
+/// The cross-encoder lane: its state, and the raw logit of each candidate
+/// it read, by memory id. A verdict uses the logit of its own hit.
+pub struct CrossRerank {
+    pub state: RerankState,
+    pub logits: std::collections::HashMap<String, f32>,
+}
+
+impl CrossRerank {
+    fn not_run(state: RerankState) -> Self {
+        Self { state, logits: std::collections::HashMap::new() }
+    }
+}
+
+/// Why this search goes without the cross-encoder, if it does. `doubtful`
+/// tells whether the search is about to abstain on the cosine of its top
+/// hit. Order and speed no longer matter then: a hit that wins by its words
+/// widens the score gap and has a weak cosine, so the shortcuts would skip
+/// the only judge able to confirm it.
+fn skip_state(query: &str, results: &[SearchResult], doubtful: impl FnOnce() -> bool) -> Option<RerankState> {
+    if results.is_empty() {
+        return Some(RerankState::TooFew);
+    }
+    if is_cross_encoder_off() {
+        return Some(RerankState::Disabled);
+    }
+    let shortcut = if results.len() == 1 {
+        RerankState::TooFew
+    } else if !should_run_cross_encoder(query) {
+        RerankState::EasyQuery
+    } else if !is_force_enabled() && is_confident_top(results) {
+        RerankState::ClearTop
+    } else {
+        return None;
+    };
+    (!doubtful()).then_some(shortcut)
+}
+
+/// Reorders the top of `results` by the cross-encoder, unless a shortcut
+/// of [`skip_state`] applies.
 pub fn rerank_cross_encoder_if_enabled(
     query: &str,
     results: &mut Vec<SearchResult>,
-) -> Option<f32> {
-    if results.len() <= 1 || !should_run_cross_encoder(query) {
-        return None;
-    }
+    doubtful: impl FnOnce() -> bool,
+) -> CrossRerank {
 
     // Confidence gate: when the primary lane already separates the top
     // hit from the rest by a wide score margin, the cross-encoder
@@ -102,8 +153,8 @@ pub fn rerank_cross_encoder_if_enabled(
     // The gate is intentionally OFF when the user forces rerank with
     // MEMORYPILOT_CROSS_RERANK=1: in that mode they explicitly want
     // every query reranked (typically for ranking ablations).
-    if !is_force_enabled() && is_confident_top(results) {
-        return None;
+    if let Some(state) = skip_state(query, results, doubtful) {
+        return CrossRerank::not_run(state);
     }
 
     let top_k = rerank_width(
@@ -143,9 +194,11 @@ pub fn rerank_cross_encoder_if_enabled(
 
     // Out of time, the model returns the scores of the candidates it got
     // to: the window shrinks to them, the rest keeps its order after them.
-    let scores = reranked?;
-    if scores.is_empty() || scores.iter().any(|&(index, _)| index >= top_k) {
-        return None;
+    let Some(scores) = reranked.filter(|scores| scores.iter().all(|&(index, _)| index < top_k)) else {
+        return CrossRerank::not_run(RerankState::Unavailable);
+    };
+    if scores.is_empty() {
+        return CrossRerank::not_run(RerankState::OutOfTime);
     }
     let mut window: Vec<SearchResult> = Vec::with_capacity(scores.len());
     let mut unscored: Vec<SearchResult> = Vec::new();
@@ -160,10 +213,14 @@ pub fn rerank_cross_encoder_if_enabled(
     *results = window;
     results.append(&mut unscored);
     let top_k = scores.len();
-    let best_raw = scores
-        .iter()
-        .map(|&(_, score)| score)
-        .fold(f32::NEG_INFINITY, f32::max);
+    let verdict = CrossRerank {
+        state: RerankState::Ran,
+        logits: results.iter().zip(&scores).map(|(result, &(_, score))| (result.memory.id.clone(), score)).collect(),
+    };
+    if top_k == 1 {
+        // Nothing to compare it with: it keeps its score.
+        return verdict;
+    }
     let reranked: Vec<CrossScore> = scores
         .into_iter()
         .enumerate()
@@ -219,7 +276,7 @@ pub fn rerank_cross_encoder_if_enabled(
     });
     fused.append(results);
     *results = fused;
-    Some(best_raw)
+    verdict
 }
 
 /// Fusion ratio between the original RRF score and the cross encoder's
@@ -648,6 +705,13 @@ fn is_force_enabled() -> bool {
     forced_scope() || matches!(
         std::env::var("MEMORYPILOT_CROSS_RERANK").as_deref(),
         Ok("1") | Ok("true") | Ok("TRUE") | Ok("always") | Ok("fastembed") | Ok("onnx")
+    )
+}
+
+fn is_cross_encoder_off() -> bool {
+    SKIP_SCOPE.with(|c| c.get()) || matches!(
+        std::env::var("MEMORYPILOT_CROSS_RERANK").as_deref(),
+        Ok("0") | Ok("false") | Ok("FALSE") | Ok("off")
     )
 }
 
@@ -1319,6 +1383,27 @@ mod tests {
         ];
         // gap = 0.40, top = 1.0, ratio = 0.40 >= 0.25 → confident
         assert!(is_confident_top(&results));
+    }
+
+    #[test]
+    fn a_doubtful_top_hit_is_read_whatever_the_shortcut() {
+        let clear = vec![
+            result("1", "doc one", 1.00),
+            result("2", "doc two", 0.85),
+            result("3", "doc three", 0.60),
+        ];
+        let hard = "où est rangée la clé de signature ?";
+        let easy = "signing key location";
+        assert_eq!(skip_state(hard, &clear, || false), Some(RerankState::ClearTop));
+        assert_eq!(skip_state(easy, &clear, || false), Some(RerankState::EasyQuery));
+        assert_eq!(skip_state(hard, &clear[..1], || false), Some(RerankState::TooFew));
+        for (query, hits) in [(hard, &clear[..]), (easy, &clear[..]), (hard, &clear[..1])] {
+            assert_eq!(skip_state(query, hits, || true), None);
+        }
+        assert_eq!(skip_state(hard, &[], || true), Some(RerankState::TooFew));
+        without_cross_rerank(|| {
+            assert_eq!(skip_state(hard, &clear, || true), Some(RerankState::Disabled));
+        });
     }
 
     #[test]

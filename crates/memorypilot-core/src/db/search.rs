@@ -348,7 +348,7 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
 ) -> Result<(Vec<SearchResult>, SearchConfidence), String> {
     let SearchScope { project, kind, tags, watcher_keywords } = scope;
     if limit == 0 {
-        return Ok((Vec::new(), SearchConfidence::none()));
+        return Ok((Vec::new(), SearchConfidence::refused(Refusal::EmptyQuery)));
     }
     let limit = limit.min(MAX_SEARCH_LIMIT);
     let canonical_project = Database::canonical_project(project);
@@ -375,7 +375,13 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
         fts_variants.push((subject, "fts_historical_subject"));
     }
     if fts_variants.is_empty() {
-        return Ok((Vec::new(), SearchConfidence::none()));
+        if let Some(mut t) = trace.take() {
+            t.abstain = true;
+            t.refusal = Some(Refusal::EmptyQuery.as_str());
+            t.timing_ms_total = search_start.elapsed().as_secs_f64() * 1000.0;
+            crate::telemetry::emit(&t);
+        }
+        return Ok((Vec::new(), SearchConfidence::refused(Refusal::EmptyQuery)));
     }
     if let Some(t) = trace.as_mut() {
         t.fts_variants = fts_variants.len();
@@ -607,14 +613,18 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
 
     // A search removes nothing: an expired memory waits for the next
     // cleanup (a write, the GC) and is only left out here.
+    let found = all_memories.len();
     all_memories.retain(|_, memory| !memories::is_expired(memory, now));
+    let expired = found - all_memories.len();
 
     // Resolve explicit boundaries before the small finalist pool is cut.
     // Unknown dates are context only, never proof of a historical answer.
     let mut dated = std::collections::HashSet::new();
+    let (mut superseded, mut outside_dates) = (0usize, 0usize);
     if let Some(bound) = &boundary {
         all_memories.retain(|id, memory| {
             if supersede::is_superseded(&memory.tags) {
+                superseded += 1;
                 return false;
             }
             match bound.evidence(&memory.content) {
@@ -623,7 +633,10 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
                     true
                 }
                 Evidence::Unknown => true,
-                Evidence::Outside => false,
+                Evidence::Outside => {
+                    outside_dates += 1;
+                    false
+                }
             }
         });
     }
@@ -1023,7 +1036,18 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
     }
 
     crate::reranking::rerank_local(query, &mut results);
-    let cross_score = crate::stages::time_within("memory reranker", || crate::reranking::rerank_cross_encoder_if_enabled(query, &mut results));
+    // About to abstain: the top hit is too far from the query for its cosine
+    // alone to vouch for it.
+    let head = results.first().map(|top| top.memory.id.clone());
+    let doubtful = || match (query_emb.as_deref(), head.as_ref()) {
+        (Some(query_emb), Some(head)) => {
+            let cosine = store.batch_memory_vectors(&[head]).get(head)
+                .map_or(0.0, |vector| crate::embedding::cosine_similarity(query_emb, vector));
+            cosine < SearchConfidence::abstain_cosine()
+        }
+        _ => false,
+    };
+    let cross = crate::stages::time_within("memory reranker", || crate::reranking::rerank_cross_encoder_if_enabled(query, &mut results, doubtful));
     unverified::demote_unverified(&mut results);
 
     // Reserve candidates enter below the weakest finalist, in RRF
@@ -1044,11 +1068,27 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
     // Superseded memories (replaced by a newer one) stay readable by id
     // but never surface in search.
     // An expired one may still come in through the graph lane.
+    let mut finalists: Vec<crate::telemetry::Finalist> = Vec::new();
+    if trace.is_some() {
+        finalists.extend(results.iter().map(|hit| crate::telemetry::Finalist {
+            id: hit.memory.id.clone(),
+            sources: hit.sources.clone(),
+            score: hit.score,
+            cosine: None,
+            cross: cross.logits.get(&hit.memory.id).copied(),
+            outcome: if supersede::is_superseded(&hit.memory.tags) {
+                "superseded"
+            } else if memories::is_expired(&hit.memory, now) {
+                "expired"
+            } else {
+                "below_limit"
+            },
+        }));
+    }
     results.retain(|r| !supersede::is_superseded(&r.memory.tags) && !memories::is_expired(&r.memory, now));
 
-    // Retain ambiguous passages as context. Never transfer the cross-encoder
-    // confidence of a displaced hit to the dated source.
-    let mut cross_score = cross_score;
+    // Retain ambiguous passages as context. The verdict below reads the
+    // logit of its own head, never the one of a displaced hit.
     let passage = literal.as_ref().and_then(|anchor| {
         results.iter().find(|hit| {
             &hit.memory.id == anchor && hit.memory.content.contains(query.trim())
@@ -1056,9 +1096,6 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
         }).cloned()
     });
     if !dated.is_empty() {
-        if results.first().is_some_and(|hit| !dated.contains(&hit.memory.id)) {
-            cross_score = None;
-        }
         results.sort_by_key(|hit| !dated.contains(&hit.memory.id));
     }
 
@@ -1072,7 +1109,6 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
     if let Some(passage) = passage {
         results = final_order(query, results, &finalist_vectors, limit, wide);
         retain_passage(&mut results, passage, limit);
-        cross_score = None;
     }
     let cosine_to_query = |vector: &Vec<f32>| query_emb.as_deref().map(|query_emb| crate::embedding::cosine_similarity(query_emb, vector));
     let finalist_cosines: Vec<f32> = results
@@ -1080,36 +1116,54 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
         .filter_map(|result| finalist_vectors.get(&result.memory.id))
         .filter_map(cosine_to_query)
         .collect();
-    let top_cosine = results
-        .first()
-        .and_then(|top| finalist_vectors.get(&top.memory.id))
-        .and_then(cosine_to_query)
-        .unwrap_or(0.0);
-    let peak = if finalist_cosines.len() >= 3 {
+    let head_signals = |results: &[SearchResult]| {
+        let head = results.first().map(|top| &top.memory.id);
+        let cosine = head.and_then(|id| finalist_vectors.get(id)).and_then(cosine_to_query).unwrap_or(0.0);
+        (cosine, head.and_then(|id| cross.logits.get(id)).copied())
+    };
+    let (mut top_cosine, mut cross_score) = head_signals(&results);
+    let mut peak = if finalist_cosines.len() >= 3 {
         let others: Vec<f32> = finalist_cosines.iter().skip(1).copied().collect();
         top_cosine - others.iter().sum::<f32>() / others.len() as f32
     } else {
         0.0
     };
-    let margin = ranking_margin(&results, ordered);
+    let mut margin = ranking_margin(&results, ordered);
 
     if !ordered {
+        let assessed = results.first().map(|top| top.memory.id.clone());
         results = final_order(query, results, &finalist_vectors, limit, wide);
+        // Session fusion can drop the hit just measured: judge what is served.
+        if assessed.is_some_and(|id| results.iter().all(|hit| hit.memory.id != id)) {
+            (top_cosine, cross_score) = head_signals(&results);
+            (peak, margin) = (0.0, 0.0);
+        }
     }
 
     let mut confidence = if query_emb.is_none() {
         SearchConfidence::words_only(cross_score, margin)
     } else if results.is_empty() {
-        SearchConfidence::none()
+        SearchConfidence::refused(Refusal::NotFound)
     } else {
         SearchConfidence::assess(top_cosine, peak, cross_score, margin)
     };
 
-    if boundary.is_some() && results.first().is_none_or(|hit| {
-        !dated.contains(&hit.memory.id) || unverified::is_unverified(&hit.memory)
-    }) {
+    if confidence.reason == Some(Refusal::LowSimilarity) && cross.state == crate::reranking::RerankState::OutOfTime {
+        confidence.reason = Some(Refusal::OutOfBudget);
+    }
+
+    let undated = boundary.as_ref().and_then(|_| match results.first() {
+        Some(hit) if !dated.contains(&hit.memory.id) => Some(Refusal::DateMismatch),
+        Some(hit) => unverified::is_unverified(&hit.memory).then_some(Refusal::Unverified),
+        None if outside_dates > 0 => Some(Refusal::DateMismatch),
+        None => Some(Refusal::NotFound),
+    });
+    if let Some(reason) = undated {
         confidence.abstain = true;
         confidence.level = "none";
+        if confidence.degraded.is_none() {
+            confidence.reason = Some(reason);
+        }
     }
 
     crate::stages::note("memory ranking", fusion_start.elapsed());
@@ -1121,6 +1175,23 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
             t.top_score = top.score;
             t.top_sources = top.sources.clone();
         }
+        t.abstain = confidence.abstain;
+        t.refusal = confidence.reason.map(Refusal::as_str);
+        t.rerank = Some(cross.state);
+        t.top_cosine = confidence.top_cosine;
+        t.cross_score = confidence.cross_score;
+        t.margin = confidence.margin;
+        t.dropped = [("expired", expired), ("superseded", superseded), ("outside_dates", outside_dates)]
+            .into_iter()
+            .filter(|&(_, count)| count > 0)
+            .collect();
+        for entry in &mut finalists {
+            entry.cosine = finalist_vectors.get(&entry.id).and_then(cosine_to_query);
+            if results.iter().any(|hit| hit.memory.id == entry.id) {
+                entry.outcome = "returned";
+            }
+        }
+        t.finalists = finalists;
         crate::telemetry::emit(&t);
     }
 

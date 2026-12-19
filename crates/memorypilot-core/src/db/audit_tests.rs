@@ -1229,3 +1229,51 @@ fn historical_retrieval_handles_late_entry_and_missing_vectors() {
     }
     cleanup(&path);
 }
+
+// ─── December 2026: a hit found by its words must not be refused unread ──
+
+/// A long note answers a query made of bare names. Its words put it far
+/// ahead, which skipped the cross-encoder, and its vector, spread over many
+/// subjects, stayed under the cosine floor: the right note came first and
+/// the search still claimed to know nothing.
+#[test]
+fn a_hit_that_wins_by_its_words_is_read_before_it_is_refused() {
+    let path = temp_db_path("words-first");
+    {
+        let db = Database::open_at(&path).expect("db");
+        let (wanted, _) = add(&db, WORDS_FIRST_NOTE, "fact", "harbor");
+        for other in [
+            "The bakery changed its opening hours for the winter season.",
+            "Ines prefers the blue bicycle for the ride to the station.",
+            "The choir rehearses on Thursdays in the old chapel.",
+            "Water the ferns twice a week and keep them out of the sun.",
+        ] {
+            add(&db, other, "fact", "harbor");
+        }
+        let ask = || db.search_at(chrono::Utc::now(), WORDS_FIRST_QUERY, 10, None, None, None, None).expect("search");
+
+        let (hits, unread) = crate::reranking::without_cross_rerank(ask);
+        assert_eq!(hits[0].memory.id, wanted.id);
+        assert!(unread.abstain, "the case needs a cosine under the floor, got {}", unread.top_cosine);
+        assert_eq!(unread.reason, Some(super::Refusal::LowSimilarity));
+
+        let (hits, read) = ask();
+        assert_eq!(hits[0].memory.id, wanted.id);
+        assert!(read.cross_score.is_some(), "the cross-encoder was skipped");
+        assert!(!read.abstain, "{read:?}");
+        assert_eq!(read.reason, None);
+
+        let (_, off_topic) = db
+            .search_at(chrono::Utc::now(), "passport renewal appointment", 10, None, None, None, None)
+            .expect("search");
+        assert!(off_topic.abstain && off_topic.reason.is_some(), "{off_topic:?}");
+    }
+    cleanup(&path);
+}
+
+const WORDS_FIRST_QUERY: &str = "quote Nordelio Wi-Fi guesthouse Mirova";
+const WORDS_FIRST_NOTE: &str = "Week of the 12th. Called the plumber about the leak in room 4, he comes on Friday. \
+The linen supplier raised its prices, ask for another offer before spring. Paid the insurance. \
+Nordelio sent the quote for the guesthouse Wi-Fi: nine Mirova access points, 2,840 euros, valid until the end of the month. \
+The breakfast room needs two new tables. Lena is on holiday from the 20th, Marc covers the desk. \
+The tax form is in the green folder. Replace the batteries of the smoke detectors, order candles and check the garden lights.";

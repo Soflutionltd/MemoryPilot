@@ -261,6 +261,50 @@ pub struct SearchResult {
     pub sources: Vec<String>,
 }
 
+/// Why a search abstained: every refusal carries one, so a wrong refusal
+/// can be traced to the stage that caused it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Refusal {
+    /// The query held nothing to search for.
+    EmptyQuery,
+    /// No lane brought a candidate.
+    NotFound,
+    /// The top hit is far from the query and no cross-encoder was consulted.
+    LowSimilarity,
+    /// The cross-encoder read the top hit and did not vouch for it.
+    WeakEvidence,
+    /// The cross-encoder judged the top hit off-topic.
+    RejectedByReranker,
+    /// The cross-encoder was needed but had no time to score a candidate.
+    OutOfBudget,
+    /// The query names a date and the top hit does not support it.
+    DateMismatch,
+    /// The top hit is a claim nobody verified.
+    Unverified,
+    /// The embedding model was unavailable, only words were compared.
+    ModelUnavailable,
+    /// A later filter replaced the hit the verdict was about.
+    HeadReplaced,
+}
+
+impl Refusal {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::EmptyQuery => "empty_query",
+            Self::NotFound => "not_found",
+            Self::LowSimilarity => "low_similarity",
+            Self::WeakEvidence => "weak_evidence",
+            Self::RejectedByReranker => "rejected_by_reranker",
+            Self::OutOfBudget => "out_of_budget",
+            Self::DateMismatch => "date_mismatch",
+            Self::Unverified => "unverified",
+            Self::ModelUnavailable => "model_unavailable",
+            Self::HeadReplaced => "head_replaced",
+        }
+    }
+}
+
 /// How much the ranker trusts its own top hit. Built from signals that
 /// exist for every query — the raw cosine between the query and the
 /// top-1 vector, the relative gap to the runner-up — plus the raw
@@ -278,6 +322,9 @@ pub struct SearchConfidence {
     pub margin: f64,
     pub level: &'static str,
     pub abstain: bool,
+    /// Set exactly when `abstain` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Refusal>,
     /// Set when the search ran without the embedding model: the results
     /// come from word matching only and may miss what is worded otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -315,10 +362,12 @@ impl SearchConfidence {
             .unwrap_or(-2.0)
     }
 
-    fn none() -> Self {
+    /// A refusal that rests on no score.
+    pub fn refused(reason: Refusal) -> Self {
         Self {
             level: "none",
             abstain: true,
+            reason: Some(reason),
             ..Self::default()
         }
     }
@@ -334,6 +383,7 @@ impl SearchConfidence {
             margin,
             level: "low",
             abstain: true,
+            reason: Some(Refusal::ModelUnavailable),
             degraded: Some(Self::WORDS_ONLY),
             ..Self::default()
         }
@@ -348,6 +398,11 @@ impl SearchConfidence {
         // questions still land there, so this only bites with a weak cosine.
         let cross_denies = cross_score.map(|score| score < -4.0).unwrap_or(false);
         let abstain = (top_cosine < floor && !cross_vouches) || (cross_denies && top_cosine < floor + 0.05);
+        let reason = abstain.then_some(match cross_score {
+            Some(_) if cross_denies => Refusal::RejectedByReranker,
+            Some(_) => Refusal::WeakEvidence,
+            None => Refusal::LowSimilarity,
+        });
         let level = if abstain {
             "low"
         } else if top_cosine >= floor + 0.2 || cross_vouches || margin >= 0.25 {
@@ -362,6 +417,7 @@ impl SearchConfidence {
             margin,
             level,
             abstain,
+            reason,
             degraded: None,
         }
     }

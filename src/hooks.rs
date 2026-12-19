@@ -653,11 +653,12 @@ pub(crate) fn prompt_context_in(db: &Database, payload: &Value) -> Option<String
     picked.truncate(budget);
     // One line per searched prompt, without its text: what the gate decided.
     log(&format!(
-        "user-prompt: project={} confidence={} cosine={:.2} margin={:.2} hits={} injected={}",
+        "user-prompt: project={} confidence={} cosine={:.2} margin={:.2} refusal={} hits={} injected={}",
         project.as_deref().unwrap_or("-"),
         confidence.level,
         confidence.top_cosine,
         confidence.margin,
+        confidence.reason.map_or("-", crate::db::Refusal::as_str),
         results.len(),
         picked.len()
     ));

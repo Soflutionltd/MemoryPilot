@@ -48,6 +48,29 @@ pub struct RetrievalTrace {
     pub results_returned: usize,
     pub top_score: f64,
     pub top_sources: Vec<String>,
+
+    /// The verdict, and the reason of a refusal.
+    pub abstain: bool,
+    pub refusal: Option<&'static str>,
+    pub rerank: Option<crate::reranking::RerankState>,
+    pub top_cosine: f32,
+    pub cross_score: Option<f32>,
+    pub margin: f64,
+    /// Candidates dropped before ranking, by rule.
+    pub dropped: std::collections::BTreeMap<&'static str, usize>,
+    /// What each finalist scored and what became of it. Ids, never text.
+    pub finalists: Vec<Finalist>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Finalist {
+    pub id: String,
+    pub sources: Vec<String>,
+    pub score: f64,
+    pub cosine: Option<f32>,
+    pub cross: Option<f32>,
+    /// `returned`, or the rule that removed it.
+    pub outcome: &'static str,
 }
 
 #[derive(Clone, Debug)]

@@ -2138,10 +2138,8 @@ fn handle_search(db: &Database, args: &Value) -> Value {
             // Neither the reader nor the client should trust a score for a removed hit.
             if assessed.as_ref() != results.first().map(|hit| &hit.memory.id) {
                 confidence = crate::db::SearchConfidence {
-                    abstain: true,
-                    level: "none",
                     degraded: confidence.degraded,
-                    ..Default::default()
+                    ..crate::db::SearchConfidence::refused(crate::db::Refusal::HeadReplaced)
                 };
             }
             let listed: Vec<Value> = if compact {
