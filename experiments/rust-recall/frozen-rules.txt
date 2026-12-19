@@ -1,0 +1,11 @@
+# Word rules frozen on 2026-12-19 at commit 56b8e71 (SHA-256, file).
+# A failure of the engine is fixed in ranking, scoring or data, not by
+# adding a word here. See tests/frozen_rules.rs to lift the freeze.
+c42e194da95edd75456fddbb13389c589596e7b22484525b2f6e43cc7f707ac7  src/answer.rs
+bcd30a24cfa8a1165804fa91f6a5b8098a50c2040a878ee5190d871cfd6af38e  src/attributes.rs
+1723d8c83536a9f269a41ba41fefd018d7080aa4ab0bbee076aa6f91ebafb489  src/proof.rs
+142bbf24597d41049d4eb325c2d558ca615a927b8563aca2f6300794c92b509e  src/relations.rs
+caa90bd6c3038c7ec1239a2313b33f88ea951adb52d37cdb7cccebd2fa8b4025  src/timeline.rs
+4bf696d16fb13e06bdb146cc3bd15defbf3e747b6c4a6bc77e6634dd78cf0b06  src/evidence.rs
+8367ab602a3ddc724f01a51e80acd8afea1278f7a3388ec65e1f56369221c29b  src/contrast.rs
+2842fba8cd955b71f2a616f3560ed8a0fdb2ca8c8e88dd71b53dc9c38f1e4869  src/concepts.txt
