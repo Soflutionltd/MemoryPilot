@@ -777,3 +777,49 @@ fn revision_history_is_paged_and_erased_only_on_permanent_delete() {
         )
         .unwrap());
 }
+
+#[test]
+fn reversible_projects_keep_prior_metadata_and_all_backups() {
+    let workspace = Workspace::new("reversible-projects");
+    let db = workspace.open();
+    db.set_config("protection.reversible", "allow").unwrap();
+    let original = workspace.repository("first", "https://github.com/example/first.git");
+    let moved = workspace.repository("second", "https://github.com/example/second.git");
+    let first = db.register_project("p0", original.to_str().unwrap(), Some("Original")).unwrap();
+    db.register_project("p0", original.to_str().unwrap(), Some("Original")).unwrap();
+    db.register_project("p0", moved.to_str().unwrap(), Some("Updated")).unwrap();
+    let prior: (i64, String, String, String) = db.conn.query_row(
+        "SELECT COUNT(*),path,description,remote FROM project_history WHERE name='p0'",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    ).unwrap();
+    assert_eq!(prior, (1, first.path, "Original".into(), first.remote.unwrap()));
+    for step in 0..11 {
+        db.rename_project(&format!("p{step}"), &format!("p{}", step + 1), None, false).unwrap();
+    }
+    assert_eq!(workspace.backups().len(), 11);
+    db.merge_projects("p11", "joined", false).unwrap();
+    assert_eq!(workspace.backups().len(), 12);
+}
+
+#[test]
+fn a_policy_change_after_backup_prevents_project_writes() {
+    let workspace = Workspace::new("project-policy-change");
+    let db = workspace.open();
+    db.register_project("source", "/source", None).unwrap();
+    db.register_project("target", "/target", None).unwrap();
+    let before = db.list_projects().unwrap();
+    let reject = || {
+        assert!(!db.conn.is_autocommit());
+        Err("Policy changed".to_owned())
+    };
+    assert!(db.register_project_checked("source", "/updated", None, reject).is_err());
+    assert!(db.rename_project_checked("source", "source", Some("/updated"), false, reject).is_err());
+    assert!(db.rename_project_checked("source", "other", None, false, reject).is_err());
+    let refused = db.merge_projects_checked("source", "target", false, || {
+        assert_eq!(workspace.backups().len(), 3);
+        reject()
+    });
+    assert_eq!(refused.unwrap_err(), "Policy changed");
+    assert_eq!(serde_json::to_value(db.list_projects().unwrap()).unwrap(), serde_json::to_value(before).unwrap());
+}

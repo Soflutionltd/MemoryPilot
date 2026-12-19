@@ -107,6 +107,14 @@ impl Database {
                 description TEXT,
                 created_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS project_history (
+                name TEXT NOT NULL,
+                path TEXT NOT NULL,
+                description TEXT,
+                remote TEXT,
+                created_at TEXT NOT NULL,
+                replaced_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS config (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL

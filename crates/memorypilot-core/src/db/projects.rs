@@ -470,11 +470,34 @@ impl Database {
         path: &str,
         description: Option<&str>,
     ) -> Result<Project, String> {
+        self.register_project_checked(name, path, description, || Ok(()))
+    }
+
+    pub fn register_project_checked(
+        &self, name: &str, path: &str, description: Option<&str>,
+        check: impl FnOnce() -> Result<(), String>,
+    ) -> Result<Project, String> {
+        self.atomically(|| {
+            check()?;
+            self.write_project(name, path, description)
+        })
+    }
+
+    fn write_project(&self, name: &str, path: &str, description: Option<&str>) -> Result<Project, String> {
         let canonical_name =
             Self::canonical_project_name(name).ok_or("Project name cannot be empty")?;
         let project_root = Self::identity_root(&Self::infer_project_root(path));
         let remote = git_identity::origin_remote(Path::new(&project_root));
         let now = Utc::now().to_rfc3339();
+        if self.reversible_only()? {
+            self.conn.execute(
+                "INSERT INTO project_history (name,path,description,remote,created_at,replaced_at)
+                 SELECT name,path,description,remote,created_at,?5 FROM projects
+                 WHERE name=?1 AND (path IS NOT ?2 OR description IS NOT COALESCE(?3,description)
+                                    OR remote IS NOT COALESCE(?4,remote))",
+                params![&canonical_name, &project_root, description, remote, &now],
+            ).map_err(|error| format!("Project history: {error}"))?;
+        }
         let previous_path: Option<String> = self
             .conn
             .query_row("SELECT path FROM projects WHERE name = ?1", params![&canonical_name], |row| row.get(0))

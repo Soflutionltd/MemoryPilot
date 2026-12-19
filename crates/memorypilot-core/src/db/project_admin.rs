@@ -185,7 +185,16 @@ impl Database {
             std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600))
                 .map_err(|error| format!("{}: {}", target.display(), error))?;
         }
-        let mut copies: Vec<PathBuf> = std::fs::read_dir(&dir)
+        Ok(target)
+    }
+
+    // Only prune under the write lock, after rechecking the caller's policy.
+    fn trim_project_backups(&self, backup: &Path) -> Result<(), String> {
+        if self.reversible_only()? {
+            return Ok(());
+        }
+        let dir = backup.parent().ok_or("Missing project backup folder")?;
+        let mut copies: Vec<PathBuf> = std::fs::read_dir(dir)
             .map(|entries| {
                 entries
                     .flatten()
@@ -204,13 +213,19 @@ impl Database {
         for old in copies.into_iter().take(excess) {
             let _ = std::fs::remove_file(old);
         }
-        Ok(target)
+        Ok(())
     }
 
     /// Moves everything stored under `source` to `target`, then deletes
     /// `source`, which stays known as an alias of `target`. With `dry_run`,
     /// only counts what would move. A copy of the database is taken first.
     pub fn merge_projects(&self, source: &str, target: &str, dry_run: bool) -> Result<ProjectMoveReport, String> {
+        self.merge_projects_checked(source, target, dry_run, || Ok(()))
+    }
+
+    pub fn merge_projects_checked(
+        &self, source: &str, target: &str, dry_run: bool, check: impl FnOnce() -> Result<(), String>,
+    ) -> Result<ProjectMoveReport, String> {
         let source = Self::canonical_project_name(source).ok_or("source: project name required")?;
         let target = Self::canonical_project_name(target).ok_or("target: project name required")?;
         if source == target {
@@ -219,7 +234,7 @@ impl Database {
         if !self.project_has_data(&source)? {
             return Err(format!("Unknown project: {}", source));
         }
-        self.relocate_project("merge", &source, &target, None, dry_run)
+        self.relocate_project("merge", &source, &target, None, dry_run, check)
     }
 
     /// Gives a project a new name, and a new folder when `new_path` is set.
@@ -231,6 +246,13 @@ impl Database {
         new_name: &str,
         new_path: Option<&str>,
         dry_run: bool,
+    ) -> Result<ProjectMoveReport, String> {
+        self.rename_project_checked(old_name, new_name, new_path, dry_run, || Ok(()))
+    }
+
+    pub fn rename_project_checked(
+        &self, old_name: &str, new_name: &str, new_path: Option<&str>, dry_run: bool,
+        check: impl FnOnce() -> Result<(), String>,
     ) -> Result<ProjectMoveReport, String> {
         let source = Self::canonical_project_name(old_name).ok_or("old_name: project name required")?;
         let target = Self::canonical_project_name(new_name).ok_or("new_name: project name required")?;
@@ -248,7 +270,12 @@ impl Database {
                 return Ok(report);
             }
             let backup = self.backup_before_project_change(&format!("rename-{}", source))?;
-            let project = self.register_project(&source, path, None)?;
+            let project = self.atomically(|| {
+                check()?;
+                let project = self.register_project(&source, path, None)?;
+                self.trim_project_backups(&backup)?;
+                Ok(project)
+            })?;
             let mut report = self.project_move_counts("rename", &source, &target, false)?;
             report.path = project.path;
             report.backup = Some(backup.to_string_lossy().into_owned());
@@ -260,7 +287,7 @@ impl Database {
                 target, source, target
             ));
         }
-        self.relocate_project("rename", &source, &target, new_path, dry_run)
+        self.relocate_project("rename", &source, &target, new_path, dry_run, check)
     }
 
     fn relocate_project(
@@ -270,6 +297,7 @@ impl Database {
         target: &str,
         new_path: Option<&str>,
         dry_run: bool,
+        check: impl FnOnce() -> Result<(), String>,
     ) -> Result<ProjectMoveReport, String> {
         let mut report = self.project_move_counts(operation, source, target, dry_run)?;
         let source_row = self.project_row(source).unwrap_or_default();
@@ -302,6 +330,8 @@ impl Database {
 
         let transaction = rusqlite::Transaction::new_unchecked(&self.conn, TransactionBehavior::Immediate)
             .map_err(|error| format!("Project {} begin: {}", operation, error))?;
+        check()?;
+        self.trim_project_backups(&backup)?;
         let step = |sql: &str, bindings: &[&dyn rusqlite::ToSql]| -> Result<usize, String> {
             transaction
                 .execute(sql, bindings)
