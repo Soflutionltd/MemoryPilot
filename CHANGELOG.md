@@ -2,6 +2,10 @@
 
 What changed for users, newest first. Versions before 4.9 are on the [releases page](https://github.com/Soflutionltd/MemoryPilot/releases).
 
+## 4.21.5 (2026-12-23)
+
+- Support one local Embed 1 worker for concurrent ArcCode agents on macOS. Project storage and query caches stay in separate clients. Standalone MemoryPilot keeps its existing local engine.
+
 ## 4.21.4 (2026-12-23)
 
 - Load the Embed 1 vocabulary faster by borrowing merge strings from the verified tokenizer and building its lookup table only once. The model, token IDs and stored vectors are unchanged.

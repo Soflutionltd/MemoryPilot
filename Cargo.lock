@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "MemoryPilot"
-version = "4.21.4"
+version = "4.21.5"
 dependencies = [
  "cc",
  "chacha20poly1305",
@@ -1807,13 +1807,14 @@ dependencies = [
 
 [[package]]
 name = "memorypilot-core"
-version = "4.21.4"
+version = "4.21.5"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",
  "chrono",
  "dirs",
  "hf-hub",
+ "libc",
  "ort",
  "rusqlite",
  "rust-stemmers",
@@ -1843,7 +1844,7 @@ dependencies = [
 
 [[package]]
 name = "memorypilot-server"
-version = "4.21.4"
+version = "4.21.5"
 dependencies = [
  "base64 0.22.1",
  "chrono",

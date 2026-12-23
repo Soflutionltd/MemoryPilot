@@ -559,6 +559,14 @@ pub fn model_is_down() -> bool {
     MODEL_DOWN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+#[cfg(target_os = "macos")]
+pub mod shared;
+
+fn embed_local(texts: Vec<String>) -> Result<Vec<Vec<f32>>, String> {
+    let mut pooled = embed_pool().acquire();
+    pooled.get().embed(texts)
+}
+
 fn embed_prefixed(texts: Vec<String>) -> Result<Vec<Vec<f32>>, String> {
     if texts.is_empty() {
         return Ok(Vec::new());
@@ -570,11 +578,11 @@ fn embed_prefixed(texts: Vec<String>) -> Result<Vec<Vec<f32>>, String> {
         return Err("embedding model unavailable (test)".to_string());
     }
     let expected = texts.len();
-    let embedded = {
-        let mut pooled = embed_pool().acquire();
-        pooled.get().embed(texts)
-    }
-    .and_then(|vectors| {
+    #[cfg(target_os = "macos")]
+    let inference = shared::embed(texts);
+    #[cfg(not(target_os = "macos"))]
+    let inference = embed_local(texts);
+    let embedded = inference.and_then(|vectors| {
         if vectors.len() == expected {
             Ok(vectors)
         } else {
