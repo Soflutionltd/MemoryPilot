@@ -2,6 +2,10 @@
 
 What changed for users, newest first. Versions before 4.9 are on the [releases page](https://github.com/Soflutionltd/MemoryPilot/releases).
 
+## 4.21.4 (2026-12-23)
+
+- Load the Embed 1 vocabulary faster by borrowing merge strings from the verified tokenizer and building its lookup table only once. The model, token IDs and stored vectors are unchanged.
+
 ## 4.21.3 (2026-12-23)
 
 - **The iCloud backups no longer pile up**: the last seven days and the last copy of each month are kept. Every copy is complete, and an older one is deleted only after the new one is verified.

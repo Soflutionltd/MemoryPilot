@@ -1491,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "memorypilot-core"
-version = "4.21.3"
+version = "4.21.4"
 dependencies = [
  "base64 0.22.1",
  "chacha20poly1305",

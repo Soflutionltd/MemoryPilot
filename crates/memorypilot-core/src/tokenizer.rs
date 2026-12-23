@@ -294,7 +294,7 @@ const METASPACE: char = '\u{2581}';
 /// [`Self::encode_text`] the embedding model.
 /// Reproduces the `tokenizers` crate token-for-token (asserted in tests).
 pub struct SentencePieceBpe {
-    vocab: HashMap<Box<str>, u32>,
+    vocab: rustc_hash::FxHashMap<Box<str>, u32>,
     /// (left id, right id) → (merge rank, merged id).
     merges: rustc_hash::FxHashMap<(u32, u32), (u32, u32)>,
     /// `<0xNN>` token of each byte; the vocabulary has none for the few
@@ -311,23 +311,29 @@ pub struct SentencePieceBpe {
 
 impl SentencePieceBpe {
     pub fn from_file(path: &Path) -> Result<Self, String> {
+        use std::borrow::Cow;
+
         #[derive(serde::Deserialize)]
-        struct File {
-            model: Model,
+        struct File<'a> {
+            #[serde(borrow)]
+            model: Model<'a>,
             added_tokens: Vec<AddedToken>,
         }
         #[derive(serde::Deserialize)]
-        struct Model {
-            vocab: HashMap<String, u32>,
-            merges: Vec<(String, String)>,
+        struct Model<'a> {
+            vocab: rustc_hash::FxHashMap<Box<str>, u32>,
+            #[serde(borrow)]
+            merges: Vec<Pair<'a>>,
             byte_fallback: bool,
         }
+        // Borrow ordinary pairs from the verified JSON. Escaped text still
+        // needs decoding, so those strings are owned until the table is built.
+        #[derive(serde::Deserialize)]
+        struct Pair<'a>(#[serde(borrow)] Cow<'a, str>, #[serde(borrow)] Cow<'a, str>);
 
-        let reader = BufReader::new(
-            std::fs::File::open(path)
-                .map_err(|error| format!("open {}: {}", path.display(), error))?,
-        );
-        let file: File = serde_json::from_reader(reader)
+        let bytes = std::fs::read(path)
+            .map_err(|error| format!("open {}: {}", path.display(), error))?;
+        let file: File<'_> = serde_json::from_slice(&bytes)
             .map_err(|error| format!("parse {}: {}", path.display(), error))?;
         if !file.model.byte_fallback {
             return Err("tokenizer.json BPE model has no byte fallback, which this tokenizer relies on".into());
@@ -348,20 +354,25 @@ impl SentencePieceBpe {
         let unk_id = added.id("<unk>")?;
         let mut byte_ids = [None; 256];
         for (byte, slot) in byte_ids.iter_mut().enumerate() {
-            *slot = file.model.vocab.get(&format!("<0x{:02X}>", byte)).copied();
+            *slot = file.model.vocab.get(format!("<0x{byte:02X}>").as_str()).copied();
         }
         let mut merges: rustc_hash::FxHashMap<(u32, u32), (u32, u32)> = Default::default();
         merges.reserve(file.model.merges.len());
-        for (rank, (left, right)) in file.model.merges.iter().enumerate() {
-            let merged = id_of(&format!("{}{}", left, right))?;
+        let mut combined = String::new();
+        for (rank, Pair(left, right)) in file.model.merges.iter().enumerate() {
+            combined.clear();
+            combined.push_str(left);
+            combined.push_str(right);
+            let merged = id_of(&combined)?;
             // The first occurrence of a pair is the one that counts.
             merges
                 .entry((id_of(left)?, id_of(right)?))
                 .or_insert((rank as u32, merged));
         }
-        let spaced_tokens = file
-            .model
-            .vocab
+        drop(file.model.merges);
+        let vocab = file.model.vocab;
+        drop(bytes);
+        let spaced_tokens = vocab
             .keys()
             .flat_map(|token| {
                 token
@@ -369,12 +380,6 @@ impl SentencePieceBpe {
                     .filter(|&(offset, ch)| ch == METASPACE && offset > 0 && !token[..offset].ends_with(METASPACE))
                     .map(|(offset, _)| (Box::from(&token[..offset]), Box::from(&token[offset..])))
             })
-            .collect();
-        let vocab = file
-            .model
-            .vocab
-            .into_iter()
-            .map(|(token, id)| (token.into_boxed_str(), id))
             .collect();
 
         Ok(Self {
