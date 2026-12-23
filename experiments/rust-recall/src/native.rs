@@ -8,7 +8,7 @@ use serde_json::Value;
 use tantivy::schema::{Field, INDEXED};
 use tantivy::{IndexWriter, Term};
 
-const VECTORS: TableDefinition<u64, &[u8]> = TableDefinition::new("jina-int8-v1");
+const VECTORS: TableDefinition<u64, &[u8]> = TableDefinition::new("memorypilot-embed-1-int8");
 const STATE: TableDefinition<u64, (u64, bool)> = TableDefinition::new("revision-archive");
 const HISTORY: TableDefinition<(u64, u64), (&str, bool)> = TableDefinition::new("versions");
 const FILE: &str = "native-v1.redb";
@@ -315,7 +315,7 @@ impl Store {
     }
 }
 struct Models {
-    encoder: neural::Model,
+    encoder: Box<dyn Encoder>,
     ranker: cross::Cross,
 }
 impl Models {
@@ -329,7 +329,7 @@ impl Models {
         if !store.valid || query.trim().is_empty() || query.len() > 4096 {
             return Err("Invalid search or stale index".into());
         }
-        let vector = neural::quantize(&self.encoder.encode(&format!("Query: {query}"))?)?;
+        let vector = neural::quantize(&self.encoder.query(query)?)?;
         store
             .engine
             .search(query, &vector, Some(&self.ranker), true)

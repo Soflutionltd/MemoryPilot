@@ -1232,7 +1232,7 @@ fn historical_retrieval_handles_late_entry_and_missing_vectors() {
 
 // ─── December 2026: a hit found by its words must not be refused unread ──
 
-/// A long note answers a query made of bare names. The vector of a note that
+/// A long note answers a query made of a bare reference. The vector of a note that
 /// speaks of everything stays under the cosine floor, and the shortcuts
 /// skipped the cross-encoder: the right note came first and the search still
 /// claimed to know nothing.
@@ -1306,10 +1306,10 @@ fn a_literal_passage_deep_in_a_note_is_not_denied() {
     cleanup(&path);
 }
 
-const WORDS_FIRST_QUERY: &str = "Nordelio Mirova";
+const WORDS_FIRST_QUERY: &str = "MV-41";
 const WORDS_FIRST_NOTE: &str = "Week of the 12th. Called the plumber about the leak in room 4, he comes on Friday. \
 The linen supplier raised its prices, ask for another offer before spring. Paid the insurance. \
 The breakfast room needs two new tables. Lena is on holiday from the 20th, Marc covers the desk. \
-Nordelio sent the quote: nine Mirova access points, 2,840 euros, valid until the end of the month. \
+Nordelio sent the quote: nine MV-41 access points, 2,840 euros, valid until the end of the month. \
 The tax form is in the green folder. Replace the batteries of the smoke detectors, order candles and check the garden lights. \
 The bakery delivers at seven from now on. Two guests complained about the noise of the lift.";

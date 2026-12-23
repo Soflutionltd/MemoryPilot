@@ -1,7 +1,7 @@
 const SKILL_KIND: &str = "skill";
 /// Looser than consolidation (0.95): two descriptions of one procedure
 /// share the commands but not the wording.
-const CLUSTER_THRESHOLD: f32 = 0.80;
+const CLUSTER_THRESHOLD: f32 = 0.86;
 const MIN_PROCEDURAL_SCORE: i32 = 2;
 const MAX_STEPS: usize = 8;
 const MAX_PITFALLS: usize = 3;

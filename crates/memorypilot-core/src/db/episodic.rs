@@ -250,9 +250,8 @@ impl Database {
             let dense = blob
                 .as_ref()
                 .zip(query_emb.as_ref())
-                .map(|(b, query_emb)| embedding::similarity_with_blob(query_emb, b))
-                .unwrap_or(0.0)
-                .max(0.0) as f64;
+                .map(|(b, query_emb)| embedding::query_similarity(embedding::similarity_with_blob(query_emb, b)))
+                .unwrap_or(0.0) as f64;
             let haystack = format!(
                 "{} {} {}",
                 episode.title.to_ascii_lowercase(),

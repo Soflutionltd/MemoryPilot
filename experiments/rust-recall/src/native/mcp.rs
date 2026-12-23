@@ -88,9 +88,7 @@ fn call(store: &mut Store, cache: &mut Option<Models>, name: &str, args: &Value)
                 .filter(|s| !s.trim().is_empty() && s.len() <= 65536)
                 .ok_or("Invalid content")?;
             let vector = neural::quantize(
-                &models(cache)?
-                    .encoder
-                    .encode(&format!("Document: {text}"))?,
+                &models(cache)?.encoder.document(text)?,
             )?;
             store.write(previous, Some((text, &vector)), false)
         }

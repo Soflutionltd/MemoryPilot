@@ -478,7 +478,7 @@ impl Database {
 /// thing. Lower than the consolidation threshold on purpose: a changed
 /// value ("Honda Civic" → "Tesla Model 3") moves the vector more than a
 /// restatement does.
-const SUPERSEDE_COSINE: f32 = 0.86;
+const SUPERSEDE_COSINE: f32 = 0.89;
 /// Word-Jaccard band: enough shared words to be the same subject, not
 /// so many that the pair is one statement said twice.
 const SUPERSEDE_MIN_OVERLAP: f64 = 0.30;

@@ -18,9 +18,9 @@ dirs = "6"
 # Pinned: a newer release candidate is an API change.
 ort = { version = "=2.0.0-rc.13", default-features = false, features = ["ndarray", "std", "api-24", "download-binaries", "tls-native"] }
 hf-hub = { version = "0.5", default-features = false, features = ["ureq", "native-tls"] }
-# Lean tokenizers (src/tokenizer.rs): tiktoken's rank BPE for jina, a
-# hand-rolled merge BPE for the reranker. The `tokenizers` crate costs 205 MB
-# resident for the jina vocabulary alone; these give identical output for less.
+# Lean tokenizers (src/tokenizer.rs): tiktoken's rank BPE for the reader,
+# a hand-rolled merge BPE for the encoder and the reranker. The `tokenizers` crate costs 205 MB
+# resident for one vocabulary alone; these give identical output for less.
 tiktoken-rs = { version = "0.12", default-features = false }
 rustc-hash = "2"
 unicode-normalization = "0.1"

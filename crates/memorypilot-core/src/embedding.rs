@@ -1,26 +1,20 @@
-/// MemoryPilot v4.4 — Embedding Engine.
+/// MemoryPilot embedding engine.
 ///
-/// Default model: **jina-embeddings-v5-text-nano-retrieval** (768-dim,
-/// int8 ONNX, ~250 MB on disk, 100+ languages, 8k context, last-token
-/// pooling done *inside* the exported graph via its `sentence_embedding`
-/// output). It is the strongest sub-300M multilingual retrieval encoder
-/// available today and beats multilingual-e5-small by a wide margin on
-/// MMTEB — especially on French queries, which is where MemoryPilot's
-/// users live. Licence: CC-BY-NC-4.0 (non-commercial use only); the model
-/// is downloaded straight from Jina's Hugging Face repository at first
-/// run, MemoryPilot does not redistribute it.
+/// Default model: **MemoryPilot Embed 1** (768-dim, int8 ONNX, ~310 MB on
+/// disk, multilingual, pooling done *inside* the exported graph via its
+/// `sentence_embedding` output). Its files come from a release of this
+/// repository, each pinned by size and SHA-256, and may be used in a
+/// commercial product; origin and licence are in `THIRD_PARTY_NOTICES.md`.
 ///
-/// The jina model is driven by `ort` directly (not through fastembed):
-/// fastembed only knows CLS/mean pooling and loads "bring your own"
-/// graphs from memory, which would duplicate the 250 MB weights while
-/// the session hydrates. Talking to ONNX Runtime ourselves lets us load
-/// from file (external-data friendly), pick the pre-pooled output and
-/// cap the intra-op threads so the server stays a good citizen.
+/// The model is driven by `ort` directly, which loads the weights from
+/// file (memory-mapped, never copied through the heap), picks the
+/// pre-pooled output and caps the intra-op threads so the server stays a
+/// good citizen.
 ///
-/// Only the jina models are supported. `MEMORYPILOT_EMBED_MODEL=jina-q4`
-/// selects the 4-bit variant (~140 MB) for constrained machines; any
-/// other value falls back to the int8 default (a database built with an
-/// older model is re-embedded once, see `Database::sync_embedding_model`).
+/// `MEMORYPILOT_EMBED_MODEL=light` selects the 4-bit variant (~175 MB) for
+/// constrained machines; any other value falls back to the int8 default (a
+/// database built with another model is re-embedded once, see
+/// `Database::sync_embedding_model`).
 ///
 /// Stored embeddings are int8-quantized (4-byte scale + N i8 bytes,
 /// 4× smaller than f32). The on-disk blob length is `4 + dim`. The
@@ -29,7 +23,7 @@
 /// produced by one model are mathematically incompatible with queries
 /// produced by another, so the database records the active model label
 /// and re-embeds everything when it changes (see `Database::open_at`).
-use crate::model_pin::PinnedFile;
+use crate::model_mirror::MirroredFile;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
@@ -39,48 +33,53 @@ const LEGACY_SMALL_DIM: usize = 384;
 const LEGACY_SMALL_QUANTIZED_BLOB_LEN: usize = 4 + LEGACY_SMALL_DIM;
 const LEGACY_SMALL_F32_BLOB_LEN: usize = LEGACY_SMALL_DIM * 4;
 
-/// The embedding model, at the revision its files below were hashed at:
-/// a repository followed on its main branch can change under an
-/// installation. Moving to a later revision means new prints here.
-const JINA: crate::model_pin::PinnedRepo = crate::model_pin::PinnedRepo {
-    repo: "jinaai/jina-embeddings-v5-text-nano-retrieval",
-    revision: "ac5d898c8d382b17167c33e5c8af644a3519b47d",
+/// Release of the MemoryPilot repository that carries the model files.
+const MODEL_TAG: &str = "model-embed-v1";
+const TOKENIZER: MirroredFile = MirroredFile {
+    name: "tokenizer.json",
+    bytes: 32_170_510,
+    sha256: "4d777ef5bdc1aa36227abdfb77c3e49e7b9c892d16e1b6bda41c393504828be4",
+    upstream: None,
 };
-const JINA_TOKENIZER: PinnedFile = PinnedFile {
-    path: "tokenizer.json",
-    bytes: 17_210_235,
-    sha256: "98d4a1d32152d6cedf85b5e88f3b205106dca1fe72aaab34e0ac13c238421069",
-};
-const JINA_QUANTIZED: [PinnedFile; 2] = [
-    PinnedFile {
-        path: "onnx/model_quantized.onnx",
-        bytes: 131_365,
-        sha256: "ac93a7417c216e5076e37da2b3599f7ef16513934098a477680440c09f735a08",
+const INT8: [MirroredFile; 2] = [
+    MirroredFile {
+        name: "encoder.onnx",
+        bytes: 493_629,
+        sha256: "c4e4f96077a94083ad11323be8c300e4079625d65765bec134f5d5dcaf612540",
+        upstream: None,
     },
-    PinnedFile {
-        path: "onnx/model_quantized.onnx_data",
-        bytes: 247_006_208,
-        sha256: "ee7870eb143a7353be08b33f79992a51de3e32b41f684ccd82953a710c2f2f9c",
+    MirroredFile {
+        name: "encoder.onnx_data",
+        bytes: 313_724_928,
+        sha256: "278a7ff1248c3618e4bd11a607fc54f7bdc7778854230f3956d3f86bd9db4f3b",
+        upstream: None,
     },
 ];
-const JINA_Q4: [PinnedFile; 2] = [
-    PinnedFile {
-        path: "onnx/model_q4.onnx",
-        bytes: 129_099,
-        sha256: "a44811eb61f90bfcc24720c04e774ce9f5dc1d1539fe32a814aa40b16efbaa1f",
+const LIGHT: [MirroredFile; 2] = [
+    MirroredFile {
+        name: "encoder_light.onnx",
+        bytes: 497_180,
+        sha256: "bc272d99b2300ec6d13aaa03505bdef6de87360b14847d179afd0655db0da062",
+        upstream: None,
     },
-    PinnedFile {
-        path: "onnx/model_q4.onnx_data",
-        bytes: 137_824_256,
-        sha256: "6f63e71508c585ac8221f0d6a3c1afd3200ab2952cbd08421e10e9aa1f9e7c46",
+    MirroredFile {
+        name: "encoder_light.onnx_data",
+        bytes: 174_028_800,
+        sha256: "c3975f2d1ab7a1878ae31a7d7a9b7804a827aff3800b60dfceafce21cac3df49",
+        upstream: None,
     },
 ];
-const JINA_QUERY_PREFIX: &str = "Query: ";
-const JINA_DOCUMENT_PREFIX: &str = "Document: ";
+/// The model was trained with these instructions: they are part of its input.
+const QUERY_PREFIX: &str = "task: search result | query: ";
+const DOCUMENT_PREFIX: &str = "title: none | text: ";
+/// Inputs of the graph for what is not text, and the width of their rows:
+/// always given, always empty.
+const EMPTY_INPUTS: [&str; 3] = ["image_features", "video_features", "audio_features"];
+const EMPTY_INPUT_WIDTH: usize = 512;
 /// Memories are short (a few hundred tokens at most); capping the
 /// sequence keeps the attention buffers small and predictable instead of
 /// letting one 8k-token outlier balloon the arena.
-const JINA_MAX_TOKENS: usize = 512;
+const MAX_TOKENS: usize = 512;
 /// Padded tokens per ONNX run (batch × longest sequence). Texts are
 /// sorted by length and packed under this budget, so a run of short
 /// memories holds a handful of texts while a 512-token outlier goes
@@ -89,12 +88,12 @@ const JINA_MAX_TOKENS: usize = 512;
 /// activations at peak, 1024 → ~300 MB, 4096 → ~1.5 GB, for the *same*
 /// throughput — CPU inference gains nothing from wider batches, so the
 /// budget is kept small on purpose.
-const JINA_TOKEN_BUDGET: usize = 512;
+const TOKEN_BUDGET: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SelectedModel {
-    JinaV5Nano,
-    JinaV5NanoQ4,
+    Int8,
+    Light,
 }
 
 impl SelectedModel {
@@ -104,23 +103,31 @@ impl SelectedModel {
 
     /// The ONNX graph and its weights, an external `.onnx_data` sibling
     /// ONNX Runtime resolves relative to the graph path, then the tokenizer.
-    fn files(self) -> [PinnedFile; 3] {
+    fn files(self) -> [MirroredFile; 3] {
         let [graph, weights] = match self {
-            SelectedModel::JinaV5Nano => JINA_QUANTIZED,
-            SelectedModel::JinaV5NanoQ4 => JINA_Q4,
+            SelectedModel::Int8 => INT8,
+            SelectedModel::Light => LIGHT,
         };
-        [graph, weights, JINA_TOKENIZER]
+        [graph, weights, TOKENIZER]
+    }
+
+    fn is_cached(self) -> bool {
+        self.files().iter().all(|file| crate::model_pin::is_cached(MODEL_TAG, file))
     }
 
     /// The files of the model in the cache, checked against their prints
     /// (hashed once, see `model_pin`), downloaded on first use. Returns the
     /// graph and the tokenizer.
-    fn fetch(self, show_progress: bool) -> Result<(PathBuf, PathBuf), String> {
-        let cache = fastembed_cache_dir();
-        let [graph, weights, tokenizer] = self.files();
-        let graph_path = JINA.file(&cache, &graph, show_progress)?;
-        JINA.file(&cache, &weights, show_progress)?;
-        let tokenizer_path = JINA.file(&cache, &tokenizer, show_progress)?;
+    fn fetch(self) -> Result<(PathBuf, PathBuf), String> {
+        let files = self.files();
+        if !self.is_cached() {
+            let megabytes = files.iter().map(|file| file.bytes).sum::<u64>() / 1_000_000;
+            eprintln!("[MemoryPilot] Downloading the embedding model ({} MB, once)", megabytes);
+        }
+        let [graph, weights, tokenizer] = files;
+        let graph_path = crate::model_pin::checked_file(MODEL_TAG, &graph)?;
+        crate::model_pin::checked_file(MODEL_TAG, &weights)?;
+        let tokenizer_path = crate::model_pin::checked_file(MODEL_TAG, &tokenizer)?;
         Ok((graph_path, tokenizer_path))
     }
 
@@ -130,8 +137,8 @@ impl SelectedModel {
     /// changing it for an existing variant triggers a full re-embed.
     fn label(self) -> &'static str {
         match self {
-            SelectedModel::JinaV5Nano => "jina-embeddings-v5-text-nano-retrieval int8, 768-dim",
-            SelectedModel::JinaV5NanoQ4 => "jina-embeddings-v5-text-nano-retrieval q4, 768-dim",
+            SelectedModel::Int8 => "memorypilot-embed-1 int8, 768-dim",
+            SelectedModel::Light => "memorypilot-embed-1 light, 768-dim",
         }
     }
 }
@@ -144,24 +151,22 @@ fn selected_model() -> SelectedModel {
             .map(|value| value.trim().to_ascii_lowercase())
             .filter(|value| !value.is_empty());
         match requested.as_deref() {
-            Some("jina-q4") | Some("jina-nano-q4") | Some("light") | Some("lite") => {
-                SelectedModel::JinaV5NanoQ4
-            }
-            None | Some("jina") | Some("jina-nano") | Some("jina-v5") | Some("default") => SelectedModel::JinaV5Nano,
+            Some("light") | Some("lite") => SelectedModel::Light,
+            None | Some("default") => SelectedModel::Int8,
             Some(other) => {
                 eprintln!(
-                    "[MemoryPilot] MEMORYPILOT_EMBED_MODEL={} is no longer supported: only the jina models are. Using jina-embeddings-v5-text-nano-retrieval int8.",
-                    other
+                    "[MemoryPilot] MEMORYPILOT_EMBED_MODEL={} is not a supported model (default or light). Using {}.",
+                    other,
+                    SelectedModel::Int8.label()
                 );
-                SelectedModel::JinaV5Nano
+                SelectedModel::Int8
             }
         }
     })
 }
 
-/// Active model label, e.g. "jina-embeddings-v5-text-nano-retrieval
-/// int8, 768-dim". Used by logs, the HTTP info endpoint and as the
-/// on-disk embedding fingerprint.
+/// Active model label, e.g. "memorypilot-embed-1 int8, 768-dim". Used by
+/// logs, the HTTP info endpoint and as the on-disk embedding fingerprint.
 pub fn model_label() -> &'static str {
     selected_model().label()
 }
@@ -216,11 +221,11 @@ pub(crate) fn hf_file(repo: &str, file: &str, show_progress: bool) -> Result<Pat
         .map_err(|error| format!("download {}/{}: {}", repo, file, error))
 }
 
-// ─── ONNX Runtime engine (jina) ─────────────────────
+// ─── ONNX Runtime engine ────────────────────────────
 
 struct OrtEmbedder {
     session: ort::session::Session,
-    tokenizer: crate::tokenizer::ByteLevelBpe,
+    tokenizer: crate::tokenizer::SentencePieceBpe,
     run_options: ort::session::RunOptions,
     dim: usize,
 }
@@ -234,7 +239,7 @@ impl OrtEmbedder {
         match Self::load_from_cache(model) {
             Ok(loaded) => Ok(loaded),
             Err(error) => {
-                let removed = JINA.repair(&fastembed_cache_dir(), &model.files());
+                let removed = crate::model_pin::repair(MODEL_TAG, &model.files());
                 if removed == 0 {
                     return Err(error);
                 }
@@ -248,9 +253,9 @@ impl OrtEmbedder {
     }
 
     fn load_from_cache(model: SelectedModel) -> Result<Self, String> {
-        let (graph_path, tokenizer_path) = model.fetch(true)?;
+        let (graph_path, tokenizer_path) = model.fetch()?;
         let (session, tokenizer) = crate::model_session::load(&graph_path, intra_threads(), || {
-            crate::tokenizer::ByteLevelBpe::from_file(&tokenizer_path)
+            crate::tokenizer::SentencePieceBpe::from_file(&tokenizer_path)
                 .map_err(|error| format!("tokenizer load: {}", error))
         })?;
 
@@ -277,7 +282,7 @@ impl OrtEmbedder {
     fn embed(&mut self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
         let encodings: Vec<Vec<u32>> = texts
             .iter()
-            .map(|text| self.tokenizer.encode(text, JINA_MAX_TOKENS))
+            .map(|text| self.tokenizer.encode_text(text, MAX_TOKENS))
             .collect();
 
         let mut order: Vec<usize> = (0..encodings.len()).collect();
@@ -289,7 +294,7 @@ impl OrtEmbedder {
             // The first item of a pack is the longest, so it fixes the
             // padded width for the whole pack.
             let width = encodings[order[start]].len().max(1);
-            let rows = (JINA_TOKEN_BUDGET / width).max(1);
+            let rows = (TOKEN_BUDGET / width).max(1);
             let end = (start + rows).min(order.len());
             let pack = &order[start..end];
             let vectors = self.run_pack(&encodings, pack, width)?;
@@ -324,16 +329,17 @@ impl OrtEmbedder {
             .map_err(|error| format!("input_ids tensor: {}", error))?;
         let mask = ort::value::Tensor::from_array((shape, mask))
             .map_err(|error| format!("attention_mask tensor: {}", error))?;
+        let mut inputs = ort::inputs!["input_ids" => ids, "attention_mask" => mask];
+        for name in EMPTY_INPUTS {
+            let empty = ort::value::Tensor::<f32>::new(&ort::memory::Allocator::default(), [0usize, EMPTY_INPUT_WIDTH])
+                .map_err(|error| format!("{} tensor: {}", name, error))?;
+            inputs.push((name.into(), empty.into()));
+        }
         let outputs = self
             .session
-            .run_with_options(
-                ort::inputs!["input_ids" => ids, "attention_mask" => mask],
-                &self.run_options,
-            )
+            .run_with_options(inputs, &self.run_options)
             .map_err(|error| format!("ort run: {}", error))?;
-        // `sentence_embedding` is the graph's own last-token pooling,
-        // already L2-normalised (verified against a manual gather on
-        // `last_hidden_state`: max abs diff 1.5e-8).
+        // `sentence_embedding` is the graph's own pooling, L2-normalised.
         let (out_shape, data) = outputs["sentence_embedding"]
             .try_extract_tensor::<f32>()
             .map_err(|error| format!("sentence_embedding extract: {}", error))?;
@@ -394,7 +400,7 @@ impl Engine {
 /// builds them on first use and drops them again after
 /// `MEMORYPILOT_MODEL_IDLE_SECS` without a caller (see `crate::pool`).
 ///
-/// Default pool size is **1**: one jina session is ~250 MB resident and
+/// Default pool size is **1**: one session is ~310 MB resident and
 /// embedding is a short burst, so a second session buys throughput only
 /// under heavy concurrent writes — users who want that opt in (capped
 /// at 8 to keep memory predictable). 
@@ -530,7 +536,7 @@ pub fn release_freed_memory() {
     }
 }
 
-/// Text actually fed to the encoder. The jina retrieval model is
+/// Text actually fed to the encoder. The model is
 /// asymmetric: queries and documents carry different prefixes, and
 /// skipping them costs several points of recall.
 fn with_prefix(text: &str, prefix: &str) -> String {
@@ -589,27 +595,32 @@ fn embed_one(text: &str, prefix: &str) -> Result<Vec<f32>, String> {
 /// with, never for stored content. `Err` when the model is unavailable:
 /// the caller searches by words, it does not stop.
 pub fn embed_query(text: &str) -> Result<Vec<f32>, String> {
-    embed_one(text, JINA_QUERY_PREFIX)
+    embed_one(text, QUERY_PREFIX)
 }
 
 /// Embed one stored memory (document side). `Err` when the model is
 /// unavailable: the memory is kept without a vector and embedded later.
 pub fn embed_text(text: &str) -> Result<Vec<f32>, String> {
-    embed_one(text, JINA_DOCUMENT_PREFIX)
+    embed_one(text, DOCUMENT_PREFIX)
 }
 
 /// Whether the files of the active model are in the cache: loading it then
 /// needs no network and takes under a second.
 pub fn is_cached() -> bool {
-    let cache = fastembed_cache_dir();
-    selected_model().files().iter().all(|file| JINA.is_cached(&cache, file))
+    selected_model().is_cached()
 }
 
 /// Downloads the active model's files into the cache (Docker image, first
 /// boot, a command that needs the model whatever the wait). Does not run
 /// inference.
 pub fn prefetch() -> Result<(), String> {
-    selected_model().fetch(true).map(|_| ())
+    selected_model().fetch().map(|_| ())
+}
+
+/// The vocabulary of the model, for the tokenizer tests.
+#[cfg(test)]
+pub(crate) fn tokenizer_file() -> Result<PathBuf, String> {
+    crate::model_pin::checked_file(MODEL_TAG, &TOKENIZER)
 }
 
 /// Embed a batch of stored memories (document side).
@@ -617,7 +628,7 @@ pub fn embed_batch(texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
     embed_prefixed(
         texts
             .iter()
-            .map(|text| with_prefix(text, JINA_DOCUMENT_PREFIX))
+            .map(|text| with_prefix(text, DOCUMENT_PREFIX))
             .collect(),
     )
 }
@@ -625,6 +636,18 @@ pub fn embed_batch(texts: &[&str]) -> Result<Vec<Vec<f32>>, String> {
 // ─── Shared Utilities ──────────────────────────────
 
 include!("dot.rs");
+
+/// Similarity of a query and a stored text on a 0 to 1 scale where 0 is
+/// unrelated. The encoder packs its query cosines in a narrow band: on the
+/// `dev` decision set, half of the off-topic questions sit above 0.61 and
+/// half of the answerable ones below 0.75. This spreads the band, so that a
+/// floor or a weighted sum reads a similarity and not a constant. Ranking
+/// does not need it: the order is the same.
+pub fn query_similarity(cosine: f32) -> f32 {
+    const UNRELATED: f32 = 0.507;
+    const SPREAD: f32 = 2.1;
+    ((cosine - UNRELATED) * SPREAD).clamp(0.0, 1.0)
+}
 
 pub fn rrf_score(bm25_rank: usize, vector_rank: usize) -> f64 {
     let k = 40.0;

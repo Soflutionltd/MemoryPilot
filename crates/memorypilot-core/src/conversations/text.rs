@@ -159,7 +159,7 @@ pub fn edit_distance_within(a: &str, b: &str, max: usize) -> Option<usize> {
 }
 
 /// Edits tolerated for a query term: speech-to-text slips on proper
-/// nouns ("Gina" for "Jina") are one edit; short words get none, or
+/// nouns ("Rodis" for "Redis") are one edit; short words get none, or
 /// every 3-letter word would match a dozen others.
 pub fn allowed_edits(term: &str) -> usize {
     match term.chars().count() {

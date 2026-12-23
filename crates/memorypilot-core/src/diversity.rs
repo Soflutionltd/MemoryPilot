@@ -9,7 +9,7 @@
 //! MMR re-orders the pool greedily: each step picks the candidate that
 //! maximises `λ·relevance − (1−λ)·max_similarity_to_already_picked`.
 //! Similarity is the cosine between stored vectors, re-scaled so that
-//! anything under the redundancy floor (default 0.55) counts as zero: two memories on
+//! anything under the redundancy floor (default 0.77) counts as zero: two memories on
 //! different topics must not pay a penalty for merely sharing a domain.
 //! Relevance is min-max normalised inside the pool so λ means the same
 //! thing whatever the ranker's dynamic range is.
@@ -29,7 +29,7 @@ fn redundancy_floor() -> f32 {
     std::env::var("MEMORYPILOT_MMR_FLOOR")
         .ok()
         .and_then(|raw| raw.trim().parse::<f32>().ok())
-        .unwrap_or(0.55)
+        .unwrap_or(0.77)
         .clamp(0.0, 0.99)
 }
 

@@ -1067,7 +1067,7 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
     let doubtful = || match (query_emb.as_deref(), head.as_ref()) {
         (Some(query_emb), Some(head)) => {
             let cosine = store.batch_memory_vectors(&[head]).get(head)
-                .map_or(0.0, |vector| crate::embedding::cosine_similarity(query_emb, vector));
+                .map_or(0.0, |vector| crate::embedding::query_similarity(crate::embedding::cosine_similarity(query_emb, vector)));
             cosine < SearchConfidence::abstain_cosine()
         }
         _ => false,
@@ -1123,7 +1123,7 @@ fn search_scoped<S: MemoryStore + RecallStore + ?Sized>(
         results = final_order(query, results, &finalist_vectors, limit, wide);
         retain_passage(&mut results, passage, limit);
     }
-    let cosine_to_query = |vector: &Vec<f32>| query_emb.as_deref().map(|query_emb| crate::embedding::cosine_similarity(query_emb, vector));
+    let cosine_to_query = |vector: &Vec<f32>| query_emb.as_deref().map(|query_emb| crate::embedding::query_similarity(crate::embedding::cosine_similarity(query_emb, vector)));
     let finalist_cosines: Vec<f32> = results
         .iter()
         .filter_map(|result| finalist_vectors.get(&result.memory.id))

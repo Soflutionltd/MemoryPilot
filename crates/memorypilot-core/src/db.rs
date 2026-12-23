@@ -316,6 +316,7 @@ impl Refusal {
 /// so rather than present the least-bad candidate.
 #[derive(Debug, Clone, Serialize, Default)]
 pub struct SearchConfidence {
+    /// Query·top-1 similarity, on the scale of `embedding::query_similarity`.
     pub top_cosine: f32,
     /// How far the top-1 cosine stands above the mean of the other
     /// finalists: a flat profile means nothing really matched.
@@ -335,16 +336,15 @@ pub struct SearchConfidence {
 }
 
 impl SearchConfidence {
-    /// `MEMORYPILOT_ABSTAIN_COSINE` — below this query·top-1 cosine the
-    /// search abstains unless the cross-encoder vouches for the hit.
+    /// `MEMORYPILOT_ABSTAIN_COSINE` — below this query·top-1 similarity (see
+    /// `embedding::query_similarity`) the search abstains unless the
+    /// cross-encoder vouches for the hit.
     ///
-    /// Calibrated on LongMemEval-S (100 answerable + 7 abstention): the
-    /// answerable top-1 cosine sits at p10 = 0.42, p50 = 0.54, and the
-    /// abstention questions — built from the *same user's* other sessions —
-    /// overlap it almost entirely (p50 = 0.46). No cheap signal separates
-    /// them, so the hard `abstain` is deliberately conservative (0.35 loses
-    /// 4 % of answerable questions) and is meant for genuinely off-topic
-    /// queries; `level` carries the graded signal for everything else.
+    /// Calibrated on the `dev` decision set: it refuses most off-topic
+    /// questions and few answerable ones. Questions close to a stored story
+    /// but without an answer overlap the answerable ones almost entirely; no
+    /// cheap signal separates them, so the hard `abstain` is deliberately
+    /// conservative and `level` carries the graded signal for the rest.
     pub fn abstain_cosine() -> f32 {
         std::env::var("MEMORYPILOT_ABSTAIN_COSINE")
             .ok()

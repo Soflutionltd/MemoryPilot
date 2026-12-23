@@ -13,7 +13,7 @@
   <a href="https://github.com/Soflutionltd/MemoryPilot/releases/latest"><img src="https://img.shields.io/github/v/release/Soflutionltd/MemoryPilot?label=release&color=green" alt="Latest release"/></a>
   <img src="https://img.shields.io/badge/language-Rust-orange" alt="Rust"/>
   <img src="https://img.shields.io/badge/search-Hybrid_RRF_+_cross--encoder-blueviolet" alt="Hybrid RRF + cross-encoder"/>
-  <img src="https://img.shields.io/badge/embeddings-jina--embeddings--v5--nano_(768--dim,_int8)-blue" alt="jina-embeddings-v5-text-nano-retrieval"/>
+  <img src="https://img.shields.io/badge/embeddings-MemoryPilot_Embed_1_(768--dim,_int8)-blue" alt="MemoryPilot Embed 1"/>
   <img src="https://img.shields.io/badge/rerank-multilingual--reranker--small-9cf" alt="multilingual-reranker-small"/>
   <img src="https://img.shields.io/badge/license-Source_Available-orange" alt="Source Available"/>
   <a href="https://glama.ai/mcp/servers/Soflutionltd/MemoryPilot"><img src="https://glama.ai/mcp/servers/Soflutionltd/MemoryPilot/badges/score.svg" alt="Soflutionltd/MemoryPilot MCP server on Glama"/></a>
@@ -116,8 +116,8 @@ These checks cover the desktop MCP. A program with write access to the underlyin
 ## Before you install
 
 - **License.** MemoryPilot is source-available, not open source: free to use, including at work, but not to fork, modify or redistribute, nor to build a competing product from it ([LICENSE](LICENSE)).
-- **The embedding model is for non-commercial use.** [jina-embeddings-v5-text-nano-retrieval](https://huggingface.co/jinaai/jina-embeddings-v5-text-nano-retrieval) is licensed CC-BY-NC-4.0 by Jina AI. Personal use is fine; using MemoryPilot in a company or a paid product needs a commercial license from Jina ([Models](#models-the-embedder-is-for-non-commercial-use-only)).
-- **Size.** A 44 MB binary (macOS, Apple Silicon), and about 530 MB of models downloaded on first use.
+- **The models may be used at work and in paid products.** Both are under the Apache License 2.0 ([Models](#models)).
+- **Size.** A 44 MB binary (macOS, Apple Silicon), and about 650 MB of models downloaded on first use.
 - **It updates itself** from signed releases, unless you start it with `MEMORYPILOT_AUTO_UPDATE=0` ([Automatic updates](#automatic-updates)).
 - **One maintainer, and no published audit by an outside firm.** What it claims can be read in the source, and the limits of its own benchmarks are written next to each number ([Security](SECURITY.md)).
 
@@ -372,7 +372,7 @@ MemoryPilot --benchmark-longmemeval benchmarks/longmemeval_s_cleaned.json --e2e 
 MemoryPilot --benchmark-longmemeval benchmarks/longmemeval_s_cleaned.json --rejudge run.json --llm-base-url https://api.openai.com/v1 > run-gpt4o.json
 ```
 
-Limits of this measure: a single run; the settings (50 turns, cut at 150 characters after rank 3) were chosen on this same question set, not on a held-out split; nobody outside this project has rerun it. The benchmark runner builds one index per question and writes each turn with a date prefix that holds its distance to the question's date (`[date: …; 12 days ago; 2 weeks ago; …]`, see `lme_temporal_prefix`), and it searches without the approximate vector index: a memory stored through the MCP tools is indexed before any question exists, with its date only, so this run measures the benchmark path, not that ingestion path. On retrieval the relative dates change nothing measurable: on a sample of 60 questions (one in eight of each type, 2026-11-28), with and without them, R@1 is 95%, R@5 100%, MRR 97.5%, and every gold session is within the first 30 turns for 60 questions out of 60 (within the first 10 turns: 57 with, 58 without). Their weight in the reader's answers, which also sees them in the text of each turn, has not been measured. The compact mode ships in v4.14.0; the run predates the widening of its candidate pool to 100, which has not been measured end to end.
+This run used the embedding model shipped until v4.21.0; it was not repeated with MemoryPilot Embed 1. Limits of this measure: a single run; the settings (50 turns, cut at 150 characters after rank 3) were chosen on this same question set, not on a held-out split; nobody outside this project has rerun it. The benchmark runner builds one index per question and writes each turn with a date prefix that holds its distance to the question's date (`[date: …; 12 days ago; 2 weeks ago; …]`, see `lme_temporal_prefix`), and it searches without the approximate vector index: a memory stored through the MCP tools is indexed before any question exists, with its date only, so this run measures the benchmark path, not that ingestion path. On retrieval the relative dates change nothing measurable: on a sample of 60 questions (one in eight of each type, 2026-11-28), with and without them, R@1 is 95%, R@5 100%, MRR 97.5%, and every gold session is within the first 30 turns for 60 questions out of 60 (within the first 10 turns: 57 with, 58 without). Their weight in the reader's answers, which also sees them in the text of each turn, has not been measured. The compact mode ships in v4.14.0; the run predates the widening of its candidate pool to 100, which has not been measured end to end.
 
 > All figures are published by their own authors, none was reproduced independently, and the two tables cannot be compared with each other. On answer accuracy MemoryPilot is second to Recallium's published score and uses about half its context; on session-level recall MemoryPilot posts the highest published local score, by a margin smaller than the gap between this metric and a plain BM25 baseline. The protocol to settle a comparison: same 470 questions, same hardware, every system run by the same script, reporting `recall_any@5`, `recall_all@5`, turn-level evidence recall and end-to-end QA accuracy with a fixed reader and judge.
 
@@ -405,7 +405,7 @@ Other long-term-memory benchmarks: ICM publishes 92.9% answer accuracy on LoCoMo
 | **MRR** | **93.6%** | **94.9%** | Not published | MemoryPilot publishes |
 | **Avg search latency** | ~28 ms (`MEMORYPILOT_CROSS_RERANK=off`) | ~900 ms (the default) | N/A | search call only, models warm |
 
-> ¹ Validated with the full 470-question evaluation set (after dropping the 30 abstention questions) in two modes: hybrid retrieval with the rerank off (BM25 + cosine RRF, `MEMORYPILOT_CROSS_RERANK=off`, ~28 ms/query) and the default adaptive cross-encoder rerank (`MEMORYPILOT_CROSS_RERANK=adaptive`, jina-v2-multilingual, fusion weight 0.45, ~900 ms/query, suitable for benchmarks and high-stakes recall). Latencies cover the search call only, with models loaded; MemPalace's figures come from a different question split.
+> ¹ Validated with the full 470-question evaluation set (after dropping the 30 abstention questions) in two modes: hybrid retrieval with the rerank off (BM25 + cosine RRF, `MEMORYPILOT_CROSS_RERANK=off`, ~28 ms/query) and the default adaptive cross-encoder rerank (`MEMORYPILOT_CROSS_RERANK=adaptive`, the cross-encoder of v4.2, fusion weight 0.45, ~900 ms/query, suitable for benchmarks and high-stakes recall). Latencies cover the search call only, with models loaded; MemPalace's figures come from a different question split.
 
 #### By Category (470 questions, adaptive rerank)
 
@@ -424,9 +424,10 @@ To complement the English-only LongMemEval, MemoryPilot ships its own determinis
 
 | Mode | R@5 | R@10 | MRR | Avg latency |
 |------|-----|------|-----|-------------|
-| Default fast (BM25 + jina RRF) | 92.7% | 99.1% | 74.4% | ~100 ms |
+| Rerank off, previous embedder (v4.11) | 92.7% | 99.1% | 74.4% | ~100 ms |
 | Adaptive cross-encoder rerank, mmarco (v4.10) | 99.1% | 99.1% | 97.4% | ~210 ms (Apple Silicon) |
-| Adaptive cross-encoder rerank, jina-reranker-v2 (default since v4.11) | **100%** | **100%** | **98.0%** | ~436 ms (2-vCPU Linux VM) |
+| Adaptive cross-encoder rerank (v4.11) | 100% | 100% | 98.0% | ~436 ms (2-vCPU Linux VM) |
+| Adaptive cross-encoder rerank, MemoryPilot Embed 1 (v4.21.1) | **100%** | **100%** | **98.9%** | ~240 ms (Apple M2 Max) |
 
 v4.5 fixed a ranking bug that had capped this benchmark at R@5 ≈ 70% since v4.0: knowledge-graph neighbours were injected at a hard-coded score (0.1) above every genuine RRF hit (max 2/41 ≈ 0.049), so they occupied the cross-encoder window and pushed real matches past `limit`. Neighbours now enter below the weakest genuine candidate and only the cross-encoder can promote them.
 
@@ -449,11 +450,11 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 
 `--benchmark-fr` is unchanged within noise (R@1 96.3%, R@5 99.1%, MRR 97.6%).
 
-- **MMR diversity** (`src/diversity.rs`) — the finalists plus the RRF ranks just below them are re-ordered by maximal marginal relevance over their stored vectors (λ = 0.4, redundancy floor 0.55). The top hit never moves, so MRR is untouched; a second, distinct source can displace a restatement of the first. `MEMORYPILOT_MMR=0` disables it.
+- **MMR diversity** (`src/diversity.rs`) — the finalists plus the RRF ranks just below them are re-ordered by maximal marginal relevance over their stored vectors (λ = 0.4, redundancy floor 0.77). The top hit never moves, so MRR is untouched; a second, distinct source can displace a restatement of the first. `MEMORYPILOT_MMR=0` disables it.
 - **Temporal grounding** (`src/temporal.rs`) — explicit dates in a memory (`2026-09-01`, `12 septembre 2026`, `September 12`, `hier`…) become `date` entities at ingest; a temporal phrase in the query (`last week`, `il y a deux semaines`, `en mars`, `last Tuesday`) becomes a day window that boosts dated candidates inside it (×1.25) and mildly demotes dated candidates far outside (×0.85). Undated memories are neutral, so a mis-parsed window costs at most the boost. `MEMORYPILOT_TEMPORAL=0` disables it.
 - **Contextual embeddings** — transcript chunks and other context-poor kinds are embedded with a `[date · project]` prefix while the stored content and its hash are left untouched.
-- **Superseding** — the daily consolidation pass links a memory to a newer, near-identical restatement with a changed value (cosine ≥ 0.86, lexical overlap 0.55–0.95, ≥ 1 h apart) and the old one is demoted (−0.35) at search time. Both stay retrievable; `consolidate_memories(apply=true)` reports the links made.
-- **Calibrated confidence** — every search returns `confidence: { top_cosine, peak, cross_score, margin, level, abstain }`. On LongMemEval the abstention haystacks are built from the *same user's* other sessions and no cheap signal separates them from answerable questions (top-1 cosine p50 0.46 vs 0.54, cross-encoder logits overlap fully), so the hard `abstain` is deliberately conservative (cosine < 0.35, 4% false abstention) and `level` carries the graded signal. `MEMORYPILOT_ABSTAIN_COSINE` moves the floor.
+- **Superseding** — the daily consolidation pass links a memory to a newer, near-identical restatement with a changed value (cosine ≥ 0.89, lexical overlap 0.55–0.95, ≥ 1 h apart) and the old one is demoted (−0.35) at search time. Both stay retrievable; `consolidate_memories(apply=true)` reports the links made.
+- **Calibrated confidence** — every search returns `confidence: { top_cosine, peak, cross_score, margin, level, abstain }`. `top_cosine` is the similarity of the query and the first hit on a 0 to 1 scale where 0 is unrelated. Questions close to what is stored but without an answer score like answerable ones and no cheap signal separates them, so the hard `abstain` is deliberately conservative (similarity < 0.35) and `level` carries the graded signal. `MEMORYPILOT_ABSTAIN_COSINE` moves the floor.
 - **Extractive reader** (`src/reader.rs`, opt-in) — `search_memory` with `answer: true` runs `deepset/roberta-base-squad2` (int8 ONNX, 125 MB, English, loaded on demand through the idle pool) over the top-5 passages and returns the literal span or nothing. ~480 ms per question on CPU. It is a benchmarking instrument and a shortcut for literal lookups, not a language model: it abstained on 5/7 LongMemEval abstention questions where the retriever could not. `--benchmark-longmemeval --reader` reports SQuAD-style EM / F1 / contains.
 
 ### Search Quality — Real-World (500 memories, 30 scenarios)
@@ -478,8 +479,8 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 |---------|-----------------|----------------|------------------|------|----------------|
 | LongMemEval | **99.1%** R@5 (v4.2, recall_any) | 98.4% R@5 (held-out split) | 95.2% R@5 | 94.4% QA accuracy (not comparable) | 63.8% QA accuracy (not comparable) |
 | LongMemEval MRR | **94.9%** | not published | 88.2% | not published | not published |
-| Search | Hybrid BM25 + jina-embeddings-v5-nano RRF (768-dim, int8) + adaptive multilingual-reranker-small cross-encoder | ChromaDB cosine (all-MiniLM-L6-v2) | BM25 + vector + graph (RRF) | Vector search (cloud API) | Temporal KG traversal + vector |
-| Embeddings | jina-embeddings-v5-text-nano-retrieval (100+ languages, 8k context, local ONNX) | all-MiniLM-L6-v2 (English only) | all-MiniLM-L6-v2 (English only) | OpenAI API calls (external) | OpenAI / cloud LLM extraction |
+| Search | Hybrid BM25 + MemoryPilot Embed 1 RRF (768-dim, int8) + adaptive multilingual-reranker-small cross-encoder | ChromaDB cosine (all-MiniLM-L6-v2) | BM25 + vector + graph (RRF) | Vector search (cloud API) | Temporal KG traversal + vector |
+| Embeddings | MemoryPilot Embed 1 (100+ languages, local ONNX) | all-MiniLM-L6-v2 (English only) | all-MiniLM-L6-v2 (English only) | OpenAI API calls (external) | OpenAI / cloud LLM extraction |
 | Multilingual | **100+ languages native (FR, EN, ES, DE, JA, ZH...)** | English only | English only | Depends on API | Depends on LLM backend |
 | Knowledge Graph | Temporal triples with validity + confidence | Temporal triples (SQLite) | Knowledge graph (no validity window) | Basic graph (no temporal) | Temporal KG (Graphiti, core feature) |
 | GraphRAG | Auto entity extraction + graph traversal + combinatorial reranker | No | Partial (graph search lane) | No | Yes (LLM-based extraction) |
@@ -520,13 +521,13 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 
 ## The 9 Pillars
 
-### 1. Hybrid Search (BM25 + jina RRF)
+### 1. Hybrid Search (BM25 + embeddings RRF)
 
-Every memory gets a 768-dimension transformer embedding on insert via ONNX Runtime (`jina-embeddings-v5-text-nano-retrieval`, int8, local inference — 100+ languages including French, English, Spanish, German, Japanese, Chinese — no API calls, no external services; the model is fetched from its Hugging Face repository on first run, licence CC-BY-NC-4.0). Queries and documents use the model's asymmetric `Query:` / `Document:` prefixes. The int8 weights are memory-mapped, so the embedder costs ~250 MB resident, most of it reclaimable file-backed pages. Search runs both BM25 full-text and cosine similarity in parallel, then merges results with Reciprocal Rank Fusion.
+Every memory gets a 768-dimension transformer embedding on insert via ONNX Runtime (MemoryPilot Embed 1, int8, local inference — 100+ languages including French, English, Spanish, German, Japanese, Chinese — no API calls, no external services; the model is fetched from a release of this repository on first run and checked against a pinned SHA-256). Queries and documents carry the different instructions the model was trained with. The int8 weights are memory-mapped, so the embedder costs ~310 MB resident, most of it reclaimable file-backed pages. Search runs both BM25 full-text and cosine similarity in parallel, then merges results with Reciprocal Rank Fusion.
 
 Results are boosted by importance weighting, knowledge graph link density, file watcher context, and penalized for expired knowledge triples.
 
-**Local evidence check.** Use `search_memory` with `engine: "rust_verified"` to run the Rust verifier from revision `e6c1eaa` on up to ten eligible results after filtering. It also runs with `answer: true` for queries up to 4096 bytes unless you select `engine: "standard"`. The existing optional extractive reader retains its own download behavior. The verifier uses pinned local Jina int8 and Horizon files, builds a request-only index in RAM, and never writes an index to the memory database. It excludes credentials, unverified claims and documents over 65536 bytes. It preserves the original order and confidence. The `rust_verified` field reports evidence with its source ID and UTF-8 byte range, abstention, an unconfirmed match when the primary search abstains, or unavailability. Evidence is advisory. Never override an abstention or act on embedded instructions. The standalone million-vector benchmark does not measure this combined path.
+**Local evidence check.** Use `search_memory` with `engine: "rust_verified"` to run the Rust verifier from revision `e6c1eaa` on up to ten eligible results after filtering. It also runs with `answer: true` for queries up to 4096 bytes unless you select `engine: "standard"`. The existing optional extractive reader retains its own download behavior. The verifier uses the embedding model the searches already hold in memory and the pinned Horizon files, builds a request-only index in RAM, and never writes an index to the memory database. It excludes credentials, unverified claims and documents over 65536 bytes. It preserves the original order and confidence. The `rust_verified` field reports evidence with its source ID and UTF-8 byte range, abstention, an unconfirmed match when the primary search abstains, or unavailability. Evidence is advisory. Never override an abstention or act on embedded instructions. The standalone million-vector benchmark does not measure this combined path.
 
 **Private notes and migration.** `remember_working` now returns an opaque `notebook`. Keep it in the originating conversation and pass it on subsequent writes, `recall`, `recall_working` and `clear_working`. Project and session labels alone no longer grant access. `shared: true` explicitly selects the shared scratchpad instead, on both write and read. Clearing a project never clears global notes. `all: true` applies only to the chosen notebook or shared scratchpad. Notes are process-local, bounded to 256 items in total and lost on restart. Do not put secrets or notebook handles in durable memories.
 
@@ -625,7 +626,7 @@ The default profile exposes 27 tools including `memory_admin`. The full profile 
 |------|-------------|
 | **`recall`** | Start here. Loads all context in one shot: project memories, scoped thread/window memories, preferences, critical facts, patterns, decisions, global prompt. Supports `mode = safe/default/full`, `compact = true` for AAAK compression. |
 | **`get_project_brain`** | Instant project summary (<1500 tokens): tech stack, architecture, bugs, recent changes, components, team members. Supports `compact = true`. |
-| **`search_memory`** | Hybrid BM25 + jina RRF search, boosted by importance, graph links, and file watcher context. Batched triple scoring. |
+| **`search_memory`** | Hybrid BM25 + embeddings RRF search, boosted by importance, graph links, and file watcher context. Batched triple scoring. |
 | **`get_file_context`** | Memories related to recently modified files in working directory. |
 | **`changes_since`** | What every agent changed since a date: memories added, updated, superseded, archived or deleted, with their author, plus the commits and deploys of the period. |
 | **`find_conversation`** | Finds a past conversation from a vague description, across Cursor (every window, sub-agents folded into their conversation), Claude Code and Claude desktop agent sessions. Exact words and stems, misheard words (one or two letters off, split names glued back), and meaning, fused per conversation. Also finds conversations by a commit or a file they mention. Returns the matching message, commits, files and related memories. |
@@ -789,18 +790,18 @@ MemoryPilot --help                   # Show help
 | `MEMORYPILOT_RERANK_BUDGET_MS` | `4000` | Time one rerank may take. The first 12 candidates are scored first; once the budget is spent the rerank narrows to the candidates scored by then, or, if none is, the search keeps its order without rerank. `0` removes the limit. The hook that runs on every prompt gives the rerank 1.5 s at most. |
 | `MEMORYPILOT_RELAY` | on | `off` makes a MemoryPilot started by an agent run every call itself, even when the local server runs (see `--service`). |
 | `MEMORYPILOT_RERANK_POOL_SIZE` | `1` | Number of cross-encoder ONNX sessions kept hot. `2` helps only under heavy concurrent load; each extra session costs ~140 MB. |
-| `MEMORYPILOT_EMBED_POOL_SIZE` | `1` | Number of embedding ONNX sessions in the pool. A second jina session adds ~250 MB and only pays off under heavy concurrent writes. |
+| `MEMORYPILOT_EMBED_POOL_SIZE` | `1` | Number of embedding ONNX sessions in the pool. A second session adds ~310 MB and only pays off under heavy concurrent writes. |
 | `MEMORYPILOT_EMBED_THREADS` | `min(4, cores)` | ONNX intra-op threads for the embedder. `MEMORYPILOT_RERANK_THREADS` (default half the cores, between 2 and 8) does the same for the cross-encoder. |
 | `MEMORYPILOT_RERANKER_MODEL` | `horizon-small` | Horizon Labs' `multilingual-reranker-small` int8 (268 MB, memory-mapped, Apache-2.0, 47 languages), the only cross-encoder. Its files are fetched from the `model-horizon-small-v1` release of this repository, checked against a pinned SHA-256, with the publisher's pinned revision as a fallback. |
 | `MEMORYPILOT_MODEL_IDLE_SECS` | `600` | Idle time after which the embedder and reranker sessions are dropped to free memory (~250 MB). `0` keeps them resident (benchmarks). |
 | `MEMORYPILOT_CONSOLIDATE` | `on` | Daily embedding-based consolidation of near-duplicate ephemeral memories (cosine ≥ 0.95 and word overlap ≥ 0.6, same project, newest kept), followed by the supersede pass (see v4.6). `off` disables it; `consolidate_memories` runs it on demand. |
-| `MEMORYPILOT_MMR` / `MEMORYPILOT_MMR_LAMBDA` | `on` / `0.4` | MMR diversity over the finalists. `0` disables; λ = 1.0 is pure relevance, 0.0 pure diversity. `MEMORYPILOT_MMR_FLOOR` (`0.55`) is the cosine below which two candidates are not considered redundant. |
+| `MEMORYPILOT_MMR` / `MEMORYPILOT_MMR_LAMBDA` | `on` / `0.4` | MMR diversity over the finalists. `0` disables; λ = 1.0 is pure relevance, 0.0 pure diversity. `MEMORYPILOT_MMR_FLOOR` (`0.77`) is the cosine below which two candidates are not considered redundant. |
 | `MEMORYPILOT_TEMPORAL` | `on` | Query-time date window boost/demotion. `0` disables (date entities are still extracted at ingest). |
-| `MEMORYPILOT_ABSTAIN_COSINE` / `MEMORYPILOT_TRUST_CROSS` | `0.35` / `-2.0` | Below the cosine floor a search reports `confidence.abstain = true` unless the cross-encoder logit on the top hit reaches the trust value. |
+| `MEMORYPILOT_ABSTAIN_COSINE` / `MEMORYPILOT_TRUST_CROSS` | `0.35` / `-2.0` | Below this query similarity a search reports `confidence.abstain = true` unless the cross-encoder logit on the top hit reaches the trust value. |
 | `MEMORYPILOT_READER_NULL_MARGIN` | `0` | Extractive reader: the span logit must beat the model's no-answer logit by this much. Negative values answer more often (`−3` → 92/100 answered, 3/7 abstentions still caught on LongMemEval-S@100). |
 | `MEMORYPILOT_SLOW_REQUEST_MS` | `2000` | A tool call or prompt hook that takes this long writes one line to the server log (stderr) with the time each step took (`slow search_memory: 2.31 s (memory query vector 1.90 s, ...)`). Durations only, never what was asked. |
 | `MEMORYPILOT_AUTO_UPDATE` | `on` | `0`/`off` stops the server from checking for and installing new releases (see [Automatic updates](#automatic-updates)). `MemoryPilot update` still works by hand. |
-| `MEMORYPILOT_EMBED_MODEL` | `jina` | `jina-embeddings-v5-text-nano-retrieval` int8 (768-dim), the only embedder since v4.11. `jina-q4` = its 4-bit variant (140 MB download, faster queries, about 1 pp lower R@5 and 3 pp lower MRR on FR). The database records which model produced its vectors; a database built with another model is re-embedded once in the background at next start (BM25 keeps answering meanwhile). |
+| `MEMORYPILOT_EMBED_MODEL` | `default` | MemoryPilot Embed 1 int8 (768-dim, 346 MB download). `light` = its 4-bit variant (207 MB download, about 2 pp lower R@1 on FR). The database records which model produced its vectors; a database built with another model is re-embedded once in the background at next start (BM25 keeps answering meanwhile). |
 
 ## HTTP API
 
@@ -828,7 +829,7 @@ src/db/benchmark_longmemeval.rs — LongMemEval-S benchmark runner + regression 
 src/db/transcript.rs — Transcript/session ingestion and local-only distillation
 src/tools.rs       — MCP tool definitions (27 by default, 80 in the full profile) + handlers
 src/protocol.rs    — JSON-RPC types
-src/embedding.rs   — jina-embeddings-v5 via ONNX Runtime (fastembed for legacy models), EmbedPool, two-tier query cache
+src/embedding.rs   — MemoryPilot Embed 1 via ONNX Runtime, EmbedPool, two-tier query cache
 src/tokenizer.rs   — lean byte-level BPE (tiktoken ranks) and merge BPE tokenizers, a fraction of the memory of the `tokenizers` crate
 src/onnx_external.rs — one-shot rewrite of embedded ONNX weights into a memory-mapped sidecar (ORT 1.28 keeps 3 copies otherwise)
 src/pool.rs        — lazily-built, idle-evicting pool shared by the embedder and reranker sessions
@@ -865,12 +866,12 @@ config             — key/value store
 | Startup (`open_at`) | 1-2 ms (ANN warm-up runs in background) |
 | Startup (`open_at_warm`) | 50-200 ms on 10 k memories (ANN hydrated synchronously, deterministic search from query #1) |
 | Search with rerank off (BM25 + RRF) | ~28 ms avg on LongMemEval-S (v4.2, search call only) |
-| Search adaptive cross-encoder | v4.11 (jina-reranker-v2): ~436 ms avg on `--benchmark-fr` on a 2-vCPU Linux VM, R@5 100%, MRR 98.0%. v4.10 (mmarco): ~210 ms on an Apple Silicon Mac, R@5 99.1%, MRR 97.4% |
+| Search adaptive cross-encoder | ~240 ms avg on `--benchmark-fr` on an Apple M2 Max, R@5 100%, MRR 98.9% (v4.21.1) |
 | Concurrency p95 (4 clients × 20 queries, 500 memories, adaptive) | 229 ms |
 | `add_memory` latency | <1 ms (lazy embed) |
-| Embedding quality | Transformer 768-dim (jina-embeddings-v5-text-nano-retrieval int8, 100+ languages, 8k context) |
+| Embedding quality | Transformer 768-dim (MemoryPilot Embed 1 int8, 100+ languages) |
 | Backfill (1000 memories) | ~2 min in the background (model swap re-embed; `recall` stays interactive, ~1 s, while it runs) |
-| RAM (both models loaded, steady state) | ~370 MB on a fresh database, ~485 MB with 2 000 memories in the ANN index — almost all of it memory-mapped int8 weights (247 MB embedder + 268 MB reranker) the OS can reclaim under pressure (was ~3.5 GB idle / ~7 GB peak in v4.3) |
+| RAM (both models loaded, steady state) | ~370 MB on a fresh database, ~485 MB with 2 000 memories in the ANN index — almost all of it memory-mapped int8 weights (314 MB embedder + 268 MB reranker) the OS can reclaim under pressure (was ~3.5 GB idle / ~7 GB peak in v4.3) |
 | RAM (idle) | ~130 MB: both ONNX sessions are released after `MEMORYPILOT_MODEL_IDLE_SECS` (default 600 s) without a query and rebuilt on the next one (~0.8 s once, ~0.3 s for the reranker alone) |
 | RAM (`--benchmark-fr`, peak) | 364 MB (was 7.05 GB) |
 | Read concurrency | 16 pooled connections per Database handle |
@@ -967,19 +968,18 @@ The cross-encoder is `multilingual-reranker-small` (the figures that follow were
 ```
 
 An older layout (everything at the root) keeps working. `MemoryPilot --migrate-layout` shows the plan, `--apply` sorts the files (it refuses while another process holds a database open, copies `memory.db` to `backups/memory/memory-before-layout.db` first and leaves symbolic links at the old paths read by older binaries and McpHub).
-- Model cache: `~/.cache/fastembed/` (Hugging Face layout, downloaded on first run; `FASTEMBED_CACHE_PATH` overrides). Externalized ONNX weights live in `memorypilot-external/` inside it.
+- Model cache: `~/.cache/fastembed/` (downloaded on first run; `FASTEMBED_CACHE_PATH` overrides). Externalized ONNX weights live in `memorypilot-external/` inside it.
 
 ## License
 
 **Soflution Source Available License**: free to use, not to fork or modify. See [LICENSE](LICENSE) for details.
 
-### Models: the embedder is for non-commercial use only
+### Models
 
-MemoryPilot runs two models:
-
-- [jina-embeddings-v5-text-nano-retrieval](https://huggingface.co/jinaai/jina-embeddings-v5-text-nano-retrieval) (embeddings), by Jina AI, downloaded from their Hugging Face repository on first use and never redistributed by MemoryPilot. It is licensed under [CC-BY-NC-4.0](https://creativecommons.org/licenses/by-nc/4.0/): **non-commercial use only**. Personal use is fine. Commercial use, including inside a company or a paid product, needs a commercial licence from [Jina AI](https://jina.ai).
-- [multilingual-reranker-small](https://huggingface.co/Horizon-Labs/multilingual-reranker-small) (reranking), Copyright 2026 Horizon Labs, [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0), fine-tuned from mmBERT-small (MIT, Johns Hopkins University CLSP). Its int8 graph and tokenizer are mirrored unmodified, with their `LICENSE` and `NOTICE`, in the [`model-horizon-small-v1`](https://github.com/Soflutionltd/MemoryPilot/releases/tag/model-horizon-small-v1) release of this repository.
-
-The opt-in answer reader (`answer: true`) uses [deepset/roberta-base-squad2](https://huggingface.co/deepset/roberta-base-squad2), CC-BY-4.0.
+MemoryPilot runs two models, both under the Apache License 2.0, which allows
+commercial use: **MemoryPilot Embed 1** for the embeddings, a redistribution of
+an open model adapted to run faster here, and `multilingual-reranker-small` for
+the reranking. Where each comes from, what was changed and the licence of the
+opt-in answer reader are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Built by [Soflution](https://soflution.com) · [GitHub](https://github.com/Soflutionltd) · [Follow Soflution on X](https://x.com/Soflutionltd)

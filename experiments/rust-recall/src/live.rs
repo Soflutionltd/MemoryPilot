@@ -28,7 +28,7 @@ pub struct RankedEvidence {
 }
 pub struct VerifiedEngine {
     identity: std::sync::Arc<()>,
-    encoder: neural::Model,
+    encoder: Box<dyn Encoder>,
     ranker: cross::Cross,
 }
 
@@ -40,22 +40,11 @@ pub struct EvidenceHit {
 }
 
 impl VerifiedEngine {
-    pub fn open(encoder: &Path, tokenizer: &Path, weights: &Path) -> Result<Self> {
-        std::thread::scope(|scope| {
-            let model = std::thread::Builder::new()
-                .name("recall-encoder".into())
-                .spawn_scoped(scope, || {
-                    neural::Model::open(encoder).map_err(|error| error.to_string())
-                })?;
-            let ranker = cross::Cross::open(tokenizer, weights);
-            let encoder = model
-                .join()
-                .map_err(|_| "Encoder initialization panicked")??;
-            Ok(Self {
-                identity: std::sync::Arc::new(()),
-                encoder,
-                ranker: ranker?,
-            })
+    pub fn open(encoder: Box<dyn Encoder>, tokenizer: &Path, weights: &Path) -> Result<Self> {
+        Ok(Self {
+            identity: std::sync::Arc::new(()),
+            encoder,
+            ranker: cross::Cross::open(tokenizer, weights)?,
         })
     }
 
@@ -63,13 +52,13 @@ impl VerifiedEngine {
         if document.trim().is_empty() || document.len() > 65536 {
             return Err("Invalid document".into());
         }
-        Ok(neural::quantize(&self.encoder.encode(&format!("Document: {document}"))?)?.to_vec())
+        Ok(neural::quantize(&self.encoder.document(document)?)?.to_vec())
     }
     pub fn query_vector(&self, query: &str) -> Result<Vec<u8>> {
         if query.trim().is_empty() || query.len() > 4096 {
             return Err("Invalid search text".into());
         }
-        Ok(neural::quantize(&self.encoder.encode(&format!("Query: {query}"))?)?.to_vec())
+        Ok(neural::quantize(&self.encoder.query(query)?)?.to_vec())
     }
     pub fn verify(
         &self,
@@ -181,9 +170,8 @@ impl VerifiedEngine {
                         chunk
                             .iter()
                             .map(|&(i, text)| {
-                                self.encoder
-                                    .encode(&format!("Document: {text}"))
-                                    .and_then(|v| neural::quantize(&v))
+                                let vector = self.encoder.document(text)?;
+                                neural::quantize(&vector)
                                     .map(|v| (i, v))
                                     .map_err(|e| e.to_string())
                             })
@@ -248,7 +236,7 @@ impl VerifiedEngine {
             return Err("Index belongs to another model instance".into());
         }
         let engine = &index.engine;
-        let encode = || neural::quantize(&self.encoder.encode(&format!("Query: {query}"))?);
+        let encode = || neural::quantize(&self.encoder.query(query)?);
         // Only overlap independent inference on an immutable authorized snapshot.
         let mut candidates = Vec::new();
         if matches!(&engine.vectors,Vectors::Neural(matrix) if matrix.can_focus()) {

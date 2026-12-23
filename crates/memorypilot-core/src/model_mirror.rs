@@ -3,8 +3,8 @@
 //! third-party repository staying online or unchanged.
 //!
 //! Each file is pinned by size and SHA-256. It is fetched from the mirror
-//! first, from the publisher's pinned revision if the mirror cannot be
-//! reached, and kept only when the print matches.
+//! first, from the publisher's pinned revision if there is one and the
+//! mirror cannot be reached, and kept only when the print matches.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -30,22 +30,28 @@ pub struct MirroredFile {
     pub bytes: u64,
     /// Lowercase hex SHA-256 of the file.
     pub sha256: &'static str,
-    /// The same file at the publisher's, at a pinned revision.
-    pub upstream: &'static str,
+    /// The same file at a publisher's, at a pinned revision. `None` for a
+    /// file only this repository's release carries.
+    pub upstream: Option<&'static str>,
+}
+
+/// Where `file` of the release `tag` is kept, there or not.
+pub(crate) fn local_path(tag: &str, file: &MirroredFile) -> PathBuf {
+    crate::embedding::fastembed_cache_dir().join("memorypilot-mirror").join(tag).join(file.name)
 }
 
 /// Local path of `file` of the release `tag`, downloading it on first use.
 pub fn mirrored_file(tag: &str, file: &MirroredFile) -> Result<PathBuf, String> {
-    let dir = crate::embedding::fastembed_cache_dir().join("memorypilot-mirror").join(tag);
-    let path = dir.join(file.name);
+    let path = local_path(tag, file);
     if is_in_place(&path, file) {
         return Ok(path);
     }
-    std::fs::create_dir_all(&dir).map_err(|error| format!("create {}: {}", dir.display(), error))?;
-    remove_stale_partials(&dir, SystemTime::now());
+    let dir = path.parent().ok_or_else(|| format!("{} has no folder", path.display()))?;
+    std::fs::create_dir_all(dir).map_err(|error| format!("create {}: {}", dir.display(), error))?;
+    remove_stale_partials(dir, SystemTime::now());
     let mirror = format!("https://github.com/{}/releases/download/{}/{}", MIRROR_REPO, tag, file.name);
     let mut failures = Vec::new();
-    for url in [mirror.as_str(), file.upstream] {
+    for url in std::iter::once(mirror.as_str()).chain(file.upstream) {
         match download(url, file, &path) {
             Ok(()) => return Ok(path),
             Err(error) => failures.push(error),
@@ -101,8 +107,7 @@ fn remove_stale_partials(dir: &Path, now: SystemTime) {
 /// corrupt file was removed. Meant for when a model fails to load: hashing
 /// 268 MB on every start is not worth it.
 pub fn remove_if_corrupt(tag: &str, file: &MirroredFile) -> Result<bool, String> {
-    let path = crate::embedding::fastembed_cache_dir().join("memorypilot-mirror").join(tag).join(file.name);
-    remove_if_corrupt_at(&path, file)
+    remove_if_corrupt_at(&local_path(tag, file), file)
 }
 
 fn remove_if_corrupt_at(path: &Path, file: &MirroredFile) -> Result<bool, String> {
@@ -178,7 +183,7 @@ mod tests {
         name: "hello.bin",
         bytes: 5,
         sha256: concat!("2cf24dba5fb0a30e26e83b2ac5b9e29e", "1b161e5c1fa7425e73043362938b9824"),
-        upstream: "https://example.invalid/hello.bin",
+        upstream: Some("https://example.invalid/hello.bin"),
     };
 
     #[test]

@@ -1,8 +1,8 @@
 //! Lean tokenizers for the ONNX models.
 //!
-//! The `tokenizers` crate is correct but memory-hungry: loading the
-//! jina/EuroBERT byte-level BPE (128k vocab, 280k merges) costs ~205 MB
-//! resident, more than the ONNX graph it feeds. The tokenizers below
+//! The `tokenizers` crate is correct but memory-hungry: loading a 128k
+//! vocabulary with its 280k merges costs ~205 MB resident, more than the
+//! ONNX graph it feeds. The tokenizers below
 //! reproduce the `tokenizers` output token-for-token (asserted in tests
 //! on FR/EN/code/CJK/emoji samples) for a fraction of that.
 //!
@@ -11,8 +11,6 @@
 use std::collections::HashMap;
 use std::io::BufReader;
 use std::path::Path;
-
-// ─── Byte-level BPE (jina-embeddings-v5 / EuroBERT / Llama-3 family) ───
 
 /// GPT-2 `bytes_to_unicode` table, inverted: the printable stand-in
 /// character used in `tokenizer.json` → the raw byte it represents.
@@ -35,102 +33,6 @@ fn byte_level_decoder() -> HashMap<char, u8> {
         .zip(chars.iter())
         .filter_map(|(&byte, &ch)| char::from_u32(ch).map(|c| (c, byte as u8)))
         .collect()
-}
-
-/// Byte-level BPE driven by tiktoken's rank-based merge algorithm.
-///
-/// Valid for vocabularies exported from tiktoken-style tokenizers
-/// (`ignore_merges: true`, ranks = ids), which is what EuroBERT — and
-/// therefore jina-embeddings-v5 — ships. The regex pre-tokenizer pattern
-/// is taken from the file, not hard-coded.
-pub struct ByteLevelBpe {
-    bpe: tiktoken_rs::CoreBPE,
-    eos_id: u32,
-    pad_id: u32,
-}
-
-impl ByteLevelBpe {
-    pub fn from_file(path: &Path) -> Result<Self, String> {
-        #[derive(serde::Deserialize)]
-        struct File {
-            model: Model,
-            added_tokens: Vec<Added>,
-            pre_tokenizer: serde_json::Value,
-            padding: Option<Padding>,
-        }
-        #[derive(serde::Deserialize)]
-        struct Model {
-            vocab: HashMap<String, u32>,
-        }
-        #[derive(serde::Deserialize)]
-        struct Added {
-            content: String,
-            id: u32,
-        }
-        #[derive(serde::Deserialize)]
-        struct Padding {
-            pad_id: u32,
-        }
-
-        let reader = BufReader::new(
-            std::fs::File::open(path)
-                .map_err(|error| format!("open {}: {}", path.display(), error))?,
-        );
-        let file: File = serde_json::from_reader(reader)
-            .map_err(|error| format!("parse {}: {}", path.display(), error))?;
-
-        let table = byte_level_decoder();
-        let mut encoder: rustc_hash::FxHashMap<Vec<u8>, u32> = Default::default();
-        encoder.reserve(file.model.vocab.len());
-        for (token, id) in file.model.vocab {
-            let mut bytes = Vec::with_capacity(token.len());
-            for ch in token.chars() {
-                let byte = table
-                    .get(&ch)
-                    .ok_or_else(|| format!("vocab token {:?} is not byte-level encoded", token))?;
-                bytes.push(*byte);
-            }
-            encoder.insert(bytes, id);
-        }
-
-        let mut specials: rustc_hash::FxHashMap<String, u32> = Default::default();
-        let mut eos_id = None;
-        for added in file.added_tokens {
-            if added.content == "<|end_of_text|>" {
-                eos_id = Some(added.id);
-            }
-            specials.insert(added.content, added.id);
-        }
-        let eos_id = eos_id.ok_or("tokenizer.json has no <|end_of_text|> token")?;
-        let pad_id = file
-            .padding
-            .map(|padding| padding.pad_id)
-            .ok_or("tokenizer.json has no padding.pad_id")?;
-
-        // pre_tokenizer.pretokenizers[0] is the `Split { Regex }` step;
-        // the `ByteLevel` step that follows is what the byte table above
-        // undoes.
-        let pattern = file.pre_tokenizer["pretokenizers"][0]["pattern"]["Regex"]
-            .as_str()
-            .ok_or("tokenizer.json pre_tokenizer has no Split regex")?;
-        let bpe = tiktoken_rs::CoreBPE::new(encoder, specials, pattern)
-            .map_err(|error| format!("BPE init: {}", error))?;
-        Ok(Self { bpe, eos_id, pad_id })
-    }
-
-    pub fn pad_id(&self) -> u32 {
-        self.pad_id
-    }
-
-    /// `text` → ids, then `<|end_of_text|>`, truncated so the whole
-    /// sequence is at most `max_tokens` long. The EOS token always
-    /// survives truncation: it is the position the model pools.
-    pub fn encode(&self, text: &str, max_tokens: usize) -> Vec<u32> {
-        let mut ids = self.bpe.encode_ordinary(text);
-        ids.truncate(max_tokens.saturating_sub(1));
-        ids.push(self.eos_id);
-        ids
-    }
 }
 
 // ─── Byte-level BPE with explicit merges (GPT-2 / RoBERTa family) ───
@@ -381,15 +283,15 @@ impl AddedTokens {
     }
 }
 
-// ─── SentencePiece-style BPE (Gemma family: mmBERT) ───
+// ─── SentencePiece-style BPE (encoder and reranker) ───
 
 const METASPACE: char = '\u{2581}';
 
-/// Gemma's tokenizer, which mmBERT reuses: added tokens cut out of the raw
-/// text, spaces turned into `▁`, a split in front of every `▁`, then a
+/// Spaces turned into `▁`, a split in front of every `▁`, then a
 /// character-level BPE with an explicit merge list on each piece. A
 /// character absent from the vocabulary falls back to its UTF-8 bytes
-/// (`<0xE2>`…). Pair template `<bos> A <eos> B <eos>`.
+/// (`<0xE2>`…). [`Self::encode_pair`] feeds the cross-encoder,
+/// [`Self::encode_text`] the embedding model.
 /// Reproduces the `tokenizers` crate token-for-token (asserted in tests).
 pub struct SentencePieceBpe {
     vocab: HashMap<Box<str>, u32>,
@@ -400,6 +302,8 @@ pub struct SentencePieceBpe {
     byte_ids: [Option<u32>; 256],
     unk_id: u32,
     added: AddedTokens,
+    /// Tokens with a `▁` after another character, cut in front of it.
+    spaced_tokens: Vec<(Box<str>, Box<str>)>,
     bos_id: u32,
     eos_id: u32,
     pad_id: u32,
@@ -455,6 +359,17 @@ impl SentencePieceBpe {
                 .entry((id_of(left)?, id_of(right)?))
                 .or_insert((rank as u32, merged));
         }
+        let spaced_tokens = file
+            .model
+            .vocab
+            .keys()
+            .flat_map(|token| {
+                token
+                    .char_indices()
+                    .filter(|&(offset, ch)| ch == METASPACE && offset > 0 && !token[..offset].ends_with(METASPACE))
+                    .map(|(offset, _)| (Box::from(&token[..offset]), Box::from(&token[offset..])))
+            })
+            .collect();
         let vocab = file
             .model
             .vocab
@@ -468,6 +383,7 @@ impl SentencePieceBpe {
             byte_ids,
             unk_id,
             added,
+            spaced_tokens,
             bos_id,
             eos_id,
             pad_id,
@@ -549,6 +465,44 @@ impl SentencePieceBpe {
             .cut(text, false, out, |plain, out| self.encode_plain(plain, out));
     }
 
+    /// Embedding input `<bos> text <eos>`, cut so that the whole sequence
+    /// fits in `max_tokens`; `<eos>` is always there. Its vocabulary puts no
+    /// `▁` in front of the text and merges across spaces, so a piece may
+    /// start at a `▁` only where no token holds one inside (`>▁</`).
+    /// Special tokens written in the text (`<bos>`, an image placeholder)
+    /// stay plain text: a memory about prompts must not drive the model.
+    pub fn encode_text(&self, text: &str, max_tokens: usize) -> Vec<u32> {
+        let budget = max_tokens.saturating_sub(1);
+        let normalized = text.replace(' ', "\u{2581}");
+        let mut ids = vec![self.bos_id];
+        let mut piece_start = 0;
+        let mut previous = None;
+        for (offset, ch) in normalized.char_indices() {
+            let word_start = ch == METASPACE && previous.is_some_and(|before| before != METASPACE);
+            if word_start && !self.is_inside_a_token(&normalized, offset) {
+                self.encode_piece(&normalized[piece_start..offset], &mut ids);
+                piece_start = offset;
+                if ids.len() >= budget {
+                    break;
+                }
+            }
+            previous = Some(ch);
+        }
+        if ids.len() < budget {
+            self.encode_piece(&normalized[piece_start..], &mut ids);
+        }
+        ids.truncate(budget);
+        ids.push(self.eos_id);
+        ids
+    }
+
+    /// Whether the `▁` at `offset` may belong to a token that starts before it.
+    fn is_inside_a_token(&self, text: &str, offset: usize) -> bool {
+        self.spaced_tokens
+            .iter()
+            .any(|(before, after)| text[..offset].ends_with(&**before) && text[offset..].starts_with(&**after))
+    }
+
     /// Cross-encoder input `<bos> query <eos> document <eos>`, the
     /// document truncated so the whole sequence fits in `max_tokens`.
     pub fn encode_pair(&self, query: &str, document: &str, max_tokens: usize) -> Vec<u32> {
@@ -601,33 +555,46 @@ mod tests {
         "a",
     ];
 
-    fn jina_tokenizer_json() -> std::path::PathBuf {
-        crate::embedding::hf_file(
-            "jinaai/jina-embeddings-v5-text-nano-retrieval",
-            "tokenizer.json",
-            false,
-        )
-        .expect("jina tokenizer.json")
-    }
-
     #[test]
-    fn byte_level_bpe_matches_tokenizers_crate() {
-        let path = jina_tokenizer_json();
-        let ours = ByteLevelBpe::from_file(&path).expect("load");
+    fn encoder_text_matches_tokenizers_crate() {
+        let path = crate::embedding::tokenizer_file().expect("encoder tokenizer.json");
+        let ours = SentencePieceBpe::from_file(&path).expect("load");
         let reference = tokenizers::Tokenizer::from_file(&path).expect("reference");
-        for sample in SAMPLES {
+        let spaced = [
+            "<li>a</li> </ul> </div>  <p> </p>",
+            " espace en tête et en fin ",
+            "tabs\t\tand\t\t\tmore\n\n\nfin   de   ligne",
+            "title: none | text: Décision : garder SQLite en mode WAL.",
+        ];
+        for sample in SAMPLES.iter().chain(spaced.iter()) {
             let expected = reference.encode(*sample, true).unwrap().get_ids().to_vec();
-            assert_eq!(ours.encode(sample, 8192), expected, "sample {:?}", sample);
+            assert_eq!(ours.encode_text(sample, 8192), expected, "sample {:?}", sample);
         }
     }
 
     #[test]
-    fn byte_level_bpe_truncation_keeps_eos_last() {
-        let ours = ByteLevelBpe::from_file(&jina_tokenizer_json()).expect("load");
-        let long = "mémoire ".repeat(600);
-        let ids = ours.encode(&long, 512);
-        assert_eq!(ids.len(), 512);
-        assert_eq!(*ids.last().unwrap(), ours.encode("x", 8).last().copied().unwrap());
+    fn encoder_text_is_cut_to_its_budget_and_keeps_its_ends() {
+        let path = crate::embedding::tokenizer_file().expect("encoder tokenizer.json");
+        let ours = SentencePieceBpe::from_file(&path).expect("load");
+        let long = "une longue mémoire sur la mise en production ".repeat(400);
+        let whole = ours.encode_text(&long, 100_000);
+        for budget in [8, 512] {
+            let ids = ours.encode_text(&long, budget);
+            assert_eq!(ids.len(), budget);
+            assert_eq!(ids[..budget - 1], whole[..budget - 1]);
+            assert_eq!(ids.last(), whole.last());
+        }
+    }
+
+    #[test]
+    fn a_special_token_in_a_text_stays_text() {
+        let path = crate::embedding::tokenizer_file().expect("encoder tokenizer.json");
+        let ours = SentencePieceBpe::from_file(&path).expect("load");
+        let ids = ours.encode_text("before <|image|> <eos> after", 512);
+        for special in ["<|image|>", "<eos>"] {
+            let id = ours.added.id(special).expect("special token");
+            assert!(!ids[1..ids.len() - 1].contains(&id), "{} was read as a special token", special);
+        }
     }
 
     #[test]

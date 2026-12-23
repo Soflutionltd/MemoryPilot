@@ -461,7 +461,7 @@ pub fn serve_trial(folder: &Path) -> Fallible<()> {
             .spawn_scoped(scope, || -> std::result::Result<_, String> {
                 (|| -> Fallible<_> {
                     VerifiedEngine::open(
-                        Path::new(&std::env::var("RECALL_JINA_DIR")?),
+                        rust_recall_lab::local_encoder()?,
                         Path::new(&std::env::var("RECALL_RANK_TOKENIZER")?),
                         Path::new(&std::env::var("RECALL_RANK_WEIGHTS")?),
                     )

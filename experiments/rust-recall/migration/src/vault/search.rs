@@ -204,7 +204,7 @@ mod tests {
     fn expired_capabilities_and_obsolete_candidates_never_reach_the_model() -> Result<()> {
         use std::path::Path;
         let engine = VerifiedEngine::open(
-            Path::new(&std::env::var("RECALL_JINA_DIR")?),
+            rust_recall_lab::local_encoder()?,
             Path::new(&std::env::var("RECALL_RANK_TOKENIZER")?),
             Path::new(&std::env::var("RECALL_RANK_WEIGHTS")?),
         )?;

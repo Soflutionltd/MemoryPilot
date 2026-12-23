@@ -106,7 +106,7 @@ impl Database {
     /// vectors, i.e. an upgrade from a pre-fingerprint release — every
     /// embedding is set to NULL and the ANN index is emptied, then the
     /// fingerprint is rewritten. Blob length alone cannot do this job:
-    /// multilingual-e5-base and jina-nano are both 768-dim.
+    /// two different models may both be 768-dim.
     pub(super) fn sync_embedding_model(&self) -> Result<usize, String> {
         let active = crate::embedding::model_label();
         use rusqlite::OptionalExtension;

@@ -17,16 +17,22 @@ unicode-normalization = "0.1.25"
 rustc-hash = "2"
 serde = { version = "1", features = ["derive"] }
 sha2 = "=0.11.3"
-tiktoken-rs = "0.12"
+memorypilot-core = { path = "../../crates/memorypilot-core", optional = true }
 
 [profile.test]
 opt-level = 3
 debug = false
 
 [features]
-native-store = []
+# The embedding model MemoryPilot ships, for the tools run on their own.
+local-encoder = ["dep:memorypilot-core"]
+native-store = ["local-encoder"]
 
 [[bin]]
 name = "memorypilot-native"
 path = "src/bin/native.rs"
 required-features = ["native-store"]
+
+[[example]]
+name = "duel_native"
+required-features = ["local-encoder"]

@@ -5,12 +5,21 @@ use rust_recall_lab::VerifiedEngine;
 use serde_json::{json, Value};
 use std::sync::{Once, OnceLock};
 
-const PROFILE: &str = "jina-embeddings-v5-text-nano-retrieval int8, 768-dim";
+/// The encoder the searches already hold in memory, lent to the engine.
+struct SearchEncoder;
+impl rust_recall_lab::Encoder for SearchEncoder {
+    fn query(&self, text: &str) -> Result<Vec<f32>, String> {
+        embedding::embed_query(text)
+    }
+    fn document(&self, text: &str) -> Result<Vec<f32>, String> {
+        embedding::embed_text(text)
+    }
+}
 
 fn load() -> Result<VerifiedEngine, String> {
     let cache = embedding::fastembed_cache_dir();
     VerifiedEngine::open(
-        &cache.join("models--jinaai--jina-embeddings-v5-text-nano-retrieval/snapshots/ac5d898c8d382b17167c33e5c8af644a3519b47d"),
+        Box::new(SearchEncoder),
         &cache.join("memorypilot-mirror/model-horizon-small-v1/tokenizer.json"),
         &cache.join("memorypilot-external/model-horizon-small-v1/model_quantized.onnx_data"),
     ).map_err(|error|format!("Verified local models unavailable: {error}"))
@@ -43,11 +52,8 @@ pub(super) fn check(db: &Database, query: &str, results: &[SearchResult]) -> Res
     if selected.is_empty() {
         return Ok(json!({"status":"abstain","checked":0,"reason":"not_found"}));
     }
-    if embedding::model_label() != PROFILE {
-        return Err("Verified retrieval requires the existing Jina int8 profile".into());
-    }
     let ids: Vec<_> = selected.iter().map(|hit| &hit.memory.id).collect();
-    let vectors = if db.get_config("embedding_model").as_deref() == Some(PROFILE) {
+    let vectors = if db.get_config("embedding_model").as_deref() == Some(embedding::model_label()) {
         db.memory_vectors(&ids)
     } else {
         Default::default()

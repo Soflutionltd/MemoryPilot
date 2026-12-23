@@ -25,14 +25,12 @@ Run `cargo test --locked` in this workspace for a 100,000-document integration r
 
 ## Optional Rust neural lane
 
-This experiment implements the single-sequence forward pass for Jina v5 nano retrieval (int8) directly in Rust, including byte BPE, 32-value quantization blocks, rotary attention, residual RMS normalization, gated feed-forward layers, EOS pooling and L2 normalization. It checks the SHA-256 digests of the tokenizer and external tensor file before interpreting fixed offsets. It does not interpret arbitrary ONNX graphs. No model is downloaded, bundled or enabled by default. The native lane still runs without weights. The operating system provides its standard system libraries.
+The dense encoder is given by the host through the `Encoder` trait. In MemoryPilot it is the embedding model the searches already hold in memory. The tools of this workspace use the same model with the `local-encoder` feature, which downloads its pinned files on first use. The native lane still runs without weights. Figures recorded here before December 23, 2026 were measured with an earlier encoder.
 
-The model is separately licensed. See the [model card](https://huggingface.co/jinaai/jina-embeddings-v5-text-nano-retrieval/tree/ac5d898c8d382b17167c33e5c8af644a3519b47d). The pinned weights carry a non-commercial restriction. A Rust implementation does not change it.
-
-For a local test, use an empty disposable directory and optimized control executables from this workspace (including the scenarios example). Set RECALL_JINA_DIR to the local ac5d898c8d382b17167c33e5c8af644a3519b47d snapshot containing tokenizer.json and onnx/model_quantized.onnx_data. No personal database is needed.
+For a local test, use an empty disposable directory and optimized control executables from this workspace (including the scenarios example), built with `--features local-encoder`. No personal database is needed.
 
 1. Run `scenarios prepare` to write the 136 seed texts, 80 bilingual queries and expected IDs.
-2. Run `rust-recall-lab documents` to encode the seed texts. Each document is prefixed with “Document: ” and each query with “Query: ”.
+2. Run `rust-recall-lab documents` to encode the seed texts. The encoder adds its own instruction to a document or a query.
 3. Run `scenarios generate` to expand the corpus deterministically. Only the seeds are encoded independently. Other entries reuse or combine topic vectors. Added names, dates and contextual details are present in text but absent from the topic vectors.
 4. Run `rust-recall-lab neural-build 1000000` to build an isolated index. Use trusted synthetic inputs only. The header check detects mix-ups with other fixtures but cannot authenticate a user-supplied index.
 5. Run `rust-recall-lab neural 1000000`. The timing includes neural encoding, four bounded streaming scans of disjoint ranges of the 772 MB matrix, lexical retrieval, ranking and abstention. Report startup separately. Each search reads the entire matrix, so results depend on the filesystem cache, disk and CPU. This is not a low-power design for continuous requests.
@@ -41,12 +39,12 @@ The first 60 questions are development cases. The final 20 were withheld for the
 
 ## Optional Rust pair scoring
 
-Use the same isolated neural index and RECALL_JINA_DIR as above. Set
+Use the same isolated neural index as above. Set
 `RECALL_RANK_WEIGHTS` to the Horizon small v1 external `model_quantized.onnx_data`
 file and `RECALL_RANK_TOKENIZER` to its `tokenizer.json`. Both files must match
 the pinned lengths and SHA-256 digests in cross.rs. No download or inference
-service is used. Weights are not distributed. Check the licenses of both
-models separately before use.
+service is used. Weights are not distributed. The licenses of both models
+are in the root `THIRD_PARTY_NOTICES.md`.
 
 Compare `rust-recall-lab ranked 1000000` with `rust-recall-lab neural 1000000`
 in the same directory, sequentially. In fresh directories replace
@@ -245,8 +243,6 @@ French is exploratory. The basic WordPiece implementation handles the
 fixture vocabulary and preserves UTF-8 byte offsets. It has no general
 tokenizer parity guarantee. Inputs over 512 tokens fail explicitly.
 Answers are limited to 30 tokens. This license only covers the reader.
-The [Jina retrieval model](https://huggingface.co/jinaai/jina-embeddings-v5-text-nano-retrieval)
-retains its separate noncommercial terms.
 
 In a clean directory, use `scenarios reader`, the six segment inputs
 described above, `documents`, `scenarios reader-distinct` and

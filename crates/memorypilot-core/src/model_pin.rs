@@ -1,108 +1,53 @@
-//! Model files fetched from their publisher's repository at one pinned
-//! revision, each checked against a pinned size and SHA-256.
+//! Files of the embedding model, checked against their pinned size and
+//! SHA-256 before they are loaded.
 //!
-//! A repository followed on its main branch can change under an
-//! installation, and a file damaged in the cache (a download cut short, a
-//! disk error) made every start fail without repairing itself, or loaded
-//! as it was: ONNX Runtime reads external weights without checking them,
-//! and damaged weights give vectors that mean nothing. A file is hashed
-//! when it enters the cache or is first seen there, and again whenever its
-//! size or modification time changed since; a marker next to it holds
-//! those and spares the 250 MB read at every other start. When the model
-//! fails to load, `repair` hashes again whatever the marker says and
-//! removes what does not match, so that the next load downloads it.
+//! A file damaged in the cache (a disk error) loads as it is: ONNX Runtime
+//! reads external weights without checking them, and damaged weights give
+//! vectors that mean nothing. A file is hashed when it is first seen in the
+//! cache, and again whenever its size or modification time changed since; a
+//! marker next to it holds those and spares the 300 MB read at every other
+//! start. When the model fails to load, `repair` hashes again whatever the
+//! marker says and removes what does not match, so that the next load
+//! downloads it.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-/// One pinned file of a model repository.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PinnedFile {
-    /// Path inside the repository.
-    pub path: &'static str,
-    pub bytes: u64,
-    /// Lowercase hex SHA-256 of the file.
-    pub sha256: &'static str,
-}
+use crate::model_mirror::{is_in_place, local_path, mirrored_file, MirroredFile};
 
-/// A model repository at one revision.
-#[derive(Clone, Copy, Debug)]
-pub struct PinnedRepo {
-    pub repo: &'static str,
-    /// Full commit hash.
-    pub revision: &'static str,
-}
-
-impl PinnedRepo {
-    /// Where the Hugging Face cache layout keeps `file` of this revision.
-    fn cached(&self, cache: &Path, file: &PinnedFile) -> PathBuf {
-        cache
-            .join(format!("models--{}", self.repo.replace('/', "--")))
-            .join("snapshots")
-            .join(self.revision)
-            .join(file.path)
-    }
-
-    /// Whether `file` is in the cache, at its pinned size.
-    pub fn is_cached(&self, cache: &Path, file: &PinnedFile) -> bool {
-        has_size(&self.cached(cache, file), file.bytes)
-    }
-
-    /// Local path of `file`, checked: downloaded on first use, and once
-    /// more when the copy in the cache does not match its pin.
-    pub fn file(&self, cache: &Path, file: &PinnedFile, show_progress: bool) -> Result<PathBuf, String> {
-        let path = self.cached(cache, file);
-        if path.exists() {
-            match verify(&path, file) {
-                Ok(()) => return Ok(path),
-                Err(error) => eprintln!("[MemoryPilot] {}", error),
-            }
-        }
-        let fetched = self.download(cache, file, show_progress)?;
-        if fetched != path {
-            return Err(format!(
-                "{}/{}: downloaded to {}, expected at {}",
-                self.repo,
-                file.path,
-                fetched.display(),
-                path.display()
-            ));
-        }
+/// Local path of `file` of the release `tag`, checked: downloaded on first
+/// use, and once more when the copy in the cache does not match its pin.
+pub(crate) fn checked_file(tag: &str, file: &MirroredFile) -> Result<PathBuf, String> {
+    let path = mirrored_file(tag, file)?;
+    if let Err(error) = verify(&path, file) {
+        eprintln!("[MemoryPilot] {}", error);
+        mirrored_file(tag, file)?;
         verify(&path, file)?;
-        Ok(path)
     }
+    Ok(path)
+}
 
-    fn download(&self, cache: &Path, file: &PinnedFile, show_progress: bool) -> Result<PathBuf, String> {
-        let api = hf_hub::api::sync::ApiBuilder::new()
-            .with_cache_dir(cache.to_path_buf())
-            .with_progress(show_progress)
-            .build()
-            .map_err(|error| format!("Hugging Face API init: {}", error))?;
-        let repo = hf_hub::Repo::with_revision(self.repo.to_string(), hf_hub::RepoType::Model, self.revision.to_string());
-        api.repo(repo)
-            .get(file.path)
-            .map_err(|error| format!("download {}/{} at {}: {}", self.repo, file.path, &self.revision[..12], error))
-    }
+/// Whether `file` is in the cache, at its pinned size.
+pub(crate) fn is_cached(tag: &str, file: &MirroredFile) -> bool {
+    is_in_place(&local_path(tag, file), file)
+}
 
-    /// Hashes `files` again, whatever their markers say, and removes those
-    /// that do not match. Returns how many were removed.
-    pub fn repair(&self, cache: &Path, files: &[PinnedFile]) -> usize {
-        let mut removed = 0;
-        for file in files {
-            let path = self.cached(cache, file);
-            if !path.exists() {
-                continue;
-            }
-            forget(&path);
-            // Only a file that is gone counts: an error reading it is not a removal.
-            if verify(&path, file).is_err() && !path.exists() {
-                removed += 1;
-            }
-        }
-        removed
+/// Hashes `files` again, whatever their markers say, and removes those
+/// that do not match. Returns how many were removed.
+pub(crate) fn repair(tag: &str, files: &[MirroredFile]) -> usize {
+    files.iter().filter(|file| repair_at(&local_path(tag, file), file)).count()
+}
+
+/// Whether the file at `path` did not match and is gone.
+fn repair_at(path: &Path, file: &MirroredFile) -> bool {
+    if !path.exists() {
+        return false;
     }
+    forget(path);
+    // Only a file that is gone counts: an error reading it is not a removal.
+    verify(path, file).is_err() && !path.exists()
 }
 
 fn has_size(path: &Path, bytes: u64) -> bool {
@@ -132,7 +77,7 @@ fn state_of(path: &Path, sha256: &str) -> Option<String> {
 
 /// Checks `path` against its pin. A file that does not match is removed
 /// (with the cache blob it points to), so that the next call downloads it.
-fn verify(path: &Path, file: &PinnedFile) -> Result<(), String> {
+fn verify(path: &Path, file: &MirroredFile) -> Result<(), String> {
     let sized = has_size(path, file.bytes);
     let state = state_of(path, file.sha256);
     let checked = std::fs::read_to_string(marker(path)).ok();
@@ -195,22 +140,21 @@ fn sha256_of(path: &Path) -> Result<String, String> {
 mod tests {
     use super::*;
 
-    const REPO: PinnedRepo = PinnedRepo { repo: "vendor/model", revision: "0123456789abcdef0123456789abcdef01234567" };
     /// SHA-256 of the five bytes `hello`.
-    const HELLO: PinnedFile = PinnedFile {
-        path: "onnx/hello.bin",
+    const HELLO: MirroredFile = MirroredFile {
+        name: "hello.bin",
         bytes: 5,
         sha256: concat!("2cf24dba5fb0a30e26e83b2ac5b9e29e", "1b161e5c1fa7425e73043362938b9824"),
+        upstream: None,
     };
 
-    /// A cache laid out as the Hugging Face client does: the snapshot holds
-    /// a link to a blob.
+    /// A cache whose file is a link to a blob, as a shared cache may hold.
     fn cache_with(name: &str, content: &[u8]) -> (PathBuf, PathBuf, PathBuf) {
         let cache = std::env::temp_dir().join(format!("memorypilot-pin-{}-{}", name, std::process::id()));
         let _ = std::fs::remove_dir_all(&cache);
-        let path = REPO.cached(&cache, &HELLO);
-        std::fs::create_dir_all(path.parent().expect("snapshot folder")).expect("snapshot");
-        let blobs = cache.join("models--vendor--model").join("blobs");
+        let path = cache.join("model").join(HELLO.name);
+        std::fs::create_dir_all(path.parent().expect("model folder")).expect("model folder");
+        let blobs = cache.join("blobs");
         std::fs::create_dir_all(&blobs).expect("blobs");
         let blob = blobs.join("blob");
         std::fs::write(&blob, content).expect("blob");
@@ -224,12 +168,12 @@ mod tests {
     #[test]
     fn a_cached_file_is_hashed_once_then_trusted_by_its_marker() {
         let (cache, path, blob) = cache_with("once", b"hello");
-        assert!(REPO.is_cached(&cache, &HELLO));
-        assert_eq!(REPO.file(&cache, &HELLO, false), Ok(path.clone()));
+        assert!(is_in_place(&path, &HELLO));
+        assert_eq!(verify(&path, &HELLO), Ok(()));
         let noted = std::fs::read_to_string(marker(&path)).expect("marker");
         assert!(noted.starts_with(HELLO.sha256), "{}", noted);
-        // Untouched: believed on its marker (no 250 MB read at every start).
-        assert_eq!(REPO.file(&cache, &HELLO, false), Ok(path.clone()));
+        // Untouched: believed on its marker (no 300 MB read at every start).
+        assert_eq!(verify(&path, &HELLO), Ok(()));
         assert_eq!(std::fs::read_to_string(marker(&path)).expect("marker"), noted);
 
         // Damaged without a trace (same size, same time, as a disk error
@@ -237,11 +181,11 @@ mod tests {
         let written = std::fs::metadata(&blob).expect("blob").modified().expect("time");
         std::fs::write(&blob, b"jello").expect("damage");
         std::fs::File::options().write(true).open(&blob).expect("blob").set_modified(written).expect("time back");
-        assert_eq!(REPO.file(&cache, &HELLO, false), Ok(path.clone()));
-        assert_eq!(REPO.repair(&cache, &[HELLO]), 1);
+        assert_eq!(verify(&path, &HELLO), Ok(()));
+        assert!(repair_at(&path, &HELLO));
         assert!(!path.exists() && !blob.exists() && !marker(&path).exists());
-        assert!(!REPO.is_cached(&cache, &HELLO));
-        assert_eq!(REPO.repair(&cache, &[HELLO]), 0, "nothing left to repair");
+        assert!(!is_in_place(&path, &HELLO));
+        assert!(!repair_at(&path, &HELLO), "nothing left to repair");
         let _ = std::fs::remove_dir_all(cache);
     }
 
@@ -254,7 +198,7 @@ mod tests {
 
         // A download cut short: the size alone tells, nothing is hashed.
         let (cache_short, path, blob) = cache_with("short", b"hell");
-        assert!(!REPO.is_cached(&cache_short, &HELLO));
+        assert!(!is_in_place(&path, &HELLO));
         let error = verify(&path, &HELLO).expect_err("short file");
         assert!(error.contains("4 bytes, 5 expected"), "{}", error);
         assert!(!path.exists() && !blob.exists());
@@ -274,7 +218,7 @@ mod tests {
     #[test]
     fn a_file_rewritten_after_its_check_is_hashed_again() {
         let (cache, path, blob) = cache_with("rewritten", b"hello");
-        assert_eq!(REPO.file(&cache, &HELLO, false), Ok(path.clone()));
+        assert_eq!(verify(&path, &HELLO), Ok(()));
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         std::fs::write(&blob, b"jello").expect("damage");
         std::fs::File::options().write(true).open(&blob).expect("blob").set_modified(later).expect("time");
@@ -289,13 +233,13 @@ mod tests {
     fn a_sound_file_in_a_read_only_cache_is_accepted() {
         use std::os::unix::fs::PermissionsExt;
         let (cache, path, blob) = cache_with("read-only", b"hello");
-        let folder = path.parent().expect("snapshot folder").to_path_buf();
+        let folder = path.parent().expect("model folder").to_path_buf();
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).expect("read-only");
-        let checked = REPO.file(&cache, &HELLO, false);
-        let repaired = REPO.repair(&cache, &[HELLO]);
+        let checked = verify(&path, &HELLO);
+        let repaired = repair_at(&path, &HELLO);
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).expect("writable again");
-        assert_eq!(checked, Ok(path.clone()));
-        assert_eq!(repaired, 0, "nothing was removed");
+        assert_eq!(checked, Ok(()));
+        assert!(!repaired, "nothing was removed");
         assert!(path.exists() && blob.exists() && !marker(&path).exists());
         let _ = std::fs::remove_dir_all(cache);
     }
@@ -303,7 +247,7 @@ mod tests {
     #[test]
     fn a_good_file_survives_a_repair() {
         let (cache, path, blob) = cache_with("good", b"hello");
-        assert_eq!(REPO.repair(&cache, &[HELLO]), 0);
+        assert!(!repair_at(&path, &HELLO));
         assert!(path.exists() && blob.exists());
         assert!(std::fs::read_to_string(marker(&path)).expect("marker").starts_with(HELLO.sha256));
         let _ = std::fs::remove_dir_all(cache);

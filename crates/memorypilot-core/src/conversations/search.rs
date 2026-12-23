@@ -4,7 +4,7 @@
 //! grouped per conversation:
 //! - exact: the query's words and their stems (BM25);
 //! - fuzzy: vocabulary words one or two edits away, and adjacent words
-//!   glued together, for speech-to-text slips ("Gina" for Jina, "Memory
+//!   glued together, for speech-to-text slips ("Rodis" for Redis, "Memory
 //!   Pilot" for MemoryPilot);
 //! - translated: the query's words in the other language, French or
 //!   English, so a French question finds an English message by its words;

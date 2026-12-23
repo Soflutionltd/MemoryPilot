@@ -1,11 +1,11 @@
-//! Isolated retrieval experiment. No MemoryPilot, SQLite, ONNX Runtime or network dependency.
+//! Isolated retrieval experiment. The dense encoder comes from the host; nothing
+//! else depends on MemoryPilot, SQLite, ONNX Runtime or the network.
 mod live;
 #[cfg(feature = "native-store")]
 pub mod native;
 pub use live::{EvidenceHit, RankedEvidence, SearchIndex, VerifiedEngine};
 mod answer;
 mod attributes;
-mod bpe;
 mod calendar;
 mod contrast;
 mod cross;
@@ -16,6 +16,7 @@ mod evidence;
 #[path = "../fixture.rs"]
 mod fixture;
 mod neural;
+pub use neural::{local as local_encoder, Encoder};
 mod pair;
 mod proof;
 mod reader;
@@ -296,7 +297,7 @@ impl Engine {
             Database::open(dir.join("texts.redb"))?
         };
         let vectors = if matches!(mode, "ranked" | "neural") {
-            if fs::read_to_string(dir.join("neural"))? != "jina-v5-nano-int8" {
+            if fs::read_to_string(dir.join("neural"))? != "memorypilot-embed-1-int8" {
                 return Err("Wrong embedding space".into());
             }
             Vectors::Neural(semantic::Matrix::open(&dir.join("shared.bin"), count)?)
@@ -753,7 +754,7 @@ pub fn run() -> Result<()> {
     if mode == "neural-build" {
         neural::check_header()?;
         build(dir, count)?;
-        fs::write(dir.join("neural"), "jina-v5-nano-int8")?;
+        fs::write(dir.join("neural"), "memorypilot-embed-1-int8")?;
         return Ok(());
     }
     if mode == "build" {
@@ -810,7 +811,7 @@ pub fn run() -> Result<()> {
             let start = Instant::now();
             let vector = match (&encoded, &neural) {
                 (_, Some(network)) => {
-                    neural::quantize(&network.encode(&format!("Query: {query}"))?)?
+                    neural::quantize(&network.query(query)?)?
                 }
                 (Some(bytes), None) => bytes[index * SIZE..(index + 1) * SIZE].try_into()?,
                 (None, None) => model

@@ -1,6 +1,6 @@
 # MemoryPilot server: REST, MCP, and the embedding model in one image.
 # Build: docker build -t memorypilot-server .
-# The jina int8 graph (~250 MB) is fetched at build time into FASTEMBED_CACHE_PATH
+# The int8 embedding model (~350 MB) is fetched at build time into FASTEMBED_CACHE_PATH
 # so a replica does not download it on first search.
 
 FROM rust:1.93-bookworm AS build
@@ -31,7 +31,7 @@ RUN mkdir -p "$FASTEMBED_CACHE_PATH" \
     && chown -R memorypilot:memorypilot /var/lib/memorypilot
 USER memorypilot
 WORKDIR /var/lib/memorypilot
-# Bake the default model (jina-nano int8) so inference does not wait on Hugging Face.
+# Bake the default model so inference does not wait on a download.
 RUN memorypilot-server prefetch-models
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=15s \

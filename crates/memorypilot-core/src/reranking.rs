@@ -910,13 +910,13 @@ pub(crate) const HORIZON_SMALL_INT8: OrtRerankerSpec = OrtRerankerSpec {
         name: "model_quantized.onnx",
         bytes: 268_407_694,
         sha256: "f913154682468bfe92d6a7e02ed4e994e548c112fddc74452b573b17c949046e",
-        upstream: "https://huggingface.co/Horizon-Labs/multilingual-reranker-small/resolve/23139fec6f1f448cdf89a5ac2d2c6bf5e8c7b398/onnx/model_quantized.onnx",
+        upstream: Some("https://huggingface.co/Horizon-Labs/multilingual-reranker-small/resolve/23139fec6f1f448cdf89a5ac2d2c6bf5e8c7b398/onnx/model_quantized.onnx"),
     },
     tokenizer: crate::model_mirror::MirroredFile {
         name: "tokenizer.json",
         bytes: 34_363_439,
         sha256: "7925f638b5444897efe3b4608eed56c1652f0ed39c2662c8302de1bc264c6088",
-        upstream: "https://huggingface.co/Horizon-Labs/multilingual-reranker-small/resolve/23139fec6f1f448cdf89a5ac2d2c6bf5e8c7b398/tokenizer.json",
+        upstream: Some("https://huggingface.co/Horizon-Labs/multilingual-reranker-small/resolve/23139fec6f1f448cdf89a5ac2d2c6bf5e8c7b398/tokenizer.json"),
     },
 };
 

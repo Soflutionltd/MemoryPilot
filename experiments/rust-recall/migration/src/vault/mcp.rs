@@ -1266,7 +1266,7 @@ mod tests {
     fn rebuild_is_scoped_idempotent_and_rejects_stale_summaries() -> Result<()> {
         use std::path::Path;
         let engine = VerifiedEngine::open(
-            Path::new(&std::env::var("RECALL_JINA_DIR")?),
+            rust_recall_lab::local_encoder()?,
             Path::new(&std::env::var("RECALL_RANK_TOKENIZER")?),
             Path::new(&std::env::var("RECALL_RANK_WEIGHTS")?),
         )?;

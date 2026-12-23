@@ -4,7 +4,7 @@
 //! `unsupersede` undoes it, but recall and search stop surfacing it.
 //!
 //! Precision first (it runs unattended), two rules on the same project:
-//! A. explicit replacement: cosine >= 0.86 and the newer one says
+//! A. explicit replacement: cosine >= 0.89 and the newer one says
 //!    "X instead of Y" / "au lieu de Y" where Y is in the older one;
 //!    or a bare change marker ("désormais", "no longer"...) on a
 //!    near-identical pair (cosine >= 0.95);
@@ -125,7 +125,7 @@ impl Database {
                     }
                     let cos =
                         crate::embedding::cosine_similarity(&items[old].vector, &items[new].vector);
-                    if cos < 0.86 || cos > 0.995 {
+                    if cos < 0.89 || cos > 0.995 {
                         continue;
                     }
                     let names_old = objects[new]

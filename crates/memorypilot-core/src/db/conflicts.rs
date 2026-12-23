@@ -24,7 +24,7 @@ struct Item {
 
 impl Database {
     /// Report likely contradictions. `threshold` is the minimum cosine
-    /// (default 0.82); pairs above 0.985 are left to `dedupe_report`.
+    /// (default 0.87); pairs above 0.97 are left to `dedupe_report`.
     pub fn find_conflicts(
         &self,
         project: Option<&str>,
@@ -99,7 +99,7 @@ impl Database {
                 for b in (a + 1)..items.len() {
                     let cos =
                         crate::embedding::cosine_similarity(&items[a].vector, &items[b].vector);
-                    if cos < threshold || cos > 0.985 {
+                    if cos < threshold || cos > 0.97 {
                         continue;
                     }
                     let mut signals: Vec<&str> = Vec::new();

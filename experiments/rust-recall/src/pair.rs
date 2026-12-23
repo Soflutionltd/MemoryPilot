@@ -1,4 +1,4 @@
-//! Isolated adaptation of the core Gemma pair tokenizer.
+//! Isolated adaptation of the core pair tokenizer.
 use std::collections::HashMap;
 /// One `added_tokens` entry of a `tokenizer.json`: text matched verbatim
 /// before the BPE runs. `lstrip` also swallows the whitespace before it.
@@ -79,11 +79,11 @@ impl AddedTokens {
     }
 }
 
-// ─── SentencePiece-style BPE (Gemma family: mmBERT) ───
+// ─── SentencePiece-style BPE (reranker) ───
 
 const METASPACE: char = '\u{2581}';
 
-/// Gemma's tokenizer, which mmBERT reuses: added tokens cut out of the raw
+/// The reranker's tokenizer: added tokens cut out of the raw
 /// text, spaces turned into `▁`, a split in front of every `▁`, then a
 /// character-level BPE with an explicit merge list on each piece. A
 /// character absent from the vocabulary falls back to its UTF-8 bytes

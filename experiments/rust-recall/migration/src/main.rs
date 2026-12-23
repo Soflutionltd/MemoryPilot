@@ -651,7 +651,7 @@ fn probe_search(
     use rust_recall_lab::VerifiedEngine;
     let initializing = std::time::Instant::now();
     let engine = VerifiedEngine::open(
-        Path::new(&std::env::var("RECALL_JINA_DIR")?),
+        rust_recall_lab::local_encoder()?,
         Path::new(&std::env::var("RECALL_RANK_TOKENIZER")?),
         Path::new(&std::env::var("RECALL_RANK_WEIGHTS")?),
     )?;
