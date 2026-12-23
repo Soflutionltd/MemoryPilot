@@ -953,11 +953,11 @@ fn bare_tool_definitions() -> Value {
         },
         {
             "name": "consolidate_memories",
-            "description": "Fold near-duplicate memories (same project, embedding cosine >= threshold, ephemeral kinds only, never pinned/decisions/credentials nor a fact of importance 4 or 5) into their newest member: tags, importance, access counts and links are merged, older restatements archived. The kept memory expires only if every folded one did. Dry-run unless apply=true. Runs automatically once a day at 0.95.",
+            "description": "Fold near-duplicate memories (same project, embedding cosine >= threshold, ephemeral kinds only, never pinned/decisions/credentials nor a fact of importance 4 or 5) into their newest member: tags, importance, access counts and links are merged, older restatements archived. The kept memory expires only if every folded one did. Dry-run unless apply=true. Runs automatically once a day at 0.975.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "threshold": { "type": "number", "default": 0.95, "description": "Cosine similarity threshold (0.80-0.999). 0.95 = restatements of one event; 0.92 starts catching distinct items." },
+                    "threshold": { "type": "number", "default": 0.975, "description": "Cosine similarity threshold (0.80-0.999). 0.975 = restatements of one event; from 0.97 down it also catches distinct items one word apart." },
                     "apply": { "type": "boolean", "default": false, "description": "Actually merge and delete. Default reports only." },
                     "project": { "type": "string", "description": "Limit to a specific project" }
                 }

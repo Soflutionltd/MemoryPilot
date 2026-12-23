@@ -453,7 +453,7 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 - **MMR diversity** (`src/diversity.rs`) — the finalists plus the RRF ranks just below them are re-ordered by maximal marginal relevance over their stored vectors (λ = 0.4, redundancy floor 0.77). The top hit never moves, so MRR is untouched; a second, distinct source can displace a restatement of the first. `MEMORYPILOT_MMR=0` disables it.
 - **Temporal grounding** (`src/temporal.rs`) — explicit dates in a memory (`2026-09-01`, `12 septembre 2026`, `September 12`, `hier`…) become `date` entities at ingest; a temporal phrase in the query (`last week`, `il y a deux semaines`, `en mars`, `last Tuesday`) becomes a day window that boosts dated candidates inside it (×1.25) and mildly demotes dated candidates far outside (×0.85). Undated memories are neutral, so a mis-parsed window costs at most the boost. `MEMORYPILOT_TEMPORAL=0` disables it.
 - **Contextual embeddings** — transcript chunks and other context-poor kinds are embedded with a `[date · project]` prefix while the stored content and its hash are left untouched.
-- **Superseding** — the daily consolidation pass links a memory to a newer, near-identical restatement with a changed value (cosine ≥ 0.89, lexical overlap 0.55–0.95, ≥ 1 h apart) and the old one is demoted (−0.35) at search time. Both stay retrievable; `consolidate_memories(apply=true)` reports the links made.
+- **Superseding** — the daily consolidation pass links a memory to a newer, near-identical restatement with a changed value (cosine ≥ 0.925, lexical overlap 0.55–0.95, ≥ 1 h apart) and the old one is demoted (−0.35) at search time. Both stay retrievable; `consolidate_memories(apply=true)` reports the links made.
 - **Calibrated confidence** — every search returns `confidence: { top_cosine, peak, cross_score, margin, level, abstain }`. `top_cosine` is the similarity of the query and the first hit on a 0 to 1 scale where 0 is unrelated. Questions close to what is stored but without an answer score like answerable ones and no cheap signal separates them, so the hard `abstain` is deliberately conservative (similarity < 0.35) and `level` carries the graded signal. `MEMORYPILOT_ABSTAIN_COSINE` moves the floor.
 - **Extractive reader** (`src/reader.rs`, opt-in) — `search_memory` with `answer: true` runs `deepset/roberta-base-squad2` (int8 ONNX, 125 MB, English, loaded on demand through the idle pool) over the top-5 passages and returns the literal span or nothing. ~480 ms per question on CPU. It is a benchmarking instrument and a shortcut for literal lookups, not a language model: it abstained on 5/7 LongMemEval abstention questions where the retriever could not. `--benchmark-longmemeval --reader` reports SQuAD-style EM / F1 / contains.
 
@@ -523,7 +523,7 @@ v4.6.0 targets the LongMemEval categories a top-k retriever alone cannot win: mu
 
 ### 1. Hybrid Search (BM25 + embeddings RRF)
 
-Every memory gets a 768-dimension transformer embedding on insert via ONNX Runtime (MemoryPilot Embed 1, int8, local inference — 100+ languages including French, English, Spanish, German, Japanese, Chinese — no API calls, no external services; the model is fetched from a release of this repository on first run and checked against a pinned SHA-256). Queries and documents carry the different instructions the model was trained with. The int8 weights are memory-mapped, so the embedder costs ~310 MB resident, most of it reclaimable file-backed pages. Search runs both BM25 full-text and cosine similarity in parallel, then merges results with Reciprocal Rank Fusion.
+Every memory gets a 768-dimension transformer embedding on insert via ONNX Runtime (MemoryPilot Embed 1, int8, local inference — 100+ languages including French, English, Spanish, German, Japanese, Chinese — no API calls, no external services; the model is fetched from a release of this repository on first run and checked against a pinned SHA-256). Queries and documents carry the different instructions the model was trained with. The int8 weights are memory-mapped, and ONNX Runtime keeps a repacked copy of them for its integer kernels: the embedder holds ~210 MB while it is loaded, and gives it back when idle. Search runs both BM25 full-text and cosine similarity in parallel, then merges results with Reciprocal Rank Fusion.
 
 Results are boosted by importance weighting, knowledge graph link density, file watcher context, and penalized for expired knowledge triples.
 
@@ -790,18 +790,18 @@ MemoryPilot --help                   # Show help
 | `MEMORYPILOT_RERANK_BUDGET_MS` | `4000` | Time one rerank may take. The first 12 candidates are scored first; once the budget is spent the rerank narrows to the candidates scored by then, or, if none is, the search keeps its order without rerank. `0` removes the limit. The hook that runs on every prompt gives the rerank 1.5 s at most. |
 | `MEMORYPILOT_RELAY` | on | `off` makes a MemoryPilot started by an agent run every call itself, even when the local server runs (see `--service`). |
 | `MEMORYPILOT_RERANK_POOL_SIZE` | `1` | Number of cross-encoder ONNX sessions kept hot. `2` helps only under heavy concurrent load; each extra session costs ~140 MB. |
-| `MEMORYPILOT_EMBED_POOL_SIZE` | `1` | Number of embedding ONNX sessions in the pool. A second session adds ~310 MB and only pays off under heavy concurrent writes. |
+| `MEMORYPILOT_EMBED_POOL_SIZE` | `1` | Number of embedding ONNX sessions in the pool. A second session adds ~210 MB and only pays off under heavy concurrent writes. |
 | `MEMORYPILOT_EMBED_THREADS` | `min(4, cores)` | ONNX intra-op threads for the embedder. `MEMORYPILOT_RERANK_THREADS` (default half the cores, between 2 and 8) does the same for the cross-encoder. |
 | `MEMORYPILOT_RERANKER_MODEL` | `horizon-small` | Horizon Labs' `multilingual-reranker-small` int8 (268 MB, memory-mapped, Apache-2.0, 47 languages), the only cross-encoder. Its files are fetched from the `model-horizon-small-v1` release of this repository, checked against a pinned SHA-256, with the publisher's pinned revision as a fallback. |
-| `MEMORYPILOT_MODEL_IDLE_SECS` | `600` | Idle time after which the embedder and reranker sessions are dropped to free memory (~250 MB). `0` keeps them resident (benchmarks). |
-| `MEMORYPILOT_CONSOLIDATE` | `on` | Daily embedding-based consolidation of near-duplicate ephemeral memories (cosine ≥ 0.95 and word overlap ≥ 0.6, same project, newest kept), followed by the supersede pass (see v4.6). `off` disables it; `consolidate_memories` runs it on demand. |
+| `MEMORYPILOT_MODEL_IDLE_SECS` | `600` | Idle time after which the embedder and reranker sessions are dropped to free memory. `0` keeps them resident (benchmarks). |
+| `MEMORYPILOT_CONSOLIDATE` | `on` | Daily embedding-based consolidation of near-duplicate ephemeral memories (cosine ≥ 0.975 and word overlap ≥ 0.6, same project, newest kept), followed by the supersede pass (see v4.6). `off` disables it; `consolidate_memories` runs it on demand. |
 | `MEMORYPILOT_MMR` / `MEMORYPILOT_MMR_LAMBDA` | `on` / `0.4` | MMR diversity over the finalists. `0` disables; λ = 1.0 is pure relevance, 0.0 pure diversity. `MEMORYPILOT_MMR_FLOOR` (`0.77`) is the cosine below which two candidates are not considered redundant. |
 | `MEMORYPILOT_TEMPORAL` | `on` | Query-time date window boost/demotion. `0` disables (date entities are still extracted at ingest). |
 | `MEMORYPILOT_ABSTAIN_COSINE` / `MEMORYPILOT_TRUST_CROSS` | `0.35` / `-2.0` | Below this query similarity a search reports `confidence.abstain = true` unless the cross-encoder logit on the top hit reaches the trust value. |
 | `MEMORYPILOT_READER_NULL_MARGIN` | `0` | Extractive reader: the span logit must beat the model's no-answer logit by this much. Negative values answer more often (`−3` → 92/100 answered, 3/7 abstentions still caught on LongMemEval-S@100). |
 | `MEMORYPILOT_SLOW_REQUEST_MS` | `2000` | A tool call or prompt hook that takes this long writes one line to the server log (stderr) with the time each step took (`slow search_memory: 2.31 s (memory query vector 1.90 s, ...)`). Durations only, never what was asked. |
 | `MEMORYPILOT_AUTO_UPDATE` | `on` | `0`/`off` stops the server from checking for and installing new releases (see [Automatic updates](#automatic-updates)). `MemoryPilot update` still works by hand. |
-| `MEMORYPILOT_EMBED_MODEL` | `default` | MemoryPilot Embed 1 int8 (768-dim, 346 MB download). `light` = its 4-bit variant (207 MB download, about 2 pp lower R@1 on FR). The database records which model produced its vectors; a database built with another model is re-embedded once in the background at next start (BM25 keeps answering meanwhile). |
+| `MEMORYPILOT_EMBED_MODEL` | `default` | MemoryPilot Embed 1 int8 (768-dim, 346 MB download). `light` = its 4-bit variant (207 MB download, about 2 pp lower R@1 on FR). The database records which model produced its vectors; a database built with another model is re-embedded once in the background at next start, memories and indexed conversations alike (BM25 keeps answering meanwhile). |
 
 ## HTTP API
 
@@ -871,9 +871,8 @@ config             — key/value store
 | `add_memory` latency | <1 ms (lazy embed) |
 | Embedding quality | Transformer 768-dim (MemoryPilot Embed 1 int8, 100+ languages) |
 | Backfill (1000 memories) | ~2 min in the background (model swap re-embed; `recall` stays interactive, ~1 s, while it runs) |
-| RAM (both models loaded, steady state) | ~370 MB on a fresh database, ~485 MB with 2 000 memories in the ANN index — almost all of it memory-mapped int8 weights (314 MB embedder + 268 MB reranker) the OS can reclaim under pressure (was ~3.5 GB idle / ~7 GB peak in v4.3) |
+| RAM (peak, `--benchmark-latency`, 300 memories) | 466 MB resident, 388 MB of it not reclaimable (v4.21.1; v4.21.0: 301 MB and 121 MB). The embedder keeps a repacked copy of its weights, which is what makes a search query ~4 times faster to embed |
 | RAM (idle) | ~130 MB: both ONNX sessions are released after `MEMORYPILOT_MODEL_IDLE_SECS` (default 600 s) without a query and rebuilt on the next one (~0.8 s once, ~0.3 s for the reranker alone) |
-| RAM (`--benchmark-fr`, peak) | 364 MB (was 7.05 GB) |
 | Read concurrency | 16 pooled connections per Database handle |
 | Runtime dependencies | **None** (ONNX bundled) |
 

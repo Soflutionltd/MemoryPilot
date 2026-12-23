@@ -6,10 +6,10 @@
 /// repository, each pinned by size and SHA-256, and may be used in a
 /// commercial product; origin and licence are in `THIRD_PARTY_NOTICES.md`.
 ///
-/// The model is driven by `ort` directly, which loads the weights from
-/// file (memory-mapped, never copied through the heap), picks the
-/// pre-pooled output and caps the intra-op threads so the server stays a
-/// good citizen.
+/// The model is driven by `ort` directly, which maps the weights from
+/// file, picks the pre-pooled output and caps the intra-op threads so the
+/// server stays a good citizen. The integer kernels repack the weights at
+/// load: ~170 MB of memory for a query embedded five times faster.
 ///
 /// `MEMORYPILOT_EMBED_MODEL=light` selects the 4-bit variant (~175 MB) for
 /// constrained machines; any other value falls back to the int8 default (a
@@ -400,7 +400,7 @@ impl Engine {
 /// builds them on first use and drops them again after
 /// `MEMORYPILOT_MODEL_IDLE_SECS` without a caller (see `crate::pool`).
 ///
-/// Default pool size is **1**: one session is ~310 MB resident and
+/// Default pool size is **1**: one session holds ~210 MB and
 /// embedding is a short burst, so a second session buys throughput only
 /// under heavy concurrent writes — users who want that opt in (capped
 /// at 8 to keep memory predictable). 

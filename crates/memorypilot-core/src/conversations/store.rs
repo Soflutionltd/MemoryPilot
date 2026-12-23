@@ -112,6 +112,7 @@ impl ConversationStore {
         }
         let mut conn = conn;
         trim_action_lines_cut_before_masking(&mut conn)?;
+        requeue_vectors_of_another_model(&mut conn, crate::embedding::model_label())?;
         Ok(Self { conn })
     }
 
@@ -489,13 +490,15 @@ impl ConversationStore {
         Ok(changed)
     }
 
+    /// Newest first: after a change of model the whole index is queued, and
+    /// a message just said must not wait behind it.
     pub fn pending_embeddings(&self, limit: usize) -> Result<Vec<(i64, String)>, String> {
         let mut statement = self
             .conn
             .prepare(
                 "SELECT s.id, s.text, s.role, s.at, c.title, COALESCE(c.project, c.workspace)
                  FROM segments s JOIN conversations c ON c.id = s.conversation_id
-                 WHERE s.embed_state = 1 LIMIT ?1",
+                 WHERE s.embed_state = 1 ORDER BY s.id DESC LIMIT ?1",
             )
             .map_err(|error| format!("Pending embeddings: {}", error))?;
         let rows = statement
@@ -925,6 +928,34 @@ fn trimmed_cut_line(line: &str) -> Option<String> {
     (!kept.is_empty()).then(|| format!("{} …", secrets::redact(kept)))
 }
 
+/// Queues every vector again when another model than `active` made them:
+/// two models may have the same size, and their vectors do not compare. An
+/// index that holds vectors and no model name predates this check. The
+/// words keep answering meanwhile. Returns how many were queued.
+fn requeue_vectors_of_another_model(conn: &mut Connection, active: &str) -> Result<usize, String> {
+    let failed = |error: rusqlite::Error| format!("Conversations embedding model: {}", error);
+    let stored = |conn: &Connection| -> rusqlite::Result<Option<String>> {
+        conn.query_row("SELECT label FROM embedding_model WHERE id = 1", [], |row| row.get(0)).optional()
+    };
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS embedding_model (id INTEGER PRIMARY KEY CHECK (id = 1), label TEXT NOT NULL)")
+        .map_err(failed)?;
+    if stored(conn).map_err(failed)?.as_deref() == Some(active) {
+        return Ok(0);
+    }
+    let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(failed)?;
+    // Another process may have done it while this one waited for the lock.
+    if stored(&tx).map_err(failed)?.as_deref() == Some(active) {
+        return Ok(0);
+    }
+    let queued = tx.execute("UPDATE segments SET embed_state = 1, embedding = NULL WHERE embed_state = 2", []).map_err(failed)?;
+    tx.execute("INSERT OR REPLACE INTO embedding_model (id, label) VALUES (1, ?1)", [active]).map_err(failed)?;
+    tx.commit().map_err(failed)?;
+    if queued > 0 {
+        eprintln!("[MemoryPilot] Embedding model changed: {} conversation vectors queued for re-embedding.", queued);
+    }
+    Ok(queued)
+}
+
 /// Once per index: rewrites the action lines cut before masking (see
 /// `trimmed_cut_line`). The other lines of a turn, and the vector of the
 /// segment, stay as they are. Returns how many segments were rewritten.
@@ -1290,6 +1321,53 @@ mod tests {
         assert_eq!(project(&store).as_deref(), Some("monapp"));
         assert_eq!(store.assign_known_projects(&known).unwrap(), 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The index kept the vectors of the former model for good: a search by
+    /// meaning compared the new model's query with them.
+    #[test]
+    fn vectors_of_another_model_are_queued_again_once() {
+        let dir = std::env::temp_dir().join(format!("mp-conv-model-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("model.db");
+        let _ = std::fs::remove_file(&path);
+        let source = SourceConversation {
+            origin_id: "c1".to_string(),
+            root_id: "c1".to_string(),
+            tool: "cursor",
+            title: None,
+            workspace: None,
+            created_at: None,
+            version: "1".to_string(),
+            source_path: None,
+        };
+        let messages = [
+            message("u1", Role::User, 1, "Range les photos du voyage par date"),
+            message("u2", Role::User, 2, "Ajoute la page des tarifs au menu"),
+        ];
+        let states = |store: &ConversationStore| -> Vec<(i64, bool)> {
+            let mut statement = store.conn.prepare("SELECT embed_state, embedding IS NULL FROM segments ORDER BY id").unwrap();
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+            rows.map(Result::unwrap).collect()
+        };
+        {
+            let mut store = ConversationStore::open(&path).unwrap();
+            store.apply(&source, true, &messages, &[]).unwrap();
+            let pending = store.pending_embeddings(1).unwrap();
+            assert!(pending[0].1.contains("tarifs"), "the newest message goes first");
+            store.conn.execute("UPDATE segments SET embed_state = 2, embedding = x'0102'", []).unwrap();
+        }
+        let same_model = ConversationStore::open(&path).unwrap();
+        assert_eq!(states(&same_model), [(2, false), (2, false)], "same model: nothing to do again");
+        same_model.conn.execute("DELETE FROM embedding_model", []).unwrap();
+        drop(same_model);
+        let mut store = ConversationStore::open(&path).unwrap();
+        assert_eq!(states(&store), [(1, true), (1, true)], "an index without a model name predates the check");
+        store.conn.execute("UPDATE segments SET embed_state = 2, embedding = x'0102'", []).unwrap();
+        assert_eq!(requeue_vectors_of_another_model(&mut store.conn, "another model").unwrap(), 2);
+        assert_eq!(requeue_vectors_of_another_model(&mut store.conn, "another model").unwrap(), 0);
+        drop(store);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -46,14 +46,13 @@ const MIN_DAILIES_PER_MONTH: usize = 2;
 /// An episode far below the best hit is mostly noise next to a recall.
 pub const EPISODE_RELATIVE_FLOOR: f64 = 0.75;
 /// Config key of the absolute floor: below it an episode is noise even
-/// when it is the best hit (off-topic queries score 0.29 to 0.38 on the
-/// real corpus, the weakest relevant one 0.55).
+/// when it is the best hit.
 ///
 /// The score depends on the embedding model and the reranker: re-measure
 /// it with `MemoryPilot --benchmark-episodic` (absolute_floor_sweep) and
 /// off-topic queries on real data whenever either changes.
 pub const EPISODE_ABSOLUTE_FLOOR_KEY: &str = "episode_absolute_floor";
-/// Default floor, measured on 2026-10-31 with the current models.
+/// Default floor, on the 0 to 1 scale of `embedding::query_similarity`.
 pub const DEFAULT_EPISODE_ABSOLUTE_FLOOR: f64 = 0.45;
 
 #[derive(Debug, Clone, Serialize)]

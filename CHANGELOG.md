@@ -7,8 +7,9 @@ MemoryPilot no longer depends on a model restricted to non-commercial use.
 
 - **New embedding model, MemoryPilot Embed 1**: it replaces jina-embeddings-v5-text-nano-retrieval (CC-BY-NC-4.0). Both models MemoryPilot runs are now under the Apache License 2.0 ([notices](THIRD_PARTY_NOTICES.md)). It comes from a release of this repository, checked against pinned prints.
 - **Same quality on the French benchmark** (R@1 98.2%, R@5 100%, MRR 98.9%), and shorter to compute: 1.5 to 7 times on an Apple M2 Max, short texts gaining the most.
-- **Existing memories are embedded again once**, in the background, at the first start. Searches use word matching until then.
-- **Thresholds measured again** for the new model: abstention, redundancy, contradictions, replaced memories, skills. `confidence.top_cosine` is now a similarity from 0 (unrelated) to 1.
+- **More memory while in use**: the embedder holds about 200 MB more than before while it is loaded, for that speed. It is released after 10 minutes without a query, as before.
+- **Existing memories and indexed conversations are embedded again once**, in the background, newest conversations first. Searches use word matching until then. A large conversation history takes hours.
+- **Thresholds measured again** for the new model, the daily merge of duplicates included: abstention, redundancy, contradictions, replaced memories, skills. `confidence.top_cosine` is now a similarity from 0 (unrelated) to 1.
 - **The evidence check shares the search's embedding model** instead of loading a second copy.
 - `MEMORYPILOT_EMBED_MODEL` takes `default` or `light`.
 

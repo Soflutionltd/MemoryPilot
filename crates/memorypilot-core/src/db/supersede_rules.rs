@@ -44,7 +44,10 @@ const CHANGE_MARKERS: &[&str] = &[
     "passé à",
     "passe à",
 ];
-const BARE_MARKER_MIN_COSINE: f32 = 0.95;
+const BARE_MARKER_MIN_COSINE: f32 = 0.97;
+/// Measured on short pairs with values: a restated status starts at 0.975,
+/// two items one word apart (two servers, two builds) reach 0.94.
+const STATUS_MIN_COSINE: f32 = 0.96;
 
 /// The thing the newer memory says was replaced, e.g. "*0.60" in
 /// "low=0.30 au lieu de *0.60".

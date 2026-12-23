@@ -473,7 +473,11 @@ impl SentencePieceBpe {
     /// stay plain text: a memory about prompts must not drive the model.
     pub fn encode_text(&self, text: &str, max_tokens: usize) -> Vec<u32> {
         let budget = max_tokens.saturating_sub(1);
-        let normalized = text.replace(' ', "\u{2581}");
+        // No token is longer than this, so what follows cannot fit. The merges
+        // of a text without spaces cost the square of its length.
+        const LONGEST_TOKEN_CHARS: usize = 32;
+        let end = text.char_indices().nth(max_tokens * LONGEST_TOKEN_CHARS).map_or(text.len(), |(offset, _)| offset);
+        let normalized = text[..end].replace(' ', "\u{2581}");
         let mut ids = vec![self.bos_id];
         let mut piece_start = 0;
         let mut previous = None;

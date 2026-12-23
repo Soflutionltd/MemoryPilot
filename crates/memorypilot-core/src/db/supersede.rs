@@ -7,8 +7,8 @@
 //! A. explicit replacement: cosine >= 0.89 and the newer one says
 //!    "X instead of Y" / "au lieu de Y" where Y is in the older one;
 //!    or a bare change marker ("désormais", "no longer"...) on a
-//!    near-identical pair (cosine >= 0.95);
-//! B. status update: same kind (milestone / fact), cosine >= 0.93, same
+//!    near-identical pair (cosine >= 0.97);
+//! B. status update: same kind (milestone / fact), cosine >= 0.96, same
 //!    subject words, but the values (build numbers, versions, sizes)
 //!    are all different.
 
@@ -138,7 +138,7 @@ impl Database {
                         Some("explicit replacement")
                     } else if change[new] && !change[old] && cos >= BARE_MARKER_MIN_COSINE {
                         Some("explicit change")
-                    } else if cos >= 0.93
+                    } else if cos >= STATUS_MIN_COSINE
                         && items[old].kind == items[new].kind
                         && STATUS_KINDS.contains(&items[old].kind.as_str())
                         && !vals[old].is_empty()

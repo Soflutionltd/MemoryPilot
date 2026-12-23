@@ -3,10 +3,9 @@
 //! The write path already merges exact and word-Jaccard ≥ 0.85
 //! duplicates, but agents restate the same fact with different words
 //! ("app relancée, PID 339" / "app rebuild + relancée, process actif PID
-//! 348"), and Jaccard misses those. Measured on a 2 166-memory corpus:
-//! 107 memories sit within cosine 0.95 of another one in the same
-//! project — almost all of them ephemeral status facts that only dilute
-//! the candidate list the cross-encoder gets to see.
+//! 348"), and Jaccard misses those. Most of them are ephemeral status
+//! facts that only dilute the candidate list the cross-encoder gets to
+//! see.
 //!
 //! Consolidation clusters memories of the same project whose stored
 //! vectors are within `threshold`, keeps the most recently updated one
@@ -24,11 +23,12 @@ use serde_json::{json, Value};
 
 use super::Database;
 
-/// Cosine threshold used by the automatic daily pass. 0.95 was chosen
-/// from the corpus histogram: above it the pairs are restatements of
-/// one event; between 0.90 and 0.95 genuinely distinct items appear
-/// (two slogans, two migrations).
-pub const AUTO_THRESHOLD: f32 = 0.95;
+/// Cosine threshold used by the automatic daily pass. It depends on the
+/// embedding model: measured on short pairs, restatements of one event
+/// ("PID 339" / "PID 348") start at 0.975 and distinct items one word
+/// apart ("Export button" / "Import button") reach 0.971. The pass runs
+/// unattended, so it sits on the side that keeps both.
+pub const AUTO_THRESHOLD: f32 = 0.975;
 /// Second guard: word-Jaccard the two texts must also reach. The
 /// embedder is multilingual, so a French sentence and its English
 /// translation sit at cosine ≈ 0.98 — they are two memories, not one.
@@ -477,8 +477,9 @@ impl Database {
 /// Cosine from which two memories are considered to be about the same
 /// thing. Lower than the consolidation threshold on purpose: a changed
 /// value ("Honda Civic" → "Tesla Model 3") moves the vector more than a
-/// restatement does.
-const SUPERSEDE_COSINE: f32 = 0.89;
+/// restatement does. Not lower: two items one word apart (two cities, two
+/// languages) start around 0.90 and must not demote each other.
+const SUPERSEDE_COSINE: f32 = 0.925;
 /// Word-Jaccard band: enough shared words to be the same subject, not
 /// so many that the pair is one statement said twice.
 const SUPERSEDE_MIN_OVERLAP: f64 = 0.30;
@@ -625,6 +626,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// With the real model: siblings one word apart are two memories, a
+    /// restated status is one.
+    #[test]
+    fn the_daily_pass_folds_a_restated_status_and_never_two_siblings() {
+        let (db, dir) = temp_db();
+        let siblings = [
+            ("The Export button did not respond on iPhone, fixed", "The Import button did not respond on iPhone, fixed"),
+            ("Missing German translation on the settings page, fixed", "Missing Italian translation on the settings page, fixed"),
+            ("Login fails on Safari after the cookie change", "Login fails on Firefox after the cookie change"),
+            ("Le serveur de Paris manque de disque, purge des journaux faite", "Le serveur de Lyon manque de disque, purge des journaux faite"),
+            ("Crash at startup on Android 14 when the camera is denied", "Crash at startup on Android 15 when the camera is denied"),
+        ];
+        let status = ("App relancée, process actif PID 339, port 8080 ouvert", "App relancée, process actif PID 348, port 8080 ouvert");
+        let insert = |text: &str| add(&db, text, "bug", &[], 3, &crate::embedding::embed_text(text).expect("vector"));
+        let kept: Vec<String> = siblings.iter().flat_map(|(a, b)| [insert(a), insert(b)]).collect();
+        let older = insert(status.0);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let newer = insert(status.1);
+
+        let applied = db.consolidate_memories(AUTO_THRESHOLD, true, None).unwrap();
+        assert_eq!(applied["memories_removed"], 1, "{}", applied);
+        assert!(db.get_memory(&older).unwrap().is_none() && db.get_memory(&newer).unwrap().is_some());
+        for id in &kept {
+            assert!(db.get_memory(id).unwrap().is_some());
+        }
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn add_at(db: &Database, content: &str, kind: &str, created_at: &str, vector: &[f32]) -> String {
         let id = uuid::Uuid::new_v4().to_string();
         let mut unit = vector.to_vec();
@@ -647,8 +677,8 @@ mod tests {
     #[test]
     fn links_a_changed_value_below_its_newer_restatement() {
         let (db, dir) = temp_db();
-        let old_car = add_at(&db, "I drive a Honda Civic to work", "fact", "2026-01-10T09:00:00+00:00", &[1.0, 0.3, 0.0]);
-        let new_car = add_at(&db, "I now drive a Tesla Model 3 to work", "fact", "2026-06-10T09:00:00+00:00", &[1.0, 0.0, 0.3]);
+        let old_car = add_at(&db, "I drive a Honda Civic to work", "fact", "2026-01-10T09:00:00+00:00", &[1.0, 0.25, 0.0]);
+        let new_car = add_at(&db, "I now drive a Tesla Model 3 to work", "fact", "2026-06-10T09:00:00+00:00", &[1.0, 0.0, 0.25]);
         // Same conversation, minutes apart: not an update.
         let same_a = add_at(&db, "Deploy uses the docix Cloudflare project", "fact", "2026-03-01T10:00:00+00:00", &[0.0, 1.0, 0.2]);
         let same_b = add_at(&db, "Deploy target: docix Cloudflare project only", "fact", "2026-03-01T10:04:00+00:00", &[0.0, 1.0, 0.25]);
