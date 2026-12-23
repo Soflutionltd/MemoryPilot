@@ -70,7 +70,7 @@ Keep the live databases local. Before upgrading or importing archives, create an
 2. `MemoryPilot --recovery verify DIR` checks integrity and rehearses recovery in memory. To recover files, `MemoryPilot --recovery restore DIR NEW_DIRECTORY` writes to a fresh local directory. It leaves the live databases untouched.
 3. With local indexing enabled, `MemoryPilot --codex-archives` inventories archived session headers. With consent, add `--apply` to import missing eligible conversations and repair incomplete imports. Short replies and long turns are preserved. Private, ephemeral and subagent sessions are excluded. Originals stay archived. Check the inventory again and save another verified backup.
 
-**Optional daily iCloud Drive backups on macOS.** A configured launch agent runs signed MemoryPilot directly at login and daily, without Python. It retrieves the key through McpHub and LocalVault. A locked vault blocks the job. A successful local check does not confirm cloud upload. Versions accumulate, so monitor free space. The [migration script](scripts/migrate-daily-recovery.sh) is for existing schedules.
+**Optional daily iCloud Drive backups on macOS.** A configured launch agent runs signed MemoryPilot directly at login and daily, without Python. It retrieves the key through McpHub and LocalVault. A locked vault blocks the job, which tries again every hour until 23:00. A successful local check does not confirm cloud upload. Versions accumulate, so monitor free space. The [migration script](scripts/migrate-daily-recovery.sh) is for existing schedules.
 
 <table align="center" width="100%">
   <tr>

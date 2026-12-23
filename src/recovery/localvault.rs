@@ -78,6 +78,10 @@ impl Hub {
     }
     fn password(&mut self, reference: &Value) -> Fallible<Zeroizing<String>> {
         let listing = self.vault("search_items", json!({"query":reference["title"]}), 2)?;
+        // A locked vault answers a search with no item, not with an error.
+        if listing["items"].as_array().is_some_and(Vec::is_empty) {
+            return Err("LocalVault is locked or no longer holds the recovery item".into());
+        }
         if !matches_item(&listing["items"], reference) {
             return Err("Incorrect vault identity".into());
         }

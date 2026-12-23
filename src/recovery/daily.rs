@@ -58,14 +58,17 @@ fn execute_daily() -> Fallible<()> {
 }
 
 pub fn run() -> i32 {
-    if execute_daily().is_ok() {
-        0
-    } else {
-        eprintln!(
-            "{} MemoryPilot daily backup failed. Check iCloud access and the vault.",
-            chrono::Utc::now()
-        );
-        1
+    // The errors are fixed sentences or system errors, never a vault answer.
+    match execute_daily() {
+        Ok(()) => 0,
+        Err(error) => {
+            eprintln!(
+                "{} MemoryPilot daily backup failed: {}. The next hourly run tries again.",
+                chrono::Utc::now(),
+                error
+            );
+            1
+        }
     }
 }
 

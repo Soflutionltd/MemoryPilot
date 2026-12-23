@@ -18,6 +18,12 @@ cp -p "$job" "$next"
 plutil -replace ProgramArguments -json '[]' "$next"
 plutil -insert ProgramArguments.0 -string "$bin" "$next"
 plutil -insert ProgramArguments.1 -json '"--daily-recovery"' "$next"
+# Every hour from 10:00 to 23:00: a day already saved ends at once, and a day
+# missed at 10:00 because the vault was locked is saved at the next hour.
+plutil -replace StartCalendarInterval -json '[]' "$next"
+for hour in 10 11 12 13 14 15 16 17 18 19 20 21 22 23; do
+    plutil -insert StartCalendarInterval -json "{\"Hour\":$hour,\"Minute\":0}" -append "$next"
+done
 plutil -lint "$next"
 launchctl bootout "$domain/$label"
 if ! mv "$next" "$job" || ! launchctl bootstrap "$domain" "$job"; then
