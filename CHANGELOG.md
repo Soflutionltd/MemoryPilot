@@ -2,6 +2,10 @@
 
 What changed for users, newest first. Versions before 4.9 are on the [releases page](https://github.com/Soflutionltd/MemoryPilot/releases).
 
+## 4.21.3 (2026-12-23)
+
+- **The iCloud backups no longer pile up**: the last seven days and the last copy of each month are kept. Every copy is complete, and an older one is deleted only after the new one is verified.
+
 ## 4.21.2 (2026-12-23)
 
 - **The daily iCloud backup tries again every hour** until 23:00. It ran once a day: when the vault was locked at 10:00, the day was lost.
